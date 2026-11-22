@@ -36,28 +36,28 @@
   ];
   const standToWalk = {
     name: 'stand-to-walk',
-    duration: 0.36,
+    duration: 0.3,
     keyframes: [
       { time: 0 },
-      { time: 0.42, pitch: 0.08, rightArm: -0.14, leftArm: 0.14, rightLeg: 0.2, leftLeg: -0.16, bob: 0.018 },
+      { time: 0.42, pitch: 0.1, rightArm: -0.18, leftArm: 0.18, rightLeg: 0.24, leftLeg: -0.2, bob: 0.024 },
       { time: 1 }
     ]
   };
   const walkToStand = {
     name: 'walk-to-stand',
-    duration: 0.32,
+    duration: 0.3,
     keyframes: [
       { time: 0 },
-      { time: 0.45, pitch: -0.06, rightArm: 0.12, leftArm: -0.12, rightLeg: -0.16, leftLeg: 0.18, bob: -0.02 },
+      { time: 0.45, pitch: -0.08, rightArm: 0.16, leftArm: -0.16, rightLeg: -0.2, leftLeg: 0.22, bob: -0.026 },
       { time: 1 }
     ]
   };
   const walkToSprint = {
     name: 'walk-to-sprint',
-    duration: 0.34,
+    duration: 0.3,
     keyframes: [
       { time: 0 },
-      { time: 0.38, pitch: 0.15, rightArm: -0.22, leftArm: 0.22, rightLeg: 0.25, leftLeg: -0.25, bob: 0.025 },
+      { time: 0.38, pitch: 0.17, rightArm: -0.27, leftArm: 0.27, rightLeg: 0.3, leftLeg: -0.3, bob: 0.032 },
       { time: 1 }
     ]
   };
@@ -75,29 +75,29 @@
     duration: 0.36,
     keyframes: [
       { time: 0 },
-      { time: 0.25, pitch: 0.28, squash: -0.08, rightArm: -0.45, leftArm: -0.3, rightLeg: 0.35, leftLeg: -0.3, bob: -0.035 },
+      { time: 0.25, pitch: 0.3, squash: -0.1, rightArm: -0.48, leftArm: -0.34, rightLeg: 0.38, leftLeg: -0.32, bob: -0.045 },
       { time: 0.6, pitch: 0.12, squash: -0.04, rightArm: -0.2, leftArm: -0.12, rightLeg: 0.2, leftLeg: -0.16, bob: -0.015 },
       { time: 1 }
     ]
   };
   const jumpTakeoff = {
     name: 'jump-takeoff',
-    duration: 0.3,
+    duration: 0.28,
     keyframes: [
       { time: 0 },
-      { time: 0.22, pitch: -0.08, squash: -0.08, rightArm: -0.18, leftArm: -0.14, rightLeg: 0.2, leftLeg: 0.16, rightArmSplay: -0.12, leftArmSplay: -0.12, rightLegSplay: -0.05, leftLegSplay: -0.05, bob: -0.035 },
-      { time: 0.52, pitch: 0.2, squash: 0.06, rightArm: 0.22, leftArm: 0.24, rightLeg: -0.14, leftLeg: -0.1, rightArmSplay: 0.2, leftArmSplay: 0.2, rightLegSplay: 0.12, leftLegSplay: 0.12, bob: 0.04 },
+      { time: 0.22, pitch: -0.1, squash: -0.1, rightArm: -0.2, leftArm: -0.16, rightLeg: 0.23, leftLeg: 0.19, rightArmSplay: -0.12, leftArmSplay: -0.12, rightLegSplay: -0.05, leftLegSplay: -0.05, bob: -0.045 },
+      { time: 0.52, pitch: 0.22, squash: 0.08, rightArm: 0.25, leftArm: 0.27, rightLeg: -0.16, leftLeg: -0.12, rightArmSplay: 0.2, leftArmSplay: 0.2, rightLegSplay: 0.12, leftLegSplay: 0.12, bob: 0.05 },
       { time: 0.78, pitch: 0.04, squash: 0, rightArm: 0.04, leftArm: 0.04, rightLeg: -0.04, leftLeg: -0.04, rightArmSplay: 0.08, leftArmSplay: 0.08, rightLegSplay: 0.04, leftLegSplay: 0.04, bob: 0.01 },
       { time: 1 }
     ]
   };
   const landing = {
     name: 'fall-to-land',
-    duration: 0.5,
+    duration: 0.48,
     keyframes: [
       { time: 0 },
-      { time: 0.2, pitch: 0.16, squash: -0.14, rightArm: -0.2, leftArm: -0.2, rightLeg: 0.3, leftLeg: 0.3, rightArmSplay: -0.32, leftArmSplay: -0.32, rightLegSplay: -0.18, leftLegSplay: -0.18, bob: -0.085 },
-      { time: 0.55, pitch: -0.06, squash: 0.035, rightArm: 0.1, leftArm: 0.1, rightLeg: -0.08, leftLeg: -0.08, rightArmSplay: -0.14, leftArmSplay: -0.14, rightLegSplay: -0.08, leftLegSplay: -0.08, bob: 0.03 },
+      { time: 0.2, pitch: 0.18, squash: -0.17, rightArm: -0.23, leftArm: -0.23, rightLeg: 0.34, leftLeg: 0.34, rightArmSplay: -0.32, leftArmSplay: -0.32, rightLegSplay: -0.18, leftLegSplay: -0.18, bob: -0.1 },
+      { time: 0.55, pitch: -0.08, squash: 0.05, rightArm: 0.12, leftArm: 0.12, rightLeg: -0.1, leftLeg: -0.1, rightArmSplay: -0.14, leftArmSplay: -0.14, rightLegSplay: -0.08, leftLegSplay: -0.08, bob: 0.04 },
       { time: 0.78, pitch: 0.025, squash: -0.015, rightArm: -0.025, leftArm: -0.025, rightLeg: 0.035, leftLeg: 0.035, rightArmSplay: -0.04, leftArmSplay: -0.04, rightLegSplay: -0.025, leftLegSplay: -0.025, bob: -0.012 },
       { time: 1 }
     ]
@@ -153,9 +153,23 @@
     'idle>swim': enteringWater,
     'walk>swim': enteringWater,
     'sprint>swim': enteringWater,
+    'jump>swim': enteringWater,
+    'fall>swim': enteringWater,
+    'air>swim': enteringWater,
+    'idle>float': enteringWater,
+    'walk>float': enteringWater,
+    'sprint>float': enteringWater,
+    'jump>float': enteringWater,
+    'fall>float': enteringWater,
+    'air>float': enteringWater,
+    'float>swim': enteringWater,
+    'swim>float': leavingWater,
     'swim>idle': leavingWater,
     'swim>walk': leavingWater,
-    'float>idle': leavingWater
+    'swim>sprint': leavingWater,
+    'float>idle': leavingWater,
+    'float>walk': leavingWater,
+    'float>sprint': leavingWater
   };
 
   function sampleTransition(clip, progress) {
@@ -256,13 +270,17 @@
       limbs[base] = createLimb(base, overlay, pose);
     }
     return {
-      root, pose, limbs, phase: 0, airPhase: 0, wasAirborne: false, wasFalling: false,
+      root, pose, limbs, armRestX: [limbs.right_arm.position.x, limbs.left_arm.position.x],
+      phase: 0, cycleRate: 1.1, airPhase: 0, miningPhase: 0, wasAirborne: false, wasFalling: false,
       fallStartGroundDistance: Infinity, mode: 'idle', activeTransition: null,
       transitionElapsed: 0, transitionName: null, transitionPose: {},
-      wasWallContact: false, wallImpactTime: 0, wasHeadHit: false, headImpactTime: 0,
+      wasWallContact: false, wasWallPress: false, wallImpactTime: 0, wallImpactUpper: false,
+      wasHeadHit: false, headImpactTime: 0,
+      wallFrontStrength: 0, wallRightStrength: 0, wallLeftStrength: 0, wallLowerStrength: 0,
+      wallTopBlock: null, wallTopSide: 0, wallTopFront: false, wallTopStrength: 0,
       walkStrength: 0, sprintStrength: 0,
       jumpStrength: 0, fallStrength: 0, airStrength: 0, flightStrength: 0,
-      miningStrength: 0, swimStrength: 0, floatStrength: 0
+      miningStrength: 0, swimStrength: 0, floatStrength: 0, crouchStrength: 0
     };
   }
 
@@ -279,21 +297,30 @@
     const floating = !!state.floating && !swimming;
     const flying = !!state.flying && !swimming;
     const airborne = state.grounded === false && !swimming && !floating && !flying;
+    const crouching = !!state.crouching && !swimming && !floating && !flying && !airborne;
     const verticalSpeed = Number.isFinite(state.verticalSpeed) ? state.verticalSpeed : 0;
-    const wallContact = state.wallContact === 'hit' || state.wallContact === 'slide' ? state.wallContact : null;
+    const wallContact = state.wallContact === 'hit' || state.wallContact === 'slide' ||
+      state.wallContact === 'near' ? state.wallContact : null;
     const wallSide = Math.max(-1, Math.min(1, Number.isFinite(state.wallSide) ? state.wallSide : 0));
-    if (wallContact && !avatar.wasWallContact) avatar.wallImpactTime = 0.3;
+    const wallUpper = state.wallLevel !== 'lower';
+    const wallLower = state.wallLevel !== 'upper';
+    const wallPress = wallContact === 'hit' || wallContact === 'slide';
+    if (wallPress && !avatar.wasWallPress) {
+      avatar.wallImpactTime = 0.3;
+      avatar.wallImpactUpper = wallUpper;
+    }
     avatar.wasWallContact = !!wallContact;
+    avatar.wasWallPress = wallPress;
     if (state.headHit && !avatar.wasHeadHit) avatar.headImpactTime = 0.35;
     avatar.wasHeadHit = !!state.headHit;
     avatar.wallImpactTime = Math.max(0, avatar.wallImpactTime - delta);
     avatar.headImpactTime = Math.max(0, avatar.headImpactTime - delta);
     const wallImpact = Math.sin(Math.PI * avatar.wallImpactTime / 0.3);
+    const upperWallImpact = avatar.wallImpactUpper ? wallImpact : 0;
     const headImpact = Math.sin(Math.PI * avatar.headImpactTime / 0.35);
-    const wallSlide = wallContact === 'slide' ? 1 : 0;
     const groundDistance = Number.isFinite(state.groundDistance) ? Math.max(0, state.groundDistance) : Infinity;
     const braking = !!state.braking && !swimming && !floating && !airborne && !flying;
-    const sprinting = moving && !!state.sprinting && !braking && !swimming && !floating && !airborne;
+    const sprinting = moving && !!state.sprinting && !crouching && !braking && !swimming && !floating && !airborne;
     const walking = moving && !sprinting && !braking && !swimming && !floating && !airborne;
     const jumping = airborne && verticalSpeed > 0.35;
     const falling = airborne && verticalSpeed < -0.35;
@@ -347,6 +374,28 @@
     avatar.miningStrength += ((state.mining && !swimming && !floating ? 1 : 0) - avatar.miningStrength) * transition;
     avatar.swimStrength += ((swimming ? 1 : 0) - avatar.swimStrength) * transition;
     avatar.floatStrength += ((floating ? 1 : 0) - avatar.floatStrength) * transition;
+    avatar.crouchStrength += ((crouching ? 1 : 0) - avatar.crouchStrength) * transition;
+    const canBraceWall = wallUpper && !state.mining && !swimming && !floating && !flying;
+    const facingWall = state.wallFront === true ||
+      (state.wallFront === undefined && Math.abs(wallSide) < 0.25);
+    const frontWall = canBraceWall && (wallContact === 'hit' || wallContact === 'near') && facingWall && forwardMove >= 0;
+    const rightWall = canBraceWall && wallContact && !frontWall && wallSide >= 0.25;
+    const leftWall = canBraceWall && wallContact && !frontWall && wallSide <= -0.25;
+    avatar.wallFrontStrength += ((frontWall ? 1 : 0) - avatar.wallFrontStrength) * transition;
+    avatar.wallRightStrength += ((rightWall ? 1 : 0) - avatar.wallRightStrength) * transition;
+    avatar.wallLeftStrength += ((leftWall ? 1 : 0) - avatar.wallLeftStrength) * transition;
+    const lowerWall = wallLower && wallPress && !swimming && !floating && !flying && !airborne;
+    avatar.wallLowerStrength += ((lowerWall ? 1 : 0) - avatar.wallLowerStrength) * transition;
+    const block = state.wallBlock;
+    const canRestHand = wallContact && (state.wallLevel === 'lower' || state.wallLevel === 'both') && block &&
+      Number.isInteger(block.x) && Number.isInteger(block.y) && Number.isInteger(block.z) &&
+      !state.mining && !swimming && !floating && !flying && !airborne &&
+      !(wallContact === 'hit' && Math.abs(wallSide) < 0.25 && forwardMove < 0);
+    avatar.wallTopBlock = canRestHand ? block : null;
+    avatar.wallTopSide = wallSide;
+    avatar.wallTopFront = typeof state.wallFront === 'boolean' ? state.wallFront
+      : wallContact === 'hit' && Math.abs(wallSide) < 0.25;
+    avatar.wallTopStrength += ((canRestHand ? 1 : 0) - avatar.wallTopStrength) * transition;
 
     const walk = avatar.walkStrength;
     const run = avatar.sprintStrength;
@@ -357,74 +406,91 @@
     const flight = avatar.flightStrength;
     const swim = avatar.swimStrength;
     const float = avatar.floatStrength;
+    const crouch = avatar.crouchStrength;
     const mining = avatar.miningStrength;
-    const idle = 1 - Math.max(walk, run, jump, fall, air, flight, swim, float, mining);
-    const cycleRate = swim ? 6.5 : float ? (moving ? 4.5 : 1.4) : run ? 12.5 : walk ? 8.5 : flight ? 3 : 1.1;
-    avatar.phase += delta * cycleRate;
+    if (state.mining && !swimming && !floating) avatar.miningPhase += delta * Math.PI * 2 / 0.32;
+    else avatar.miningPhase = 0;
+    const idle = 1 - Math.max(walk, run, jump, fall, air, flight, swim, float, crouch, mining);
+    const horizontalSpeed = Number.isFinite(state.horizontalSpeed)
+      ? Math.max(0, Math.min(12, state.horizontalSpeed)) : null;
+    const targetCycleRate = swimming ? 6.5 : floating ? (moving ? 4.5 : 1.4)
+      : sprinting ? (horizontalSpeed === null ? 18 : horizontalSpeed * Math.PI * 2 / 2.2)
+        : walking ? (horizontalSpeed === null ? 9.5 - 4.5 * crouch : horizontalSpeed * Math.PI * 2 / 2.6)
+          : flying ? 3 : 1.1;
+    avatar.cycleRate += (targetCycleRate - avatar.cycleRate) * (1 - Math.exp(-10 * delta));
+    avatar.phase += delta * avatar.cycleRate;
     const cycle = Math.sin(avatar.phase);
     const swimCycle = Math.sin(avatar.phase + Math.sin(avatar.phase * 2) * 0.28);
     const breath = Math.sin(avatar.phase * 0.45);
 
-    const targetPitch = -Math.PI / 2 * swim - 0.1 * float - 0.12 * run + 0.16 * jump + 0.08 * air - 0.1 * fall + 0.08 * flight +
+    const targetPitch = -Math.PI / 2 * swim - 0.1 * float - 0.12 * run - 0.28 * crouch + 0.16 * jump + 0.08 * air - 0.1 * fall + 0.08 * flight +
       0.12 * landingAnticipation +
       Math.max(0, -forwardMove) * 0.08 * walk +
       -0.3 * wallImpact - 0.18 * headImpact +
       (transitionPose.pitch || 0);
     avatar.pose.rotation.x += (targetPitch - avatar.pose.rotation.x) * transition;
-    const targetYaw = cycle * 0.025 * (run + float) + Math.sin(avatar.phase * 0.35) * 0.018 * walk +
+    const targetYaw = cycle * 0.04 * (run + float) + Math.sin(avatar.phase * 0.35) * 0.025 * walk +
       strafeMove * 0.07 * (walk + run);
     avatar.pose.rotation.y += (targetYaw - avatar.pose.rotation.y) * transition;
-    const targetRoll = cycle * (0.035 * run + 0.025 * walk) + Math.sin(avatar.phase * 0.5) * 0.04 * float -
+    const targetRoll = cycle * (0.055 * run + 0.035 * walk) + Math.sin(avatar.phase * 0.5) * 0.055 * float -
       strafeMove * 0.1 * (walk + run) +
-      wallSide * wallSlide * 0.2 +
+      (avatar.wallRightStrength - avatar.wallLeftStrength) * 0.16 +
       (transitionPose.roll || 0);
     avatar.pose.rotation.z += (targetRoll - avatar.pose.rotation.z) * transition;
-    const bob = Math.abs(cycle) * (0.014 * walk + 0.026 * run) +
-      swim * (0.008 + Math.abs(swimCycle) * (moving ? 0.018 : 0.006)) +
-      float * (0.018 + breath * 0.022) + idle * breath * 0.006 + flight * breath * 0.008 + jump * 0.02 + air * 0.012 - fall * 0.012 -
+    const bob = Math.abs(cycle) * (0.022 * walk + 0.042 * run) +
+      swim * (0.012 + Math.abs(swimCycle) * (moving ? 0.025 : 0.01)) +
+      float * (0.025 + breath * 0.03) + idle * breath * 0.01 + flight * breath * 0.012 + jump * 0.025 + air * 0.016 - fall * 0.018 -
       landingAnticipation * 0.025 +
       (transitionPose.bob || 0);
-    const targetScaleY = 1 + (transitionPose.squash || 0) - landingAnticipation * 0.09;
+    const targetScaleY = 1 + (transitionPose.squash || 0) - landingAnticipation * 0.09 - crouch * 0.08;
     avatar.pose.scale.y += (targetScaleY - avatar.pose.scale.y) * transition;
-    avatar.pose.position.y += (targetScaleY + Math.max(0, bob) - avatar.pose.position.y) * transition;
+    avatar.pose.position.y += (targetScaleY + Math.max(0, bob) - crouch * 0.12 - avatar.pose.position.y) * transition;
 
-    const armSwing = -cycle * (0.58 * walk + 0.92 * run) * forwardMove;
+    const armSwing = -cycle * (0.68 * walk * (1 - 0.55 * crouch) + 1.05 * run) * forwardMove;
     const sideArmSwing = cycle * (0.16 * walk + 0.2 * run) * strafeMove;
     const airCycle = Math.sin(avatar.airPhase);
     const armCounter = Math.cos(avatar.airPhase);
     const fallWobble = (0.01 + fallSeverity * 0.2) * fallHeightScale;
     const swimArm = Math.sin(avatar.phase + Math.sin(avatar.phase * 2) * 0.25);
     const floatStroke = moving ? Math.sin(avatar.phase * 0.7) * 0.2 : Math.sin(avatar.phase * 0.5) * 0.04;
-    const rightArmX = armSwing * (1 - swim) + swim * (-0.65 + swimArm * 0.62) +
-      float * (-0.12 + floatStroke) + mining * (-1.05 + Math.sin(avatar.phase * 2) * 0.32) +
-      0.4 * jump + 0.18 * air - 0.45 * fall - 0.18 * flight -
-      0.5 * wallImpact - 0.65 * headImpact - 0.22 * wallSlide * Math.max(0, wallSide) +
+    let rightArmX = armSwing * (1 - swim) + swim * (-0.65 + swimArm * 0.62) +
+      float * (-0.12 + floatStroke) + mining * (-1.05 + Math.sin(avatar.miningPhase) * 0.4) +
+      0.4 * jump + 0.18 * air - 0.45 * fall - 0.18 * flight - 0.2 * crouch -
+      0.5 * upperWallImpact - 0.65 * headImpact +
       armCounter * (0.1 * jump + 0.08 * air + fallWobble * fall) + sideArmSwing + (transitionPose.rightArm || 0);
-    const leftArmX = -armSwing * (1 - swim) + swim * (-0.65 - swimArm * 0.62) +
-      float * (-0.12 - floatStroke) + 0.4 * jump + 0.18 * air - 0.45 * fall - 0.18 * flight -
-      0.5 * wallImpact - 0.65 * headImpact - 0.22 * wallSlide * Math.max(0, -wallSide) -
+    let leftArmX = -armSwing * (1 - swim) + swim * (-0.65 - swimArm * 0.62) +
+      float * (-0.12 - floatStroke) + 0.4 * jump + 0.18 * air - 0.45 * fall - 0.18 * flight - 0.2 * crouch -
+      0.5 * upperWallImpact - 0.65 * headImpact -
       armCounter * (0.1 * jump + 0.08 * air + fallWobble * fall) - sideArmSwing +
       (transitionPose.leftArm || 0);
     const armSplay = 0.035 * walk + 0.07 * run + 0.06 * float + 0.32 * jump + 0.42 * air +
       (0.56 + 0.16 * fallSeverity) * fall + 0.48 * flight +
       (moving ? 0 : 0.04 * swim);
     const armFlutter = airCycle * fallWobble * 0.5 * fall;
-    const rightArmZ = armSplay + sideArmSwing + armFlutter + (transitionPose.rightArmSplay || 0);
-    const leftArmZ = -armSplay - sideArmSwing - armFlutter - (transitionPose.leftArmSplay || 0);
-    const legKick = swim * (moving ? 0.38 : 0.16);
-    const floatKick = float * (moving ? 0.22 : 0.08);
+    let rightArmZ = armSplay + sideArmSwing + armFlutter + (transitionPose.rightArmSplay || 0);
+    let leftArmZ = -armSplay - sideArmSwing - armFlutter - (transitionPose.leftArmSplay || 0);
+    rightArmX += (0.18 - rightArmX) * avatar.wallRightStrength;
+    leftArmX += (0.18 - leftArmX) * avatar.wallLeftStrength;
+    rightArmZ += (0.85 - rightArmZ) * avatar.wallRightStrength;
+    leftArmZ += (-0.85 - leftArmZ) * avatar.wallLeftStrength;
+    rightArmX += (1.05 - rightArmX) * avatar.wallFrontStrength;
+    leftArmX += (1.05 - leftArmX) * avatar.wallFrontStrength;
+    rightArmZ += (0.1 - rightArmZ) * avatar.wallFrontStrength;
+    leftArmZ += (-0.1 - leftArmZ) * avatar.wallFrontStrength;
+    const legKick = swim * (moving ? 0.48 : 0.19);
+    const floatKick = float * (moving ? 0.28 : 0.1);
     const airLegKick = airCycle * (0.14 * jump + 0.12 * air + fallWobble * 1.4 * fall);
     const forwardRun = run * Math.max(0, forwardMove);
     const backwardRun = run * Math.min(0, forwardMove);
     const rightRunLeg = (0.12 + Math.min(0, cycle) * 1.35) * forwardRun + 0.95 * cycle * backwardRun;
     const leftRunLeg = (0.12 + Math.min(0, -cycle) * 1.35) * forwardRun - 0.95 * cycle * backwardRun;
-    const rightLegX = cycle * 0.62 * walk * forwardMove + rightRunLeg + Math.sin(avatar.phase + Math.PI) * legKick +
+    const rightLegX = cycle * 0.72 * walk * (1 - 0.5 * crouch) * forwardMove + 0.25 * crouch + rightRunLeg + Math.sin(avatar.phase + Math.PI) * legKick +
       Math.sin(avatar.phase * 0.6) * floatKick - 0.18 * jump + 0.04 * air + 0.22 * fall - 0.08 * flight +
-      airLegKick + landingAnticipation * 0.42 +
+      airLegKick + landingAnticipation * 0.42 - 0.2 * avatar.wallLowerStrength * (wallSide >= 0 ? 1 : 0) +
       (transitionPose.rightLeg || 0);
-    const leftLegX = -cycle * 0.62 * walk * forwardMove + leftRunLeg + Math.sin(avatar.phase) * legKick +
+    const leftLegX = -cycle * 0.72 * walk * (1 - 0.5 * crouch) * forwardMove + 0.25 * crouch + leftRunLeg + Math.sin(avatar.phase) * legKick +
       Math.sin(avatar.phase * 0.6 + Math.PI) * floatKick - 0.18 * jump + 0.04 * air + 0.22 * fall - 0.08 * flight -
-      airLegKick + landingAnticipation * 0.42 +
+      airLegKick + landingAnticipation * 0.42 - 0.2 * avatar.wallLowerStrength * (wallSide <= 0 ? 1 : 0) +
       (transitionPose.leftLeg || 0);
     const sideLegSwing = cycle * (0.24 * walk + 0.3 * run) * strafeMove;
     const legSplay = 0.025 * walk + 0.05 * run + 0.17 * jump + 0.26 * air +
@@ -446,6 +512,7 @@
       aimYaw = Math.atan2(-localDirection.x, -localDirection.z);
       aimPitch = Math.atan2(localDirection.y, Math.hypot(localDirection.x, localDirection.z));
     }
+    const limbTransition = 1 - Math.exp(-36 * delta);
     for (const [name, x, y, z] of [
       ['right_arm', rightArmX, swim * Math.sin(avatar.phase + 0.5) * 0.12, rightArmZ],
       ['left_arm', leftArmX, -swim * Math.sin(avatar.phase + 0.5) * 0.12, leftArmZ],
@@ -454,14 +521,156 @@
       ['head', (hasAimDirection ? aimPitch : headNod + aimPitch) - 0.35 * headImpact, aimYaw, 0]
     ]) {
       const limb = avatar.limbs[name];
-      limb.rotation.x += (x - limb.rotation.x) * transition;
-      limb.rotation.y += (y - limb.rotation.y) * transition;
-      limb.rotation.z += (z - limb.rotation.z) * transition;
+      const blend = name === 'head' ? transition : limbTransition;
+      limb.rotation.x += (x - limb.rotation.x) * blend;
+      limb.rotation.y += (y - limb.rotation.y) * blend;
+      limb.rotation.z += (z - limb.rotation.z) * blend;
     }
   }
 
   function setFacingYaw(avatar, yaw) {
     avatar.root.rotation.set(0, Number.isFinite(yaw) ? yaw : 0, 0);
+  }
+
+  function constrainArms(avatar, isSolidBlockAt, dt) {
+    const arms = [avatar.limbs.right_arm, avatar.limbs.left_arm];
+    const bounds = new THREE.Box3();
+    const solids = new Map();
+    const intersectsSolid = arm => {
+      avatar.root.updateWorldMatrix(true, true);
+      bounds.setFromObject(arm);
+      for (let x = Math.floor(bounds.min.x); x < Math.ceil(bounds.max.x); x++) {
+        for (let y = Math.floor(bounds.min.y); y < Math.ceil(bounds.max.y); y++) {
+          for (let z = Math.floor(bounds.min.z); z < Math.ceil(bounds.max.z); z++) {
+            const key = `${x},${y},${z}`;
+            if (!solids.has(key)) solids.set(key, isSolidBlockAt(x, y, z));
+            if (solids.get(key)) return true;
+          }
+        }
+      }
+      return false;
+    };
+    const blend = 1 - Math.exp(-14 * Math.max(0, Math.min(Number.isFinite(dt) ? dt : 0, 0.1)));
+    const block = avatar.wallTopBlock;
+    const blockAvailable = block && block.x + 1 >= avatar.root.position.x - 1 &&
+      block.x <= avatar.root.position.x + 1 && block.z + 1 >= avatar.root.position.z - 1 &&
+      block.z <= avatar.root.position.z + 1 && Math.abs(block.y - avatar.root.position.y) <= 2 &&
+      isSolidBlockAt(block.x, block.y, block.z) && !isSolidBlockAt(block.x, block.y + 1, block.z);
+    const offset = new THREE.Vector3();
+    if (blockAvailable && avatar.wallTopFront) {
+      offset.set(
+        Math.max(block.x, Math.min(block.x + 1, avatar.root.position.x)) - avatar.root.position.x,
+        0,
+        Math.max(block.z, Math.min(block.z + 1, avatar.root.position.z)) - avatar.root.position.z
+      );
+      if (offset.lengthSq() > 0) {
+        offset.normalize().multiplyScalar(0.1 * avatar.wallTopStrength)
+          .applyQuaternion(avatar.root.quaternion.clone().invert());
+      }
+    }
+    avatar.pose.position.x += (offset.x - avatar.pose.position.x) * blend;
+    avatar.pose.position.z += (offset.z - avatar.pose.position.z) * blend;
+    arms.forEach((arm, index) => {
+      arm.position.x += (avatar.armRestX[index] - arm.position.x) * blend;
+    });
+    if (arms.some(intersectsSolid)) {
+      // Find a clear relaxed pose first, then restore as much animation as fits.
+      const rotations = arms.map(arm => arm.rotation.clone());
+      for (const arm of arms) arm.rotation.set(0, 0, 0);
+      if (arms.some(intersectsSolid)) {
+        const positions = arms.map(arm => arm.position.x);
+        const innerPositions = arms.map((arm, index) => {
+          const rest = avatar.armRestX[index];
+          return rest - Math.sign(rest) * Math.min(0.06, Math.abs(rest));
+        });
+        arms.forEach((arm, index) => {
+          if (intersectsSolid(arm)) arm.position.x = innerPositions[index];
+        });
+        if (arms.some(intersectsSolid)) {
+          const pitch = avatar.pose.rotation.x, roll = avatar.pose.rotation.z;
+          avatar.pose.rotation.x = 0;
+          avatar.pose.rotation.z = 0;
+          if (!arms.some(intersectsSolid)) {
+            let low = 0, high = 1;
+            for (let i = 0; i < 8; i++) {
+              const middle = (low + high) / 2;
+              avatar.pose.rotation.x = pitch * middle;
+              avatar.pose.rotation.z = roll * middle;
+              if (arms.some(intersectsSolid)) high = middle;
+              else low = middle;
+            }
+            avatar.pose.rotation.x = pitch * low;
+            avatar.pose.rotation.z = roll * low;
+          }
+        }
+        arms.forEach((arm, index) => {
+          if (arm.position.x !== innerPositions[index] || intersectsSolid(arm)) return;
+          let low = 0, high = 1;
+          for (let i = 0; i < 8; i++) {
+            const middle = (low + high) / 2;
+            arm.position.x = innerPositions[index] + (positions[index] - innerPositions[index]) * middle;
+            if (intersectsSolid(arm)) high = middle;
+            else low = middle;
+          }
+          arm.position.x = innerPositions[index] + (positions[index] - innerPositions[index]) * low;
+        });
+      }
+
+      arms.forEach((arm, index) => {
+        if (intersectsSolid(arm)) return;
+        let low = 0, high = 1;
+        const target = rotations[index];
+        for (let i = 0; i < 8; i++) {
+          const middle = (low + high) / 2;
+          arm.rotation.set(target.x * middle, target.y * middle, target.z * middle);
+          if (intersectsSolid(arm)) high = middle;
+          else low = middle;
+        }
+        arm.rotation.set(target.x * low, target.y * low, target.z * low);
+      });
+    }
+
+    if (!blockAvailable || avatar.wallTopStrength < 0.01) return;
+    avatar.root.updateWorldMatrix(true, true);
+    const center = new THREE.Vector3(block.x + 0.5, block.y + 1, block.z + 0.5);
+    const candidates = avatar.wallTopSide > 0.25 ? [arms[0], arms[1]]
+      : avatar.wallTopSide < -0.25 ? [arms[1], arms[0]]
+        : arms.slice().sort((a, b) => a.getWorldPosition(new THREE.Vector3()).distanceToSquared(center) -
+          b.getWorldPosition(new THREE.Vector3()).distanceToSquared(center));
+    for (const arm of candidates) {
+      const original = arm.rotation.clone();
+      const shoulder = arm.getWorldPosition(new THREE.Vector3());
+      const x = Math.max(block.x + 0.05, Math.min(block.x + 0.95, shoulder.x));
+      const z = Math.max(block.z + 0.05, Math.min(block.z + 0.95, shoulder.z));
+      const target = new THREE.Vector3(x, block.y + 1.1, z);
+      if (shoulder.distanceTo(target) > 0.85) continue;
+      let resting = false;
+      for (let h = 0.1; h <= 0.5; h += 0.025) {
+        target.y = block.y + 1 + h;
+        const direction = avatar.pose.worldToLocal(target.clone()).sub(arm.position).normalize();
+        const xAngle = Math.atan2(-direction.z, -direction.y);
+        const zAngle = Math.asin(Math.max(-1, Math.min(1, direction.x)));
+        arm.rotation.set(xAngle, 0, zAngle);
+        if (intersectsSolid(arm)) continue;
+        const tip = arm.localToWorld(new THREE.Vector3(0, -10 / 16, 0));
+        if (bounds.min.y > block.y + 1.1 ||
+            bounds.max.x <= block.x || bounds.min.x >= block.x + 1 ||
+            bounds.max.z <= block.z || bounds.min.z >= block.z + 1 ||
+            tip.x < block.x - 0.14 || tip.x > block.x + 1.14 ||
+            tip.z < block.z - 0.14 || tip.z > block.z + 1.14) continue;
+        const strength = avatar.wallTopStrength;
+        arm.rotation.set(original.x + (xAngle - original.x) * strength,
+          original.y * (1 - strength), original.z + (zAngle - original.z) * strength);
+        if (intersectsSolid(arm)) arm.rotation.set(xAngle, 0, zAngle);
+        resting = true;
+        break;
+      }
+      if (resting) {
+        if (!avatar.wallTopFront) return;
+      } else {
+        arm.rotation.copy(original);
+      }
+    }
   }
 
   function setShadowOnly(avatar, shadowOnly) {
@@ -472,5 +681,5 @@
     avatar.shadowOnly = shadowOnly;
   }
 
-  return { create, createFirstPersonArm, setFacingYaw, setShadowOnly, update, waterPose: createPlayerAvatarFactory.waterPose };
+  return { create, createFirstPersonArm, setFacingYaw, setShadowOnly, constrainArms, update, waterPose: createPlayerAvatarFactory.waterPose };
 });

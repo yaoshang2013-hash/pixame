@@ -22,6 +22,17 @@ world edits, furnaces, inventory and player position are independent. Return
 items from crafting grids before switching. Room saves are stored under
 `save-data/rooms/`; the previous world and player saves are retained separately.
 
+## Updating and backups
+
+On Windows, `update.bat` backs up the default `save-data` directory to a
+timestamped folder under `%USERPROFILE%\PixameBackups` before synchronizing.
+It excludes save files from new commits and refuses to push if saves are already
+staged or present in outgoing commits. The backup is local to this computer;
+if the server uses `PIXAME_SAVE_DIRECTORY`, back up that directory separately.
+Existing tracked saves and previously published history are not removed by this
+script. If account data was already published, treat it as exposed and seek
+help removing it from history; do not overwrite a working save when restoring.
+
 ## Administrator
 
 Set `PIXAME_ADMIN_GOOGLE_EMAIL` in the server's environment to the Google
@@ -50,7 +61,8 @@ hosting server before they are available there.
 Touch devices enable MOBILE mode automatically; the button at the top also
 switches it manually. Use the left joystick to move and drag the game view to
 look around. Hold MINE to break a block, tap PLACE to place or interact, and
-use JUMP and SPRINT for movement. Administrators can use DOWN while flying.
+use JUMP and SPRINT for movement. Hold CROUCH / DOWN to crouch or dive;
+administrators can also use it to descend while flying.
 In inventory, tap a stack and then a destination to move, swap or stack it.
 Tap a filled crafting slot to return its item.
 
@@ -62,21 +74,32 @@ In rear third person, the camera trails above the selected shoulder and the
 head follows the block under the centered crosshair, which is also used for
 mining and placing. Front third person centers the player's face without
 shoulder offset or head aiming, and keeps the player facing the camera.
-Touch players can switch shoulders with the on-screen button. Press C by default
-on a keyboard, or change that binding in SETTINGS.
+Touch players can switch shoulders with the on-screen button. On a keyboard,
+hold C to crouch or dive, hold Space to swim up, and press X to switch shoulders.
+These bindings can be changed in SETTINGS.
 
 ## Player model
 
 The local and multiplayer avatars use `player.json` and the matching 64×64
 `player_texture.png`. Pixame's animation controller blends original poses for
-idle, walking, sprinting, jumping, falling, admin flight, mining, underwater
+idle, walking, crouching, sprinting, jumping, falling, admin flight, mining, underwater
 swimming and surface floating, including directional backward and strafe gaits
 with counter-swinging limbs for remote players. Landings use a squash, rebound
 and recovery sequence without retaining the falling spread, while jumps use a
-brief anticipation and takeoff extension. Wall impacts, sliding along walls
-and hitting a ceiling trigger separate stylized reactions. The first-person
-body stays invisible but still casts a shadow.
+brief anticipation and takeoff extension. Wall impacts brace the arms, while
+nearby side walls and sliding use the nearer arm with a smooth release. Wall
+contacts distinguish upper-body, lower-body and full-height obstacles, including
+when standing still facing a nearby block; when a
+reachable low block has a clear top, the nearer hand can rest on it, or both
+hands if it is in front. Hitting a
+ceiling triggers a separate stylized reaction. The wider player collision box
+still fits a one-block passage, and arm poses retract around solid blocks without
+narrowing the entire model. The first-person
+body stays invisible but still casts a shadow. The visible hand and held item
+move together for walking, mining, placing, jumping, landing and swimming.
 Sprinting leans forward with the leading leg upright and the trailing leg raised.
+Its third-person stride speeds up with actual horizontal movement, and stops
+cycling against a wall. Mining keeps a consistent arm rhythm while moving.
 Releasing movement after a ground sprint plays a braking pose and slides up to
 half a block, stopping at walls or when movement resumes.
 Minecraft-specific
@@ -88,9 +111,14 @@ does not contain their separate textures.
 
 ## Distant terrain
 
-Complete block and cave detail is kept near the player. Surface textures remain
-full resolution within a 10-chunk radius, use 4×4-pixel textures out to 25
-chunks, and switch to a coarse terrain mesh out to 256 chunks.
+Complete block and cave detail is kept within 80 blocks of the player. By default,
+surface textures remain full resolution within an 8-chunk radius, use 4×4-pixel
+textures out to 20 chunks, and switch to a coarse terrain mesh out to 128 chunks.
+In SETTINGS, the high-quality radius can be adjusted from 3 to 16 chunks and
+the low-quality radius from 4 to 256 chunks, always larger than the high radius.
+The medium radius is calculated automatically as the high radius plus 10% of
+the difference, rounded to the nearest chunk. Lower radii reduce terrain memory
+use; changes apply when the slider is released and are saved on this device.
 
 ## Biomes
 
@@ -103,14 +131,17 @@ branches; different species drop and place their own wood and leaves. Existing
 `wood` and `leaves` saves remain oak.
 Short grass uses the texture pack's `short_grass.png`, grows naturally on grass,
 and can be collected and replanted on solid ground. It does not block movement.
+River water spreads only into open cells and does not replace solid riverbanks.
 
 Natural underground caves include mossy, icy and glowing mushroom areas.
 Frozen regions generate icy caves underneath, and some cave floors contain
-small 3–4-block depressions filled with water blocks.
-The new world generator changes naturally generated blocks without deleting
-player saves or edits.
+small 3–4-block depressions filled with water blocks. Mountain ranges also
+contain natural tunnels of varying sizes and narrower abandoned mine passages
+with wooden supports and exposed iron ore.
 
-The biome generator applies to all rooms. Player edits and saves are retained,
-but previously generated natural terrain and trees can change under existing
-builds when the updated game is deployed. The terrain mixes flat areas,
-rounded hills, winding mountain ridges and river valleys.
+The terrain generator applies to all rooms. It produces more high mountains,
+deep winding canyons and small surface pits alongside flat areas, rounded hills
+and rivers. Natural trees vary in height and have two to five branches.
+Player edits and saves are retained, but previously generated natural terrain,
+trees and cave openings can change around or beneath existing builds when the
+updated game is deployed.

@@ -51,7 +51,7 @@
             <button type="button" id="mobile-mine">MINE</button>
             <button type="button" id="mobile-place">PLACE</button>
             <button type="button" id="mobile-shoulder-toggle" hidden>SHOULDER: RIGHT</button>
-            <button type="button" id="mobile-down" hidden>DOWN</button>
+            <button type="button" id="mobile-down">CROUCH / DOWN</button>
         </div>
     </div>
     <aside id="settings-screen" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
@@ -69,6 +69,20 @@
                 <span>MOBILE CONTROL SIZE</span>
                 <output id="mobile-control-size-value" for="mobile-control-size">100%</output>
                 <input id="mobile-control-size" type="range" min="75" max="140" step="5">
+            </label>
+            <label class="settings-row" for="high-render-radius">
+                <span>HIGH QUALITY RADIUS</span>
+                <output id="high-render-radius-value" for="high-render-radius">8 CHUNKS</output>
+                <input id="high-render-radius" type="range" min="3" max="16" step="1">
+            </label>
+            <div class="settings-row">
+                <span>MEDIUM QUALITY RADIUS (AUTO)</span>
+                <output id="medium-render-radius-value">20 CHUNKS</output>
+            </div>
+            <label class="settings-row" for="low-render-radius">
+                <span>LOW QUALITY RADIUS</span>
+                <output id="low-render-radius-value" for="low-render-radius">128 CHUNKS</output>
+                <input id="low-render-radius" type="range" min="4" max="256" step="1">
             </label>
             <label class="settings-row" for="camera-perspective">
                 <span>CAMERA VIEW</span>

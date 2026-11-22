@@ -55,5 +55,47 @@
         return !!profile && y >= profile.floor && y <= profile.ceiling;
     }
 
-    return {sample, contains};
+    function surfacePitDepth(x, z, seed) {
+        const size = 40;
+        const gx = Math.floor(x / size), gz = Math.floor(z / size);
+        if (hash(gx, gz, seed + 500) >= 0.26) return 0;
+        const centerX = gx * size + 8 + Math.floor(hash(gx, gz, seed + 501) * 24);
+        const centerZ = gz * size + 8 + Math.floor(hash(gx, gz, seed + 502) * 24);
+        const radius = 3 + Math.floor(hash(gx, gz, seed + 503) * 3);
+        const distance = Math.hypot(x - centerX, z - centerZ);
+        if (distance >= radius) return 0;
+        const depth = 3 + Math.floor(hash(gx, gz, seed + 504) * 5);
+        return depth * (1 - distance / radius);
+    }
+
+    function mountainProfile(x, z, seed, terrainAt) {
+        const gridSize = 96;
+        const gridX = Math.floor(x / gridSize), gridZ = Math.floor(z / gridSize);
+        for (let gx = gridX - 1; gx <= gridX + 1; gx++) {
+            for (let gz = gridZ - 1; gz <= gridZ + 1; gz++) {
+                if (hash(gx, gz, seed + 510) >= 0.7) continue;
+                const anchorX = gx * gridSize + 24 + Math.floor(hash(gx, gz, seed + 511) * 48);
+                const anchorZ = gz * gridSize + 24 + Math.floor(hash(gx, gz, seed + 512) * 48);
+                const alongX = hash(gx, gz, seed + 513) < 0.5;
+                const along = alongX ? x - anchorX : z - anchorZ;
+                const across = (alongX ? z - anchorZ : x - anchorX) -
+                    Math.round(Math.sin(along * 0.07 + hash(gx, gz, seed + 514) * 6) * 2);
+                const mine = hash(gx, gz, seed + 515) < 0.4;
+                const halfLength = mine ? 38 : 32 + Math.floor(hash(gx, gz, seed + 516) * 16);
+                const radius = mine ? 1 : 2 + Math.floor(hash(gx, gz, seed + 517) * 4);
+                if (Math.abs(along) > halfLength || Math.abs(across) > radius) continue;
+                const terrain = terrainAt(anchorX, anchorZ);
+                if (terrain.isWater || terrain.height < 20 || terrain.mountainness < 0.25) continue;
+                const floor = Math.max(2, Math.floor(terrain.height * 0.3));
+                const extra = mine ? 0 : Math.floor(Math.sqrt(Math.max(0, 1 - (across / (radius + 0.5)) ** 2)) * (radius - 1));
+                const ceiling = floor + (mine ? 2 : 2 + extra * 2);
+                const frame = mine && (along + halfLength) % 6 === 0;
+                const support = frame && Math.abs(across) === 1;
+                return {floor, ceiling, mine, support, beam: frame && !support};
+            }
+        }
+        return null;
+    }
+
+    return {sample, contains, mountainProfile, surfacePitDepth};
 });

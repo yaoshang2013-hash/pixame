@@ -1,0 +1,15 @@
+{
+  "files.watcherExclude": {
+    "**/.git/objects/**": true,
+    "**/.git/subtree-cache/**": true,
+    "**/node_modules/**": true,
+    "**/assets/textures/**": true
+  },
+  "search.exclude": {
+    "**/node_modules": true,
+    "**/assets/textures": true
+  },
+  "files.exclude": {
+    "**/assets/textures/block": false
+  }
+}

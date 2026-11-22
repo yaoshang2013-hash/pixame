@@ -90,6 +90,25 @@ test('model water expressions distinguish floating at the surface from underwate
   assert.equal(avatars.waterPose(1, 1, 1.8), 'none');
 });
 
+test('crouching lowers the body, slows its gait, and blends into swimming', () => {
+  const avatars = factory();
+  const standing = avatars.create();
+  const crouched = avatars.create();
+  for (let i = 0; i < 30; i++) {
+    avatars.update(standing, {moving: true, grounded: true}, 0.1);
+    avatars.update(crouched, {moving: true, grounded: true, crouching: true, sprinting: true}, 0.1);
+  }
+  assert.ok(crouched.crouchStrength > 0.9);
+  assert.ok(crouched.pose.position.y < standing.pose.position.y - 0.1);
+  assert.ok(crouched.pose.rotation.x < standing.pose.rotation.x - 0.2);
+  assert.ok(crouched.phase < standing.phase);
+  assert.ok(crouched.sprintStrength < 0.01);
+  for (let i = 0; i < 20; i++) avatars.update(crouched, {swimming: true, crouching: true, grounded: false}, 0.1);
+  assert.ok(crouched.swimStrength > 0.9);
+  assert.ok(crouched.crouchStrength < 0.01);
+  assert.ok(crouched.pose.rotation.x < -1);
+});
+
 test('sprint has its own faster, leaning gait', () => {
   const avatars = factory();
   const walk = avatars.create();
@@ -106,6 +125,49 @@ test('sprint has its own faster, leaning gait', () => {
   assert.ok(sprint.pose.rotation.x < walk.pose.rotation.x - 0.08);
   assert.ok(sprint.phase > walk.phase * 1.4);
   assert.ok(sprintLegPeak > walkLegPeak);
+});
+
+test('sprint cadence follows actual speed even after swimming or stopping', () => {
+  const avatars = factory();
+  function rateAfter(state, warmup) {
+    const avatar = avatars.create();
+    if (warmup) for (let i = 0; i < 120; i++) avatars.update(avatar, warmup, 1 / 60);
+    for (let i = 0; i < 60; i++) avatars.update(avatar, state, 1 / 60);
+    const start = avatar.phase;
+    for (let i = 0; i < 120; i++) avatars.update(avatar, state, 1 / 60);
+    return (avatar.phase - start) / 2;
+  }
+  const sprint = {moving: true, sprinting: true, grounded: true, horizontalSpeed: 6.2};
+  const slow = {...sprint, horizontalSpeed: 3.1};
+  const normalRate = rateAfter(sprint);
+  const stepsPerSecond = normalRate / Math.PI;
+  assert.ok(stepsPerSecond > 5.3 && stepsPerSecond < 6.2);
+  assert.ok(Math.abs(rateAfter(slow) / normalRate - 0.5) < 0.02);
+  assert.ok(Math.abs(rateAfter(sprint, {swimming: true, grounded: false}) - normalRate) < 0.01);
+  const walkRate = rateAfter({moving: true, grounded: true, horizontalSpeed: 4}, sprint);
+  assert.ok(walkRate > 9 && walkRate < 11);
+  assert.ok(rateAfter({grounded: true}, sprint) < 1.2);
+});
+
+test('mining has a steady visible rhythm when standing or walking', () => {
+  const avatars = factory();
+  function countPeaks(moving) {
+    const avatar = avatars.create();
+    const samples = [];
+    for (let i = 0; i < 180; i++) {
+      avatars.update(avatar, {grounded: true, moving, mining: true, horizontalSpeed: moving ? 4 : 0}, 1 / 60);
+      if (i >= 30) samples.push(avatar.limbs.right_arm.rotation.x);
+    }
+    let peaks = 0;
+    for (let i = 1; i < samples.length - 1; i++) {
+      if (samples[i] > samples[i - 1] && samples[i] > samples[i + 1]) peaks++;
+    }
+    assert.ok(Math.max(...samples) - Math.min(...samples) > 0.5);
+    return peaks;
+  }
+  const stationary = countPeaks(false), walking = countPeaks(true);
+  assert.ok(stationary >= 7 && stationary <= 9);
+  assert.ok(Math.abs(stationary - walking) <= 1);
 });
 
 test('running holds the leading leg upright and lifts the trailing leg behind', () => {
@@ -126,12 +188,12 @@ test('running holds the leading leg upright and lifts the trailing leg behind', 
 
 test('forward walking and sprinting swing limbs in the corrected direction', () => {
   const avatars = factory();
-  for (const [state, frames] of [
-    [{ moving: true }, 20],
-    [{ moving: true, sprinting: true }, 14]
-  ]) {
+  for (const state of [{ moving: true }, { moving: true, sprinting: true }]) {
     const avatar = avatars.create();
-    for (let i = 0; i < frames; i++) avatars.update(avatar, state, 0.05);
+    for (let i = 0; i < 500; i++) {
+      avatars.update(avatar, state, 0.01);
+      if (avatar.phase > Math.PI * 2 && Math.sin(avatar.phase) > 0.9 && Math.cos(avatar.phase) < 0) break;
+    }
     const cycle = Math.sin(avatar.phase);
     assert.ok(cycle > 0.5);
     assert.ok(avatar.limbs.right_leg.rotation.x * cycle > 0);
@@ -198,6 +260,18 @@ test('state changes play explicit transition animations', () => {
   assert.ok(falling.transitionPose.bob > 0);
 });
 
+test('surface, diving and swimming transitions blend both ways', () => {
+  const avatars = factory();
+  const avatar = avatars.create();
+  avatars.update(avatar, {grounded: false, verticalSpeed: -4}, 0.05);
+  avatars.update(avatar, {grounded: false, floating: true}, 0.05);
+  assert.equal(avatar.transitionName, 'enter-water');
+  avatars.update(avatar, {grounded: false, swimming: true}, 0.05);
+  assert.equal(avatar.transitionName, 'enter-water');
+  avatars.update(avatar, {grounded: false, floating: true}, 0.05);
+  assert.equal(avatar.transitionName, 'leave-water');
+});
+
 test('landing contracts limbs immediately even after a long fall', () => {
   const avatars = factory();
   for (const priorSpeed of [-6, 0, 4]) {
@@ -230,6 +304,206 @@ test('wall impacts, wall sliding and head bumps trigger distinct reactions', () 
     avatars.update(right, {moving: true, wallContact: 'slide', wallSide: 1}, 0.05);
   }
   assert.ok(right.pose.rotation.z > left.pose.rotation.z + 0.2);
+});
+
+test('wall bracing holds the appropriate arms and releases them smoothly', () => {
+  const avatars = factory();
+  const front = avatars.create(), left = avatars.create(), right = avatars.create();
+  for (let i = 0; i < 30; i++) {
+    avatars.update(front, {grounded: true, wallContact: 'hit'}, 0.05);
+    avatars.update(left, {grounded: true, moving: true, wallContact: 'near', wallSide: -1}, 0.05);
+    avatars.update(right, {grounded: true, moving: true, wallContact: 'slide', wallSide: 1}, 0.05);
+  }
+  assert.ok(front.limbs.right_arm.rotation.x > 0.9 && front.limbs.left_arm.rotation.x > 0.9);
+  assert.ok(left.limbs.left_arm.rotation.z < -0.75);
+  assert.ok(right.limbs.right_arm.rotation.z > 0.75);
+  assert.ok(Math.abs(left.limbs.right_arm.rotation.z) < 0.2);
+  assert.ok(Math.abs(right.limbs.left_arm.rotation.z) < 0.2);
+  assert.equal(left.wallImpactTime, 0, 'proximity alone is not an impact');
+  avatars.update(right, {grounded: true}, 0.016);
+  assert.ok(right.wallRightStrength > 0 && right.wallRightStrength < 1);
+  for (let i = 0; i < 30; i++) avatars.update(right, {grounded: true}, 0.05);
+  assert.ok(Math.abs(right.limbs.right_arm.rotation.z) < 0.05);
+});
+
+test('mining and swimming take priority over wall bracing', () => {
+  const avatars = factory();
+  const avatar = avatars.create();
+  for (let i = 0; i < 20; i++) avatars.update(avatar, {grounded: true, wallContact: 'near', wallSide: 1}, 0.05);
+  for (let i = 0; i < 20; i++) avatars.update(avatar, {grounded: true, mining: true, wallContact: 'near', wallSide: 1}, 0.05);
+  assert.ok(avatar.wallRightStrength < 0.01);
+  assert.ok(avatar.miningStrength > 0.9);
+  for (let i = 0; i < 20; i++) avatars.update(avatar, {swimming: true, wallContact: 'hit'}, 0.05);
+  assert.ok(avatar.wallFrontStrength < 0.01);
+  assert.ok(avatar.swimStrength > 0.9);
+});
+
+test('backing into a wall does not brace hands forward', () => {
+  const avatars = factory();
+  const avatar = avatars.create();
+  for (let i = 0; i < 20; i++) {
+    avatars.update(avatar, {grounded: true, forwardMove: -1, wallContact: 'hit', wallSide: 0}, 0.05);
+  }
+  assert.equal(avatar.wallFrontStrength, 0);
+});
+
+test('upper, lower and full-height impacts react with the appropriate limbs', () => {
+  const avatars = factory();
+  const upper = avatars.create(), lower = avatars.create(), both = avatars.create();
+  for (let i = 0; i < 30; i++) {
+    avatars.update(upper, {grounded: true, wallContact: 'hit', wallLevel: 'upper'}, 0.05);
+    avatars.update(lower, {grounded: true, wallContact: 'hit', wallLevel: 'lower'}, 0.05);
+    avatars.update(both, {grounded: true, wallContact: 'hit', wallLevel: 'both'}, 0.05);
+  }
+  assert.ok(upper.limbs.right_arm.rotation.x > 0.9);
+  assert.ok(Math.abs(upper.limbs.right_leg.rotation.x) < 0.05);
+  assert.ok(Math.abs(lower.limbs.right_arm.rotation.x) < 0.05);
+  assert.ok(lower.limbs.right_leg.rotation.x < -0.15);
+  assert.ok(both.limbs.right_arm.rotation.x > 0.9);
+  assert.ok(both.limbs.right_leg.rotation.x < -0.15);
+  for (let i = 0; i < 30; i++) avatars.update(both, {grounded: true, wallContact: 'hit', wallLevel: 'lower'}, 0.05);
+  assert.ok(Math.abs(both.limbs.right_arm.rotation.x) < 0.05);
+  assert.ok(both.limbs.right_leg.rotation.x < -0.15);
+});
+
+test('a nearby low block supports the nearest hand without shrinking the player', () => {
+  const avatars = factory();
+  for (const [wallBlock, wallSide, wallContact, hand] of [
+    [{x: 0, y: 0, z: -1}, 0, 'hit', 'right_arm'],
+    [{x: 1, y: 0, z: 0}, 1, 'near', 'right_arm'],
+    [{x: -1, y: 0, z: 0}, -1, 'near', 'left_arm']
+  ]) {
+    const avatar = avatars.create();
+    avatar.root.position.set(0.5, 0, 0.5);
+    const solid = (x, y, z) => x === wallBlock.x && y === wallBlock.y && z === wallBlock.z;
+    for (let i = 0; i < 30; i++) {
+      avatars.update(avatar, {grounded: true, wallContact, wallSide, wallLevel: 'lower', wallBlock}, 0.05);
+      avatars.constrainArms(avatar, solid, 0.05);
+      assert.equal(avatar.pose.scale.x, 1);
+    }
+    const names = wallSide === 0 ? ['right_arm', 'left_arm'] : [hand];
+    for (const name of names) {
+      const arm = avatar.limbs[name];
+      const bounds = new THREE.Box3().setFromObject(arm);
+      const tip = arm.localToWorld(new THREE.Vector3(0, -10 / 16, 0));
+      assert.ok(bounds.min.y >= 1 && bounds.min.y <= 1.1);
+      assert.ok(tip.x >= wallBlock.x && tip.x <= wallBlock.x + 1);
+      assert.ok(tip.z >= wallBlock.z && tip.z <= wallBlock.z + 1);
+    }
+    for (let i = 0; i < 20; i++) {
+      avatars.update(avatar, {grounded: true}, 0.05);
+      avatars.constrainArms(avatar, () => false, 0.05);
+    }
+    const arm = avatar.limbs[hand];
+    assert.ok(Math.abs(arm.rotation.x) < 0.02 && Math.abs(arm.rotation.z) < 0.02);
+  }
+});
+
+test('covered or unreachable low blocks do not cause hand support', () => {
+  const avatars = factory();
+  for (const [wallBlock, covered] of [[{x: 1, y: 0, z: 0}, true], [{x: 5, y: 0, z: 0}, false]]) {
+    const avatar = avatars.create();
+    avatar.root.position.set(0.5, 0, 0.5);
+    const solid = (x, y, z) => x === wallBlock.x && z === wallBlock.z &&
+      (y === wallBlock.y || (covered && y === wallBlock.y + 1));
+    for (let i = 0; i < 30; i++) {
+      avatars.update(avatar, {grounded: true, wallContact: 'near', wallSide: 1, wallLevel: 'lower', wallBlock}, 0.05);
+      avatars.constrainArms(avatar, solid, 0.05);
+    }
+    assert.ok(Math.abs(avatar.limbs.right_arm.rotation.z) < 0.1);
+  }
+});
+
+test('both hands reach a low block approached mostly from the front', () => {
+  const avatars = factory();
+  const avatar = avatars.create();
+  const wallBlock = {x: 0, y: 0, z: -1};
+  avatar.root.position.set(0.5, 0, 0.5);
+  avatars.setFacingYaw(avatar, 40 * Math.PI / 180);
+  const solid = (x, y, z) => x === 0 && y === 0 && z === -1;
+  for (let i = 0; i < 30; i++) {
+    avatars.update(avatar, {grounded: true, wallContact: 'hit', wallSide: 1, wallFront: true,
+      wallLevel: 'lower', wallBlock}, 0.05);
+    avatars.constrainArms(avatar, solid, 0.05);
+    assert.equal(avatar.pose.scale.x, 1);
+  }
+  for (const name of ['right_arm', 'left_arm']) {
+    const bounds = new THREE.Box3().setFromObject(avatar.limbs[name]);
+    assert.ok(bounds.min.y >= 1 && bounds.min.y <= 1.1);
+    assert.ok(bounds.min.z < 0 && bounds.max.z > -1);
+  }
+});
+
+test('standing in front of nearby low and high blocks uses both hands', () => {
+  const avatars = factory();
+  const lowBlock = {x: 0, y: 0, z: -1};
+  const low = avatars.create(), high = avatars.create();
+  low.root.position.set(0.5, 0, 0.6);
+  for (let i = 0; i < 30; i++) {
+    avatars.update(low, {grounded: true, wallContact: 'near', wallSide: 0, wallFront: true,
+      wallLevel: 'lower', wallBlock: lowBlock}, 0.05);
+    avatars.constrainArms(low, (x, y, z) => x === 0 && y === 0 && z === -1, 0.05);
+    avatars.update(high, {grounded: true, wallContact: 'near', wallSide: 0, wallFront: true,
+      wallLevel: 'upper'}, 0.05);
+  }
+  for (const name of ['right_arm', 'left_arm']) {
+    const bounds = new THREE.Box3().setFromObject(low.limbs[name]);
+    assert.ok(bounds.min.y >= 1 && bounds.min.y <= 1.1 && bounds.min.z < 0);
+    assert.ok(high.limbs[name].rotation.x > 0.9);
+  }
+  avatars.update(high, {grounded: true, wallContact: 'near', wallFront: true, wallLevel: 'upper', mining: true}, 0.1);
+  for (let i = 0; i < 20; i++) avatars.update(high, {grounded: true, mining: true}, 0.05);
+  assert.ok(high.wallFrontStrength < 0.01);
+});
+
+test('arm poses stay outside solid walls and recover when clear', () => {
+  const avatars = factory();
+  for (const facing of ['side', 'front', 'passage']) {
+    const avatar = avatars.create();
+    avatar.root.position.set(facing === 'front' ? 0.5 : 0.52, 0, facing === 'front' ? 0.48 : 0.5);
+    const solid = (x, y, z) => y >= 0 && y <= 1 &&
+      (facing === 'front' ? z === -1 : x === 1 || (facing === 'passage' && x === -1));
+    const state = facing === 'front'
+      ? {grounded: true, wallContact: 'hit'}
+      : {grounded: true, moving: true, wallContact: 'near', wallSide: 1};
+    for (let i = 0; i < 30; i++) {
+      avatars.update(avatar, state, 0.05);
+      avatars.constrainArms(avatar, solid, 0.05);
+      assert.equal(avatar.pose.scale.x, 1);
+      assert.ok(Math.abs(avatar.limbs.right_arm.position.x - avatar.armRestX[0]) <= 0.06000001);
+      assert.ok(Math.abs(avatar.limbs.left_arm.position.x - avatar.armRestX[1]) <= 0.06000001);
+      for (const name of ['right_arm', 'left_arm']) {
+        const bounds = new THREE.Box3().setFromObject(avatar.limbs[name]);
+        if (facing === 'front') assert.ok(bounds.min.z >= -1e-8, `${facing}: ${name} intersects front wall`);
+        else {
+          assert.ok(bounds.max.x <= 1 + 1e-8, `${facing}: ${name} intersects right wall`);
+          if (facing === 'passage') assert.ok(bounds.min.x >= -1e-8, `${name} intersects left wall`);
+        }
+      }
+    }
+    for (let i = 0; i < 30; i++) {
+      avatars.update(avatar, {grounded: true}, 0.05);
+      avatars.constrainArms(avatar, () => false, 0.05);
+    }
+    assert.ok(avatar.pose.scale.x > 0.99);
+  }
+});
+
+test('crouching at an angled wall corner does not push an arm into either wall', () => {
+  const avatars = factory();
+  const avatar = avatars.create();
+  avatar.root.position.set(0.52, 0, 0.48);
+  avatars.setFacingYaw(avatar, 50 * Math.PI / 180);
+  const solid = (x, y, z) => y >= 0 && y <= 2 && (x === 1 || z === -1);
+  for (let i = 0; i < 30; i++) {
+    avatars.update(avatar, {grounded: true, crouching: true, wallContact: 'hit'}, 0.05);
+    avatars.constrainArms(avatar, solid, 0.05);
+    assert.equal(avatar.pose.scale.x, 1);
+    for (const name of ['right_arm', 'left_arm']) {
+      const bounds = new THREE.Box3().setFromObject(avatar.limbs[name]);
+      assert.ok(bounds.max.x <= 1 + 1e-8 && bounds.min.z >= -1e-8);
+    }
+  }
 });
 
 test('jump takeoff has a brief anticipation followed by an extension', () => {

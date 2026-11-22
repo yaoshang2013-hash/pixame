@@ -117,7 +117,12 @@
         heldItemScene.add(heldItemLight);
         const perspectiveModes = ['first', 'thirdBack', 'thirdFront'];
         const settingsStorageKey = 'pixame.settings.v1';
-        const defaultSettings = {cameraSensitivity: 1, mobileControlScale: 1, cameraView: 'first', mobileMode: null, shoulderSide: 'right'};
+        const defaultSettings = {
+            cameraSensitivity: 1, mobileControlScale: 1, cameraView: 'first', mobileMode: null,
+            shoulderSide: 'right', highRenderRadius: 8, lowRenderRadius: 128
+        };
+        const minHighRenderRadius = 3, maxHighRenderRadius = 16;
+        const minLowRenderRadius = 4, maxLowRenderRadius = 256;
         const defaultKeybindings = {
             moveForward: ['KeyW', 'ArrowUp'],
             moveBackward: ['KeyS', 'ArrowDown'],
@@ -125,8 +130,9 @@
             moveRight: ['KeyD', 'ArrowRight'],
             jump: ['Space'],
             sprint: ['ShiftLeft'],
+            crouch: ['KeyC'],
             togglePerspective: ['KeyV'],
-            toggleShoulder: ['KeyC'],
+            toggleShoulder: ['KeyX'],
             toggleFlight: ['KeyF'],
             inventory: ['KeyE'],
             blockPalette: ['KeyB'],
@@ -142,7 +148,7 @@
         const keybindingActions = [
             ['moveForward', 'MOVE FORWARD'], ['moveBackward', 'MOVE BACKWARD'],
             ['moveLeft', 'MOVE LEFT'], ['moveRight', 'MOVE RIGHT'],
-            ['jump', 'JUMP'], ['sprint', 'SPRINT'],
+            ['jump', 'JUMP'], ['sprint', 'SPRINT'], ['crouch', 'CROUCH / DIVE'],
             ['togglePerspective', 'CHANGE CAMERA'], ['toggleShoulder', 'SWITCH SHOULDER'],
             ['toggleFlight', 'ADMIN FLIGHT'], ['inventory', 'INVENTORY'],
             ['blockPalette', 'BLOCK PALETTE'],
@@ -172,6 +178,29 @@
                         }
                         keybindings[action] = [...new Set(codes)];
                     }
+                    if (saved.keybindings.crouch === undefined) {
+                        const otherCodes = new Set(Object.entries(keybindings)
+                            .filter(([action]) => action !== 'crouch' && action !== 'toggleShoulder')
+                            .flatMap(([, codes]) => codes));
+                        const available = ['KeyX', 'KeyZ', 'KeyQ', 'KeyR', 'KeyG', 'KeyH', 'KeyJ', 'KeyK', 'KeyL'];
+                        if (keybindings.toggleShoulder.length === 1 && keybindings.toggleShoulder[0] === 'KeyC') {
+                            const replacement = available.find(code => !otherCodes.has(code));
+                            if (replacement) {
+                                keybindings.toggleShoulder = [replacement];
+                                if (replacement !== 'KeyX') {
+                                    settingsLoadError = `X is already assigned; SWITCH SHOULDER uses ${replacement.slice(3)}.`;
+                                }
+                            }
+                        }
+                        for (const code of keybindings.toggleShoulder) otherCodes.add(code);
+                        if (otherCodes.has('KeyC')) {
+                            const replacement = available.find(code => !otherCodes.has(code));
+                            if (replacement) {
+                                keybindings.crouch = [replacement];
+                                settingsLoadError = `C is already assigned; CROUCH / DIVE uses ${replacement.slice(3)}.`;
+                            }
+                        }
+                    }
                     const usedCodes = new Set();
                     for (const codes of Object.values(keybindings)) {
                         for (const code of codes) {
@@ -184,6 +213,16 @@
                         settingsLoadError = 'Invalid key bindings were reset to defaults.';
                     }
                 }
+                let highRenderRadius = saved.highRenderRadius === undefined ? defaultSettings.highRenderRadius : saved.highRenderRadius;
+                let lowRenderRadius = saved.lowRenderRadius === undefined ? defaultSettings.lowRenderRadius : saved.lowRenderRadius;
+                if (!Number.isInteger(highRenderRadius) || highRenderRadius < minHighRenderRadius || highRenderRadius > maxHighRenderRadius ||
+                    !Number.isInteger(lowRenderRadius) || lowRenderRadius < minLowRenderRadius || lowRenderRadius > maxLowRenderRadius ||
+                    lowRenderRadius <= highRenderRadius) {
+                    console.warn('Invalid saved render distances; using defaults.');
+                    settingsLoadError = 'Invalid render distances were reset to defaults.';
+                    highRenderRadius = defaultSettings.highRenderRadius;
+                    lowRenderRadius = defaultSettings.lowRenderRadius;
+                }
                 return {
                     cameraSensitivity: Number.isFinite(saved.cameraSensitivity)
                         ? Math.max(0.25, Math.min(3, saved.cameraSensitivity)) : defaultSettings.cameraSensitivity,
@@ -192,6 +231,8 @@
                     cameraView: perspectiveModes.includes(saved.cameraView) ? saved.cameraView : defaultSettings.cameraView,
                     mobileMode: typeof saved.mobileMode === 'boolean' ? saved.mobileMode : defaultSettings.mobileMode,
                     shoulderSide: saved.shoulderSide === 'left' ? 'left' : defaultSettings.shoulderSide,
+                    highRenderRadius,
+                    lowRenderRadius,
                     keybindings: invalidKeybindings ? createDefaultKeybindings() : keybindings
                 };
             } catch (error) {
@@ -1441,6 +1482,7 @@
         let furnaceOpen = false;
         const playerSaveKey = `pixame.player-save.v2.${roomId}`;
         let savedPlayerPosition = null;
+        let savedPlayerCrouching = false;
         let playerSaveReady = false;
         let playerSaveTimer = null;
         const activeWaterCells = new Set();
@@ -1479,6 +1521,7 @@
                 }
                 if (savedPlayer.position && Number.isFinite(savedPlayer.position.x) && Number.isFinite(savedPlayer.position.y) && Number.isFinite(savedPlayer.position.z)) {
                     savedPlayerPosition = savedPlayer.position;
+                    savedPlayerCrouching = savedPlayer.crouching === true;
                 }
             }
         } catch (error) {
@@ -1492,7 +1535,8 @@
                     hotbarItems,
                     backpackItems,
                     selectedHotbarIndex,
-                    position: {x: camera.position.x, y: camera.position.y, z: camera.position.z}
+                    position: {x: camera.position.x, y: camera.position.y, z: camera.position.z},
+                    crouching
                 }));
                 scheduleAccountProfileSave();
             } catch (error) {
@@ -1543,7 +1587,8 @@
                 hotbarItems,
                 backpackItems,
                 selectedHotbarIndex,
-                position: {x: camera.position.x, y: camera.position.y, z: camera.position.z}
+                position: {x: camera.position.x, y: camera.position.y, z: camera.position.z},
+                crouching
             };
         }
 
@@ -1556,6 +1601,7 @@
                 selectedInventoryItem = {container: 'hotbar', index: selectedHotbarIndex};
             }
             if (profile.position && Number.isFinite(profile.position.x) && Number.isFinite(profile.position.y) && Number.isFinite(profile.position.z)) {
+                restorePlayerStance(profile.crouching === true);
                 camera.position.set(profile.position.x, profile.position.y, profile.position.z);
             }
             updateHotbar();
@@ -1566,6 +1612,7 @@
             backpackItems.fill(null);
             selectedHotbarIndex = 0;
             selectedInventoryItem = {container: 'hotbar', index: 0};
+            restorePlayerStance(false);
             camera.position.copy(spawnPosition);
             updateHotbar();
         }
@@ -1602,7 +1649,6 @@
             const button = document.getElementById('admin-flight');
             button.hidden = !isPlayerAdmin;
             document.getElementById('admin-open').hidden = !isPlayerAdmin;
-            document.getElementById('mobile-down').hidden = !isPlayerAdmin;
             if (!isPlayerAdmin) document.getElementById('admin-screen').hidden = true;
             if (!isPlayerAdmin) flying = false;
             button.textContent = `FLIGHT [F]: ${flying ? 'ON' : 'OFF'}`;
@@ -2203,11 +2249,11 @@
             const rangeWarp = fbmNoise(worldX * 0.003 + 71.4, worldZ * 0.003 - 168.2) * 48;
             const rangeCenter = Math.sin(worldX * 0.006) * 46 + Math.sin(worldX * 0.013 + 1.1) * 16;
             const rangeOffset = worldZ + rangeWarp - rangeCenter;
-            const rangeDistance = Math.abs(rangeOffset - Math.round(rangeOffset / 190) * 190);
-            const rangeRegion = smoothstep(-0.12, 0.3, fbmNoise(worldX * 0.004 + 101.8, worldZ * 0.004 + 28.6));
-            const mountainness = (1 - smoothstep(10, 36, rangeDistance)) * rangeRegion;
+            const rangeDistance = Math.abs(rangeOffset - Math.round(rangeOffset / 155) * 155);
+            const rangeRegion = smoothstep(-0.22, 0.22, fbmNoise(worldX * 0.004 + 101.8, worldZ * 0.004 + 28.6));
+            const mountainness = (1 - smoothstep(13, 43, rangeDistance)) * rangeRegion;
             const ridgeNoise = 1 - Math.abs(fbmNoise(worldX * 0.026 - 42.7, worldZ * 0.026 + 93.1));
-            const mountainRelief = mountainness * (3 + ridgeNoise * 15) * (1 - broadDesertWeight * 0.65);
+            const mountainRelief = mountainness * (5 + ridgeNoise * 26) * (1 - broadDesertWeight * 0.5);
             const temperature = clamp01(baseTemperature - Math.max(0, mountainRelief - 2) * 0.045);
             const snowWeight = 1 - smoothstep(0.16, 0.48, temperature);
             const desertWeight = smoothstep(0.58, 0.84, temperature) * (1 - smoothstep(0.3, 0.7, moisture)) * (1 - snowWeight);
@@ -2225,7 +2271,14 @@
             const riverWeight = (1 - smoothstep(0.024, 0.09, riverNoise)) * riverClimate;
             const riverBankWeight = (1 - smoothstep(0.04, 0.4, riverNoise)) *
                 smoothstep(0.15, 0.35, moisture) * smoothstep(0.1, 0.25, baseTemperature);
-            const terrainHeight = Math.max(1, Math.round(lerp(climateHeight + mountainRelief + humidRelief, 1, riverBankWeight)));
+            const canyonField = Math.abs(fbmNoise(worldX * 0.009 + 524.1, worldZ * 0.009 - 361.8));
+            const canyonRegion = smoothstep(-0.05, 0.25, fbmNoise(worldX * 0.003 + 17.9, worldZ * 0.003 + 392.6));
+            const canyonWeight = (1 - smoothstep(0.015, 0.055, canyonField)) * canyonRegion *
+                smoothstep(8, 18, climateHeight + mountainRelief);
+            const undisturbedHeight = lerp(climateHeight + mountainRelief + humidRelief, 1,
+                riverBankWeight * (1 - mountainness * 0.7));
+            const pitDepth = PixameCaves.surfacePitDepth(worldX, worldZ, roomSeeds[roomId]);
+            const terrainHeight = Math.max(1, Math.round(lerp(undisturbedHeight, 2, canyonWeight) - pitDepth));
             const isWater = riverWeight > 0.54 && mountainness < 0.45 && snowWeight < 0.6;
             const height = isWater ? -1 : terrainHeight;
             const choiceValue = Math.sin(worldX * 127.1 + worldZ * 311.7 + roomSeeds[roomId]) * 43758.5453;
@@ -2252,14 +2305,34 @@
                 grassGreen * grassWeight + 0.68 * desertWeight + 0.88 * snowWeight,
                 grassBlue * grassWeight + 0.42 * desertWeight + 0.98 * snowWeight
             ];
-            return {height, temperature, moisture, mountainness, mountainRelief, riverField, riverWeight, isWater, snowWeight, desertWeight, grassWeight, biome, surfaceType, treeSpecies, treeDensity, color};
+            return {height, temperature, moisture, mountainness, mountainRelief, canyonWeight, pitDepth, riverField, riverWeight, isWater, snowWeight, desertWeight, grassWeight, biome, surfaceType, treeSpecies, treeDensity, color};
+        }
+
+        const mountainAnchorCache = new Map();
+        function mountainProfileAt(x, z) {
+            const seed = roomSeeds[roomId];
+            return PixameCaves.mountainProfile(x, z, seed, (anchorX, anchorZ) => {
+                const key = `${seed},${anchorX},${anchorZ}`;
+                if (!mountainAnchorCache.has(key)) {
+                    if (mountainAnchorCache.size >= 256) mountainAnchorCache.delete(mountainAnchorCache.keys().next().value);
+                    mountainAnchorCache.set(key, sampleTerrainColumn(anchorX, anchorZ));
+                }
+                return mountainAnchorCache.get(key);
+            });
+        }
+
+        function mountainSupportAt(profile, y) {
+            return !!profile && (profile.support && y >= profile.floor && y <= profile.ceiling ||
+                profile.beam && y === profile.ceiling);
         }
 
         function sampleTerrainHeight(worldX, worldZ) {
             const cellX = Math.floor(worldX);
             const cellZ = Math.floor(worldZ);
             let height = activeWaterCells.has(terrainColumnKey(cellX, cellZ)) ? -1 : sampleTerrainColumn(cellX, cellZ).height;
-            while (height > 0 && removedBlocks.has(blockKey(cellX, height - 1, cellZ))) height--;
+            const profile = mountainProfileAt(cellX, cellZ);
+            while (height > 0 && (removedBlocks.has(blockKey(cellX, height - 1, cellZ)) ||
+                PixameCaves.contains(profile, height - 1) && !mountainSupportAt(profile, height - 1))) height--;
             const placed = placedColumns.get(terrainColumnKey(cellX, cellZ));
             if (placed) {
                 for (const [y, type] of placed) if (type !== 'short_grass') height = Math.max(height, y + 1);
@@ -2431,7 +2504,16 @@
                     const key = cellKey(nextX, nextZ);
                     if (filled.has(key)) continue;
                     const column = columnAt(nextX, nextZ);
-                    if (sampleTerrainHeight(nextX, nextZ) > 1 || column.snowWeight >= 0.6) continue;
+                    if (column.height > 1 || column.snowWeight >= 0.6 ||
+                        placedBlocks.has(blockKey(nextX, -1, nextZ)) || placedBlocks.has(blockKey(nextX, 0, nextZ))) continue;
+                    let open = true;
+                    for (let y = -1; y < Math.min(column.height, waterLevel); y++) {
+                        if (!removedBlocks.has(blockKey(nextX, y, nextZ))) {
+                            open = false;
+                            break;
+                        }
+                    }
+                    if (!open) continue;
                     filled.set(key, distance + 1);
                     queue.push([nextX, nextZ, distance + 1]);
                 }
@@ -2449,7 +2531,10 @@
                         if (!removedBlocks.has(blockKey(x, -2, z))) waterBed.push([x, -2, z]);
                     }
                     if (isWater) continue;
+                    const mountainCave = height > 2 ? mountainProfileAt(x, z) : null;
+                    const openSurface = PixameCaves.contains(mountainCave, height - 1);
                     if (column.surfaceType === 'grass' && column.snowWeight < 0.5 &&
+                        !openSurface &&
                         !removedBlocks.has(blockKey(x, height - 1, z)) &&
                         !removedBlocks.has(blockKey(x, height, z)) &&
                         !placedBlocks.has(blockKey(x, height, z))) {
@@ -2460,12 +2545,33 @@
                     }
                     if (lod !== 'high') {
                         const type = column.surfaceType === 'sand' || column.surfaceType === 'snow' ? column.surfaceType : 'grass';
-                        addGroupedBlock(lowTerrainBlocks, type, type === 'grass'
-                            ? [x, 0, z, height, ...grassBiomeColor(column)]
-                            : [x, 0, z, height]);
+                        const addTerrainSpan = (bottom, top) => {
+                            if (top <= bottom) return;
+                            const spanType = top === height ? type : 'stone';
+                            addGroupedBlock(lowTerrainBlocks, spanType, spanType === 'grass'
+                                ? [x, bottom, z, top - bottom, ...grassBiomeColor(column)]
+                                : [x, bottom, z, top - bottom]);
+                        };
+                        if (!mountainCave) {
+                            addTerrainSpan(0, height);
+                        } else {
+                            addTerrainSpan(0, Math.min(height, mountainCave.floor));
+                            addTerrainSpan(Math.min(height, mountainCave.ceiling + 1), height);
+                            for (let y = mountainCave.floor; y <= mountainCave.ceiling && y < height; y++) {
+                                const key = blockKey(x, y, z);
+                                if (mountainSupportAt(mountainCave, y) && !removedBlocks.has(key) && !placedBlocks.has(key)) {
+                                    addGroupedBlock(lowPlacedBlocks, 'wood', [x, y, z]);
+                                }
+                            }
+                        }
                     } else {
                         for (let y = 0; y < height; y++) {
-                            if (removedBlocks.has(blockKey(x, y, z))) continue;
+                            const key = blockKey(x, y, z);
+                            if (removedBlocks.has(key)) continue;
+                            if (PixameCaves.contains(mountainCave, y)) {
+                                if (mountainSupportAt(mountainCave, y) && !placedBlocks.has(key)) highWood.push([x, y, z]);
+                                continue;
+                            }
                             if (column.surfaceType === 'sand') {
                                 highSand.push([x, y, z]);
                             } else if (y === height - 1 && column.surfaceType === 'snow') {
@@ -2474,7 +2580,9 @@
                                 const tint = grassBiomeColor(column);
                                 highGrass.push([x, y, z, 1, ...tint]);
                             } else if (y < height - 3) {
-                                highStone.push([x, y, z]);
+                                const ore = mountainCave && y >= mountainCave.floor - 2 &&
+                                    y <= mountainCave.ceiling + 2 && undergroundBlockType(x, y, z) === 'iron_ore';
+                                (ore ? highIronOre : highStone).push([x, y, z]);
                             } else {
                                 highDirt.push([x, y, z]);
                             }
@@ -2483,10 +2591,10 @@
 
                     const treeValue = Math.sin(x * 127.1 + z * 311.7) * 43758.5453;
                     const treeRoll = treeValue - Math.floor(treeValue);
-                    if (!column.treeSpecies || treeRoll >= column.treeDensity || x < startX + 2 || x >= startX + chunkSize - 2 || z < startZ + 2 || z >= startZ + chunkSize - 2) continue;
+                    if (openSurface || !column.treeSpecies || treeRoll >= column.treeDensity || x < startX + 2 || x >= startX + chunkSize - 2 || z < startZ + 2 || z >= startZ + chunkSize - 2) continue;
 
                     const heightValue = Math.sin(x * 269.5 + z * 183.3) * 15731.743;
-                    const variation = Math.floor((heightValue - Math.floor(heightValue)) * 3);
+                    const variation = Math.floor((heightValue - Math.floor(heightValue)) * 6);
                     const species = column.treeSpecies;
                     const trunkHeight = (species === 'jungle' ? 7 : species === 'spruce' || species === 'birch' ? 5 : 4) + variation;
                     const treeBaseY = height;
@@ -2504,12 +2612,13 @@
                     for (let y = treeBaseY; y < treeBaseY + trunkHeight; y++) {
                         addTreeBlock(x, y, z, 'wood');
                     }
-                    const branchCount = species === 'spruce' ? 2 : 3 + variation % 2;
+                    const branchValue = Math.sin(x * 47.91 + z * 181.43 + roomSeeds[roomId]) * 32719.73;
+                    const branchCount = 2 + Math.floor((branchValue - Math.floor(branchValue)) * 4);
                     const directions = [[1, 0], [0, 1], [-1, 0], [0, -1]];
                     const directionOffset = Math.floor((heightValue - Math.floor(heightValue)) * 4);
                     for (let i = 0; i < branchCount; i++) {
                         const [dx, dz] = directions[(i + directionOffset) % directions.length];
-                        const branchY = treeBaseY + trunkHeight - 2 - (i % 2);
+                        const branchY = treeBaseY + trunkHeight - 2 - (i % 3);
                         addTreeBlock(x + dx, branchY, z + dz, 'wood');
                         addTreeBlock(x + dx * 2, branchY + (i % 2), z + dz * 2, 'wood');
                         addTreeBlock(x + dx * 2, branchY + 1 + (i % 2), z + dz * 2, 'leaves');
@@ -2697,10 +2806,13 @@
         }
 
         const fullDetailRadius = 80;
-        const highQualityRadius = 10 * chunkSize;
-        const mediumQualityRadius = 25 * chunkSize;
-        const distantTerrainRadius = 256 * chunkSize;
-        const chunkSearchRadius = 26;
+        function mediumRenderRadius(high, low) {
+            return high + Math.round((low - high) * 0.1);
+        }
+        let highQualityRadius = gameSettings.highRenderRadius * chunkSize;
+        let mediumQualityRadius = mediumRenderRadius(gameSettings.highRenderRadius, gameSettings.lowRenderRadius) * chunkSize;
+        let distantTerrainRadius = gameSettings.lowRenderRadius * chunkSize;
+        let chunkSearchRadius = Math.ceil(mediumQualityRadius / chunkSize) + 1;
         let pendingTerrainChunks = [];
         let terrainBuildScheduled = false;
         let distantTerrainMesh = null;
@@ -2775,7 +2887,7 @@
             const caveView = camera.position.y < 0;
             if (!crossedChunk && caveView === lastCaveView && roomId === distantTerrainRoomId &&
                 movedX * movedX + movedZ * movedZ < 16) return;
-            if (caveView !== lastCaveView) {
+            if (caveView !== lastCaveView || !scene.fog) {
                 scene.fog = caveView ? new THREE.Fog(0x1b2533, 24, 55)
                     : new THREE.Fog(0x87ceeb, distantTerrainRadius * 0.75, distantTerrainRadius);
                 scene.background.setHex(caveView ? 0x1b2533 : 0x87ceeb);
@@ -2838,7 +2950,7 @@
             const generation = ++distantTerrainGeneration;
             const centerX = camera.position.x;
             const centerZ = camera.position.z;
-            const gridRadiusChunks = 264;
+            const gridRadiusChunks = gameSettings.lowRenderRadius + 10;
             const gridIntervals = gridRadiusChunks * 2;
             const gridSize = gridIntervals + 1;
             const vertexCount = gridSize * gridSize;
@@ -2922,6 +3034,30 @@
             }
 
             buildRows();
+        }
+
+        function applyTerrainRenderSettings() {
+            highQualityRadius = gameSettings.highRenderRadius * chunkSize;
+            mediumQualityRadius = mediumRenderRadius(gameSettings.highRenderRadius, gameSettings.lowRenderRadius) * chunkSize;
+            distantTerrainRadius = gameSettings.lowRenderRadius * chunkSize;
+            chunkSearchRadius = Math.ceil(mediumQualityRadius / chunkSize) + 1;
+            camera.far = distantTerrainRadius + chunkSize * 8;
+            camera.updateProjectionMatrix();
+            viewCamera.far = camera.far;
+            viewCamera.updateProjectionMatrix();
+            if (camera.position.y >= 0) scene.fog = new THREE.Fog(0x87ceeb, distantTerrainRadius * 0.75, distantTerrainRadius);
+            lastTerrainLodX = null;
+            lastTerrainLodZ = null;
+            distantTerrainAnchorX = null;
+            distantTerrainAnchorZ = null;
+            distantTerrainGeneration++;
+            if (distantTerrainMesh) {
+                floorGroup.remove(distantTerrainMesh);
+                distantTerrainMesh.geometry.dispose();
+                distantTerrainMesh.material.dispose();
+                distantTerrainMesh = null;
+            }
+            updateTerrainChunks();
         }
 
         scene.add(floorGroup);
@@ -3025,17 +3161,36 @@
         });
 
         const floorTop = 1.0;
-        const playerEyeHeight = 1.8;
+        const standingPlayerEyeHeight = 1.8;
+        const crouchedPlayerEyeHeight = 1.5;
+        let crouching = savedPlayerCrouching;
+        let playerEyeHeight = crouching ? crouchedPlayerEyeHeight : standingPlayerEyeHeight;
         const playerStandOffset = 0.0;
-        const playerBodyHeight = playerEyeHeight + 0.1;
-        const playerRadius = 0.2;
+        let playerBodyHeight = playerEyeHeight + 0.1;
+        const playerRadius = 0.48;
         const spawnColumn = sampleTerrainColumn(0, 0);
         const spawnGroundY = isWaterAt(0, 0) ? waterLevel : spawnColumn.height;
-        const spawnPosition = new THREE.Vector3(0.5, spawnGroundY + playerEyeHeight + playerStandOffset, 0.5);
+        const spawnPosition = new THREE.Vector3(0.5, spawnGroundY + standingPlayerEyeHeight + playerStandOffset, 0.5);
         camera.position.copy(spawnPosition);
         if (savedPlayerPosition) camera.position.set(savedPlayerPosition.x, savedPlayerPosition.y, savedPlayerPosition.z);
         playerSaveReady = true;
         savePlayerState();
+
+        function restorePlayerStance(value) {
+            crouching = value;
+            playerEyeHeight = crouching ? crouchedPlayerEyeHeight : standingPlayerEyeHeight;
+            playerBodyHeight = playerEyeHeight + 0.1;
+        }
+
+        function updatePlayerStance(wantsCrouch) {
+            if (wantsCrouch === crouching) return;
+            const nextEyeHeight = wantsCrouch ? crouchedPlayerEyeHeight : standingPlayerEyeHeight;
+            const nextPosition = camera.position.clone();
+            nextPosition.y += nextEyeHeight - playerEyeHeight;
+            if (!wantsCrouch && findHeadCollision(camera.position, nextPosition)) return;
+            camera.position.copy(nextPosition);
+            restorePlayerStance(wantsCrouch);
+        }
 
         function worldGroundEyeY(worldX, worldZ, maxFeetY) {
             const cellX = Math.floor(worldX);
@@ -3067,7 +3222,7 @@
 
         function createBodyProbe(position) {
             const feetY = Math.round((position.y - playerEyeHeight) * 1000) / 1000;
-            const bodyRadius = Math.max(0.12, playerRadius - 0.02);
+            const bodyRadius = playerRadius;
             return new THREE.Box3(
                 new THREE.Vector3(position.x - bodyRadius, feetY + 0.08, position.z - bodyRadius),
                 new THREE.Vector3(position.x + bodyRadius, feetY + playerBodyHeight, position.z + bodyRadius)
@@ -3141,6 +3296,10 @@
             if (y < -3 && y > worldBottomY) return !isCaveAir(x, y, z);
             if (isWaterAt(x + 0.5, z + 0.5)) return y === -3 || y === -2;
             const height = sampleTerrainColumn(x, z).height;
+            if (y >= 0 && y < height) {
+                const profile = mountainProfileAt(x, z);
+                if (PixameCaves.contains(profile, y)) return mountainSupportAt(profile, y);
+            }
             return y > worldBottomY && y < height;
         }
 
@@ -4083,7 +4242,7 @@
                     [x, y, z] = record;
                     const recordHeight = record[3] || 1;
                     if (recordHeight > 1) {
-                        y = Math.max(0, Math.min(recordHeight - 1, Math.floor(hit.point.y)));
+                        y = Math.max(y, Math.min(y + recordHeight - 1, Math.floor(hit.point.y)));
                     }
                     type = mesh.userData.blockType === 'tree' ? record[7] : mesh.userData.blockType || record[7];
                     if (!type) {
@@ -4178,6 +4337,7 @@
             );
             if (selected.type !== 'short_grass' && boxesOverlapStrict(playerBox, newBlockBox)) return;
 
+            startHeldItemSwing('place');
             if (replaceGrass || selected.type === 'short_grass') removedBlocks.add(key);
             placedBlocks.set(key, selected.type);
             const columnKey = terrainColumnKey(x, z);
@@ -4224,9 +4384,10 @@
         }
 
         function updateRemotePlayer(remotePlayer, playerData) {
-            const position = new THREE.Vector3(playerData.x, playerData.y - playerEyeHeight, playerData.z);
-            const isMoving = remotePlayer.lastPosition &&
-                Math.hypot(remotePlayer.lastPosition.x - position.x, remotePlayer.lastPosition.z - position.z) > 0.01;
+            const remoteEyeHeight = playerData.crouching ? crouchedPlayerEyeHeight : standingPlayerEyeHeight;
+            const position = new THREE.Vector3(playerData.x, playerData.y - remoteEyeHeight, playerData.z);
+            const isMoving = typeof playerData.moving === 'boolean' ? playerData.moving : !!(remotePlayer.lastPosition &&
+                Math.hypot(remotePlayer.lastPosition.x - position.x, remotePlayer.lastPosition.z - position.z) > 0.01);
             remotePlayer.avatar.root.position.copy(position);
             avatarFactory.setFacingYaw(remotePlayer.avatar, playerData.yaw || 0);
             remotePlayer.lastPosition = position;
@@ -4234,8 +4395,10 @@
                 moving: !!isMoving,
                 forwardMove: Number.isFinite(playerData.forwardMove) ? playerData.forwardMove : (isMoving ? 1 : 0),
                 strafeMove: Number.isFinite(playerData.strafeMove) ? playerData.strafeMove : 0,
+                horizontalSpeed: Number.isFinite(playerData.horizontalSpeed) ? playerData.horizontalSpeed : null,
                 sprinting: !!playerData.sprinting,
                 mining: !!playerData.mining,
+                crouching: !!playerData.crouching,
                 swimming: !!playerData.swimming,
                 floating: !!playerData.floating,
                 flying: !!playerData.flying,
@@ -4243,6 +4406,9 @@
                 verticalSpeed: Number.isFinite(playerData.verticalSpeed) ? playerData.verticalSpeed : 0,
                 wallContact: playerData.wallContact,
                 wallSide: playerData.wallSide,
+                wallLevel: playerData.wallLevel,
+                wallBlock: playerData.wallBlock,
+                wallFront: playerData.wallFront,
                 headHit: !!playerData.headHit,
                 braking: !!playerData.braking
             };
@@ -4326,7 +4492,7 @@
         let velocityY = 0;
         let grounded = true;
         let headHitTimer = 0;
-        const move = { forward: false, back: false, left: false, right: false, sprint: false, flyUp: false, flyDown: false };
+        const move = { forward: false, back: false, left: false, right: false, sprint: false, crouch: false, jump: false, flyUp: false, flyDown: false };
         const mobileControls = document.getElementById('mobile-controls');
         const mobileModeToggle = document.getElementById('mobile-mode-toggle');
         const settingsButton = document.getElementById('settings-button');
@@ -4336,6 +4502,11 @@
         const cameraSensitivityValue = document.getElementById('camera-sensitivity-value');
         const mobileControlSizeInput = document.getElementById('mobile-control-size');
         const mobileControlSizeValue = document.getElementById('mobile-control-size-value');
+        const highRenderRadiusInput = document.getElementById('high-render-radius');
+        const highRenderRadiusValue = document.getElementById('high-render-radius-value');
+        const mediumRenderRadiusValue = document.getElementById('medium-render-radius-value');
+        const lowRenderRadiusInput = document.getElementById('low-render-radius');
+        const lowRenderRadiusValue = document.getElementById('low-render-radius-value');
         const cameraPerspectiveSelect = document.getElementById('camera-perspective');
         const shoulderSideRow = document.getElementById('shoulder-side-row');
         const shoulderSideSelect = document.getElementById('shoulder-side');
@@ -4398,7 +4569,7 @@
             joystickPointer = null;
             lookPointer = null;
             move.forward = move.back = move.left = move.right = false;
-            move.sprint = move.flyUp = move.flyDown = false;
+            move.sprint = move.crouch = move.jump = move.flyUp = move.flyDown = false;
             sprintBrake = null;
             lastSprintDirection = null;
             wasSprintingOnGround = false;
@@ -4444,11 +4615,25 @@
             }
             settingsButton.setAttribute('aria-expanded', String(open));
         }
+        function renderTerrainRadiusPreview() {
+            const high = Number(highRenderRadiusInput.value);
+            const low = Number(lowRenderRadiusInput.value);
+            highRenderRadiusInput.max = String(Math.min(maxHighRenderRadius, low - 1));
+            lowRenderRadiusInput.min = String(Math.max(minLowRenderRadius, high + 1));
+            highRenderRadiusValue.textContent = `${high} CHUNKS`;
+            mediumRenderRadiusValue.textContent = `${mediumRenderRadius(high, low)} CHUNKS`;
+            lowRenderRadiusValue.textContent = `${low} CHUNKS`;
+        }
         function renderSettings() {
             cameraSensitivityInput.value = String(Math.round(gameSettings.cameraSensitivity * 100));
             cameraSensitivityValue.textContent = `${cameraSensitivityInput.value}%`;
             mobileControlSizeInput.value = String(Math.round(gameSettings.mobileControlScale * 100));
             mobileControlSizeValue.textContent = `${mobileControlSizeInput.value}%`;
+            highRenderRadiusInput.max = String(maxHighRenderRadius);
+            lowRenderRadiusInput.min = String(minLowRenderRadius);
+            highRenderRadiusInput.value = String(gameSettings.highRenderRadius);
+            lowRenderRadiusInput.value = String(gameSettings.lowRenderRadius);
+            renderTerrainRadiusPreview();
             cameraPerspectiveSelect.value = perspectiveModes[perspectiveModeIndex];
             shoulderSideSelect.value = gameSettings.shoulderSide;
             shoulderSideRow.hidden = perspectiveModes[perspectiveModeIndex] !== 'thirdBack';
@@ -4469,6 +4654,15 @@
             updateMobileControlScale();
             saveGameSettings();
         });
+        for (const input of [highRenderRadiusInput, lowRenderRadiusInput]) {
+            input.addEventListener('input', renderTerrainRadiusPreview);
+            input.addEventListener('change', () => {
+                gameSettings.highRenderRadius = Number(highRenderRadiusInput.value);
+                gameSettings.lowRenderRadius = Number(lowRenderRadiusInput.value);
+                applyTerrainRenderSettings();
+                saveGameSettings();
+            });
+        }
         cameraPerspectiveSelect.addEventListener('change', () => {
             perspectiveModeIndex = perspectiveModes.indexOf(cameraPerspectiveSelect.value);
             gameSettings.cameraView = cameraPerspectiveSelect.value;
@@ -4530,6 +4724,7 @@
             renderSettings();
             updateMobileControlScale();
             updateMobileMode();
+            applyTerrainRenderSettings();
             saveGameSettings();
         });
         updateMobileMode();
@@ -4578,16 +4773,18 @@
         });
 
         function jump() {
+            move.jump = true;
             if (flying) {
                 move.flyUp = true;
                 return;
             }
             const feetY = camera.position.y - playerEyeHeight;
-            if (grounded) {
+            if (waterSurfaceAt(camera.position.x, feetY, camera.position.z) !== null) {
+                velocityY = Math.max(velocityY, speed * 0.6);
+                grounded = false;
+            } else if (grounded) {
                 velocityY = jumpSpeed;
                 grounded = false;
-            } else if (waterSurfaceAt(camera.position.x, feetY, camera.position.z) !== null) {
-                velocityY = Math.max(velocityY, jumpSpeed * 0.75);
             }
         }
 
@@ -4616,8 +4813,9 @@
             button.addEventListener('pointerup', stop);
             button.addEventListener('pointercancel', stop);
         }
-        bindMobileHold('mobile-jump', jump, () => { move.flyUp = false; });
-        bindMobileHold('mobile-down', () => { if (flying) move.flyDown = true; }, () => { move.flyDown = false; });
+        bindMobileHold('mobile-jump', jump, () => { move.jump = move.flyUp = false; });
+        bindMobileHold('mobile-down', () => { move.crouch = true; if (flying) move.flyDown = true; },
+            () => { move.crouch = move.flyDown = false; });
         bindMobileHold('mobile-mine', startMining, stopMining);
         document.getElementById('mobile-place').addEventListener('click', () => {
             if (canUseMobileControls()) performBlockAction(2);
@@ -4639,47 +4837,80 @@
         const shoulderHeightOffset = 0.35;
         let localAimDirection = null;
         const heldItemSwingDuration = 0.32;
+        const heldItemPlaceDuration = 0.24;
         let heldItemSwingElapsed = heldItemSwingDuration;
+        let heldItemAction = 'mine';
         let heldItemWalkPhase = 0;
         let heldItemWalkAmount = 0;
+        let heldItemSwimPhase = 0;
+        let heldItemSwimAmount = 0;
+        let heldItemAirAmount = 0;
+        let heldItemLanding = 0;
+        let heldItemWasGrounded = true;
+        let heldItemPreviousVerticalSpeed = 0;
 
-        function startHeldItemSwing() {
-            if (heldItemSwingElapsed >= heldItemSwingDuration) heldItemSwingElapsed = 0;
+        function startHeldItemSwing(action = 'mine') {
+            const duration = heldItemAction === 'place' ? heldItemPlaceDuration : heldItemSwingDuration;
+            if (action === 'place' || heldItemSwingElapsed >= duration) {
+                heldItemAction = action;
+                heldItemSwingElapsed = 0;
+            }
         }
 
-        function updateHeldItemAnimation(dt, horizontalDistance, canAnimate) {
+        function updateHeldItemAnimation(dt, horizontalDistance, canAnimate, swimming, floating) {
             const walking = canAnimate && grounded && horizontalDistance > 0.00001;
             if (walking) {
-                if (playerAvatar) heldItemWalkPhase = playerAvatar.phase;
-                else heldItemWalkPhase += dt * (move.sprint ? 12.5 : 8.5);
+                heldItemWalkPhase += dt * (crouching ? 5 : move.sprint ? 12.5 : 8.5);
             }
             heldItemWalkAmount += ((walking ? 1 : 0) - heldItemWalkAmount) * (1 - Math.exp(-12 * dt));
-            if (!canAnimate) heldItemSwingElapsed = heldItemSwingDuration;
-            else if (miningActive && heldItemSwingElapsed >= heldItemSwingDuration) startHeldItemSwing();
-            const swing = heldItemSwingElapsed < heldItemSwingDuration
-                ? Math.sin(Math.PI * heldItemSwingElapsed / heldItemSwingDuration)
+            const inWater = canAnimate && (swimming || floating);
+            if (inWater) {
+                heldItemSwimPhase += dt * (swimming ? 6.5 : horizontalDistance > 0.00001 ? 4.5 : 1.4);
+            }
+            heldItemSwimAmount += ((inWater ? 1 : 0) - heldItemSwimAmount) * (1 - Math.exp(-8 * dt));
+            const airTarget = canAnimate && !grounded && !inWater && !flying
+                ? Math.max(-1, Math.min(1, velocityY / jumpSpeed)) : 0;
+            heldItemAirAmount += (airTarget - heldItemAirAmount) * (1 - Math.exp(-10 * dt));
+            if (canAnimate && grounded && !heldItemWasGrounded && !inWater && !flying) {
+                heldItemLanding = Math.min(1, Math.abs(heldItemPreviousVerticalSpeed) / jumpSpeed);
+            }
+            heldItemLanding *= Math.exp(-12 * dt);
+            heldItemWasGrounded = canAnimate ? grounded || inWater || flying : true;
+            heldItemPreviousVerticalSpeed = canAnimate ? velocityY : 0;
+            let duration = heldItemAction === 'place' ? heldItemPlaceDuration : heldItemSwingDuration;
+            if (!canAnimate) heldItemSwingElapsed = duration;
+            else if (miningActive && heldItemSwingElapsed >= duration) {
+                startHeldItemSwing();
+                duration = heldItemSwingDuration;
+            }
+            const action = heldItemSwingElapsed < duration
+                ? Math.sin(Math.PI * heldItemSwingElapsed / duration)
                 : 0;
-            heldItemSwingElapsed = Math.min(heldItemSwingDuration, heldItemSwingElapsed + dt);
+            const swing = heldItemAction === 'mine' ? action : 0;
+            const place = heldItemAction === 'place' ? action : 0;
+            heldItemSwingElapsed = Math.min(duration, heldItemSwingElapsed + dt);
             const bob = Math.sin(heldItemWalkPhase) * heldItemWalkAmount * 0.7;
+            const stroke = Math.sin(heldItemSwimPhase) * heldItemSwimAmount;
             const fovScale = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-            const itemDepth = 0.82 + swing * 0.035;
+            const itemDepth = 0.82 + swing * 0.035 + place * 0.06 + stroke * 0.025;
             const itemHalfWidth = itemDepth * fovScale * camera.aspect;
             const baseX = Math.max(0, Math.min(0.36, itemHalfWidth - 0.155));
             heldItemModel.position.set(
-                baseX + bob * 0.012 - swing * 0.075,
-                -0.3 + Math.abs(bob) * 0.012 - swing * 0.045,
+                baseX + bob * 0.012 - swing * 0.075 - place * 0.025 + stroke * 0.025,
+                -0.3 + Math.abs(bob) * 0.012 - swing * 0.045 - place * 0.025 +
+                    stroke * 0.025 + heldItemAirAmount * 0.035 - heldItemLanding * 0.05,
                 -itemDepth
             );
             heldItemModel.rotation.set(
-                -0.2 - swing * 0.55,
-                -0.7 + bob * 0.035 + swing * 0.16,
-                1.35 + bob * 0.04 - swing * 0.35
+                -0.2 - swing * 0.55 + place * 0.18 + stroke * 0.12 - heldItemAirAmount * 0.15 + heldItemLanding * 0.2,
+                -0.7 + bob * 0.035 + swing * 0.16 + place * 0.06 + stroke * 0.07,
+                1.35 + bob * 0.04 - swing * 0.35 + place * 0.12 + stroke * 0.08
             );
             if (heldItemArm) {
                 heldItemArm.rotation.set(
-                    0.12 - swing * 0.15,
-                    -0.08 + bob * 0.02 + swing * 0.12,
-                    -1.85 - Math.PI / 6 - swing * 0.25
+                    0.12 - swing * 0.15 + place * 0.08 + stroke * 0.08 - heldItemAirAmount * 0.08 + heldItemLanding * 0.1,
+                    -0.08 + bob * 0.02 + swing * 0.12 + stroke * 0.04,
+                    -1.85 - Math.PI / 6 - swing * 0.25 + place * 0.08 + stroke * 0.05
                 );
                 firstPersonHandOffset.set(0, -10 / 16, 0)
                     .applyEuler(heldItemArm.rotation)
@@ -4885,6 +5116,7 @@
                 if (flying) move.flyDown = true;
                 else move.sprint = true;
             }
+            if (isKeyBound('crouch', e)) move.crouch = true;
             if (isKeyBound('jump', e)) {
                 if (flying) e.preventDefault();
                 jump();
@@ -4897,7 +5129,8 @@
             if (isKeyBound('moveLeft', e)) move.left = false;
             if (isKeyBound('moveRight', e)) move.right = false;
             if (isKeyBound('sprint', e)) { move.sprint = false; move.flyDown = false; }
-            if (isKeyBound('jump', e)) move.flyUp = false;
+            if (isKeyBound('crouch', e)) move.crouch = false;
+            if (isKeyBound('jump', e)) move.jump = move.flyUp = false;
         });
 
         renderer.domElement.addEventListener('mousedown', e => {
@@ -4970,6 +5203,95 @@
             return {blockedX, blockedZ};
         }
 
+        function wallAnimationContact(position, right, displacement, blockedX, blockedZ, moving, checkNearby) {
+            const probe = createBodyProbe(position);
+            const splitY = position.y - playerEyeHeight + Math.min(1, playerBodyHeight * 0.55);
+            const solids = new Map();
+            const solidAt = (x, y, z) => {
+                const key = `${x},${y},${z}`;
+                if (!solids.has(key)) solids.set(key, isSolidBlockAt(x, y, z));
+                return solids.get(key);
+            };
+            const overlap = (box, x, z) => Math.max(0, Math.min(box.max.x, x + 1) - Math.max(box.min.x, x)) *
+                Math.max(0, Math.min(box.max.z, z + 1) - Math.max(box.min.z, z));
+            function levelsInDirection(dx, dz, frontOnly = false) {
+                const next = probe.clone().translate(new THREE.Vector3(dx, 0, dz));
+                let levels = 0;
+                let block = null, blockDistance = Infinity;
+                let obstacle = null, obstacleDistance = Infinity;
+                for (let x = Math.floor(next.min.x); x < Math.ceil(next.max.x); x++) {
+                    for (let z = Math.floor(next.min.z); z < Math.ceil(next.max.z); z++) {
+                        if (overlap(next, x, z) <= overlap(probe, x, z) + 0.000001) continue;
+                        if (frontOnly && !blockIsInFront({x, z})) continue;
+                        const distance = Math.hypot(
+                            Math.max(x - position.x, 0, position.x - x - 1),
+                            Math.max(z - position.z, 0, position.z - z - 1)
+                        );
+                        for (let y = Math.floor(next.min.y); y < Math.ceil(next.max.y); y++) {
+                            if (!solidAt(x, y, z)) continue;
+                            if (distance < obstacleDistance) {
+                                obstacle = {x, y, z};
+                                obstacleDistance = distance;
+                            }
+                            if (Math.min(y + 1, splitY) > Math.max(y, next.min.y) + 0.001) {
+                                levels |= 1;
+                                if (distance < blockDistance && !solidAt(x, y + 1, z)) {
+                                    block = {x, y, z};
+                                    blockDistance = distance;
+                                }
+                            }
+                            if (Math.min(y + 1, next.max.y) > Math.max(y, splitY) + 0.001) levels |= 2;
+                        }
+                    }
+                }
+                return {levels, block, blockDistance, obstacle, obstacleDistance};
+            }
+            const levelName = levels => levels === 1 ? 'lower' : levels === 2 ? 'upper' : levels === 3 ? 'both' : null;
+            const blockIsInFront = block => {
+                if (!block) return false;
+                const dx = Math.max(block.x, Math.min(block.x + 1, position.x)) - position.x;
+                const dz = Math.max(block.z, Math.min(block.z + 1, position.z)) - position.z;
+                const forward = dx * right.z - dz * right.x;
+                const side = dx * right.x + dz * right.z;
+                return forward > Math.abs(side);
+            };
+            if (blockedX || blockedZ) {
+                const side = (blockedX ? Math.sign(displacement.x) * right.x : 0) +
+                    (blockedZ ? Math.sign(displacement.z) * right.z : 0);
+                const xContact = blockedX ? levelsInDirection(displacement.x, 0) : null;
+                const zContact = blockedZ ? levelsInDirection(0, displacement.z) : null;
+                const levels = (xContact ? xContact.levels : 0) | (zContact ? zContact.levels : 0);
+                if (!levels) return {wallContact: null, wallSide: 0, wallLevel: null};
+                const nearest = !xContact ? zContact : !zContact ? xContact :
+                    xContact.blockDistance <= zContact.blockDistance ? xContact : zContact;
+                const nearestObstacle = !xContact ? zContact : !zContact ? xContact :
+                    xContact.obstacleDistance <= zContact.obstacleDistance ? xContact : zContact;
+                return {wallContact: moving ? 'slide' : 'hit', wallSide: Math.abs(side) < 0.25 ? 0 : Math.sign(side),
+                    wallLevel: levelName(levels), wallBlock: nearest.block,
+                    wallFront: blockIsInFront(nearest.block || nearestObstacle.obstacle)};
+            }
+            if (checkNearby) {
+                const front = levelsInDirection(right.z * 0.16, -right.x * 0.16, true);
+                if (front.levels) {
+                    return {wallContact: 'near', wallSide: 0, wallLevel: levelName(front.levels),
+                        wallBlock: front.block, wallFront: true};
+                }
+                const left = levelsInDirection(-right.x * 0.27, -right.z * 0.27);
+                const rightLevels = levelsInDirection(right.x * 0.27, right.z * 0.27);
+                if (!!left.levels !== !!rightLevels.levels) {
+                    const contact = rightLevels.levels ? rightLevels : left;
+                    return {wallContact: 'near', wallSide: rightLevels.levels ? 1 : -1,
+                        wallLevel: levelName(contact.levels), wallBlock: contact.block, wallFront: blockIsInFront(contact.block)};
+                }
+            }
+            return {wallContact: null, wallSide: 0, wallLevel: null};
+        }
+
+        function waterVerticalVelocity(velocity, immersion, ascending, descending, dt) {
+            if (ascending !== descending) return ascending ? speed * 0.6 : -speed * 0.6;
+            return (velocity + (-gravity + gravity * 2.4 * immersion) * dt) * Math.exp(-7 * immersion * dt);
+        }
+
         window.addEventListener('mouseup', e => {
             look.dragging = false;
             if (e.button === 0) {
@@ -5002,7 +5324,10 @@
                 savePlayerState();
             }
             for (const remotePlayer of Object.values(otherPlayers)) {
-                if (avatarFactory) avatarFactory.update(remotePlayer.avatar, remotePlayer.animation, dt);
+                if (avatarFactory) {
+                    avatarFactory.update(remotePlayer.avatar, remotePlayer.animation, dt);
+                    avatarFactory.constrainArms(remotePlayer.avatar, isSolidBlockAt, dt);
+                }
             }
             targetScanElapsed += dt;
             if (targetScanElapsed >= 0.08) {
@@ -5048,6 +5373,8 @@
             const forwardMove = Number(move.forward) - Number(move.back);
             const strafeMove = Number(move.right) - Number(move.left);
 
+            const initialWaterSurface = waterSurfaceAt(camera.position.x, camera.position.y - playerEyeHeight, camera.position.z);
+            updatePlayerStance(move.crouch && initialWaterSurface === null && grounded && !flying);
             const feetY = camera.position.y - playerEyeHeight;
             const waterSurface = waterSurfaceAt(camera.position.x, feetY, camera.position.z);
             const inWater = waterSurface !== null;
@@ -5066,13 +5393,13 @@
             const floating = waterAnimation === 'floating';
             headHitTimer = Math.max(0, headHitTimer - dt);
             let blockedX = false, blockedZ = false;
-            if (isMoving || !grounded || inWater || flying) {
+            if (isMoving || !grounded || inWater || flying || crouching) {
                 sprintBrake = null;
             } else if (wasSprintingOnGround && lastSprintDirection) {
                 sprintBrake = {x: lastSprintDirection.x, z: lastSprintDirection.z, elapsed: 0};
             }
             if (isMoving) {
-                const movementSpeed = speed * (move.sprint ? 1.55 : 1);
+                const movementSpeed = speed * (crouching && !inWater ? 0.45 : move.sprint ? 1.55 : 1);
                 moveDir.normalize().multiplyScalar(movementSpeed * (1 - waterImmersion * 0.5) * dt);
             } else if (sprintBrake) {
                 const slideDistance = advanceSprintBrake(sprintBrake, dt);
@@ -5095,10 +5422,9 @@
                 const currentFeetY = camera.position.y - playerEyeHeight;
                 const currentWaterSurface = waterSurfaceAt(camera.position.x, currentFeetY, camera.position.z);
                 const immersion = currentWaterSurface !== null ? clamp01((currentWaterSurface - currentFeetY) / playerBodyHeight) : 0;
-                if (!flying) {
-                    velocityY += (-gravity + gravity * 2.4 * immersion) * dt;
-                    velocityY *= Math.exp(-7 * immersion * dt);
-                }
+                if (!flying) velocityY = currentWaterSurface !== null
+                    ? waterVerticalVelocity(velocityY, immersion, move.jump, move.crouch, dt)
+                    : velocityY - gravity * dt;
                 const nextY = camera.position.y + velocityY * dt;
                 const nextPos = camera.position.clone();
                 nextPos.y = nextY;
@@ -5121,40 +5447,48 @@
             updateTerrainChunks();
 
             if (camera.position.y < worldBottomY - 5) {
+                restorePlayerStance(false);
                 camera.position.copy(spawnPosition);
                 velocityY = 0;
                 grounded = true;
             }
 
             const horizontalDistance = Math.hypot(camera.position.x - previousX, camera.position.z - previousZ);
+            const horizontalSpeed = dt > 0 ? horizontalDistance / dt : 0;
+            const animationMoving = isMoving && horizontalDistance > 0.0001;
             if (!grounded) sprintBrake = null;
             const braking = !!sprintBrake;
-            wasSprintingOnGround = isMoving && move.sprint && grounded && !inWater && !flying && horizontalDistance > 0.0001;
+            wasSprintingOnGround = isMoving && move.sprint && !crouching && grounded && !inWater && !flying && horizontalDistance > 0.0001;
             lastSprintDirection = wasSprintingOnGround
                 ? {x: (camera.position.x - previousX) / horizontalDistance, z: (camera.position.z - previousZ) / horizontalDistance}
                 : null;
-            const wallContact = blockedX || blockedZ ? (horizontalDistance > 0.0001 ? 'slide' : 'hit') : null;
-            const wallSide = Math.sign((blockedX ? Math.sign(moveDir.x) * right.x : 0) +
-                (blockedZ ? Math.sign(moveDir.z) * right.z : 0));
+            const avatarYaw = perspectiveModes[perspectiveModeIndex] === 'thirdFront' ? thirdPersonYaw : look.yaw;
+            const avatarRight = new THREE.Vector3(Math.cos(avatarYaw), 0, -Math.sin(avatarYaw));
+            const {wallContact, wallSide, wallLevel, wallBlock, wallFront} = wallAnimationContact(camera.position, avatarRight, moveDir,
+                blockedX, blockedZ, horizontalDistance > 0.0001, grounded && !inWater && !flying && !miningActive);
             const supportEyeY = worldGroundEyeY(camera.position.x, camera.position.z, camera.position.y - playerEyeHeight);
             if (playerAvatar) avatarFactory.update(playerAvatar, {
-                moving: isMoving, forwardMove, strafeMove, mining: miningActive, sprinting: move.sprint,
+                moving: animationMoving, horizontalSpeed, forwardMove, strafeMove, mining: miningActive, sprinting: move.sprint && !crouching,
+                crouching,
                 swimming, floating, flying: flying && isPlayerAdmin, grounded, verticalSpeed: velocityY,
                 groundDistance: Number.isFinite(supportEyeY) ? Math.max(0, camera.position.y - supportEyeY) : null,
-                wallContact, wallSide, headHit: headHitTimer > 0, braking, aimDirection: localAimDirection
+                wallContact, wallSide, wallLevel, wallBlock, wallFront, headHit: headHitTimer > 0, braking, aimDirection: localAimDirection
             }, dt);
             const canAnimateHeldItem = perspectiveModes[perspectiveModeIndex] === 'first' &&
                 authScreen.hidden && !playerInventoryOpen && !workbenchOpen && !furnaceOpen && blockPalette.hidden;
-            updateHeldItemAnimation(dt, horizontalDistance, canAnimateHeldItem);
+            updateHeldItemAnimation(dt, horizontalDistance, canAnimateHeldItem, swimming, floating);
 
             if (socket.connected) socket.emit('move', {
                 x: camera.position.x,
                 y: camera.position.y,
                 z: camera.position.z,
-                yaw: look.yaw,
+                yaw: avatarYaw,
+                moving: animationMoving,
                 forwardMove,
                 strafeMove,
-                sprinting: move.sprint,
+                horizontalSpeed,
+                sprinting: move.sprint && !crouching,
+                crouching,
                 mining: miningActive,
                 swimming,
                 floating,
@@ -5163,12 +5497,16 @@
                 verticalSpeed: velocityY,
                 wallContact,
                 wallSide,
+                wallLevel,
+                wallBlock,
+                wallFront,
                 headHit: headHitTimer > 0,
                 braking
             });
 
             updateSunForPlayer();
             const renderCamera = updatePerspectiveCamera();
+            if (playerAvatar) avatarFactory.constrainArms(playerAvatar, isSolidBlockAt, dt);
             updateTerrainVisibility(renderCamera);
             renderer.render(scene, renderCamera);
             if ((heldItemArm && heldItemArm.visible) || (heldItemModel.visible && heldItemModel.children.length)) {
