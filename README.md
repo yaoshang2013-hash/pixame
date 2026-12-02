@@ -94,6 +94,10 @@ timestamped folder under `%USERPROFILE%\PixameBackups` before synchronizing.
 It excludes save files from new commits and refuses to push if saves are already
 staged or present in outgoing commits. The backup is local to this computer;
 if the server uses `PIXAME_SAVE_DIRECTORY`, back up that directory separately.
+Reference materials are ignored; the updater also refuses staged or outgoing
+reference files and files larger than GitHub's 100 MiB limit. It stops before
+committing an oversized staged file and does not rewrite existing history.
+Node.js is required for these checks.
 Existing tracked saves and previously published history are not removed by this
 script. If account data was already published, treat it as exposed and seek
 help removing it from history; do not overwrite a working save when restoring.

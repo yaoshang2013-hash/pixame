@@ -37,6 +37,8 @@ if errorlevel 1 (
     echo ERROR: Save data is already staged. Unstage it before updating.
     goto :failed
 )
+node "tools\check-update-files.js"
+if errorlevel 1 goto :failed
 call :checkOutgoing
 if errorlevel 1 goto :failed
 
@@ -50,6 +52,8 @@ if errorlevel 1 (
     echo ERROR: Save data is staged. No commit was performed.
     goto :failed
 )
+node "tools\check-update-files.js"
+if errorlevel 1 goto :failed
 git diff --cached --quiet
 if errorlevel 2 (
     echo ERROR: Could not check staged changes.
@@ -62,6 +66,8 @@ if errorlevel 1 (
     if errorlevel 1 goto :failed
 )
 call :checkOutgoing
+if errorlevel 1 goto :failed
+node "tools\check-update-files.js"
 if errorlevel 1 goto :failed
 git push origin main
 if errorlevel 1 (
