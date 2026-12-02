@@ -60,6 +60,7 @@ test('old and invalid saved render settings preserve other preferences', () => {
   assert.equal(old.settings.lowRenderRadius, 128);
   assert.equal(old.settings.cameraSensitivity, 1.5);
   assert.equal(old.settings.cameraView, 'thirdBack');
+  assert.equal(old.settings.sunRaytrace, false);
   assert.equal(old.error, '');
   const migrated = load({keybindings: {toggleShoulder: ['KeyC'], moveForward: ['KeyI']}});
   assert.deepEqual(Array.from(migrated.settings.keybindings.crouch), ['KeyC']);
@@ -72,6 +73,7 @@ test('old and invalid saved render settings preserve other preferences', () => {
   const valid = load({highRenderRadius: 4, lowRenderRadius: 20});
   assert.equal(valid.settings.highRenderRadius, 4);
   assert.equal(valid.settings.lowRenderRadius, 20);
+  assert.equal(load({sunRaytrace: true}).settings.sunRaytrace, true);
   for (const bad of [{highRenderRadius: 4.5, lowRenderRadius: 20}, {highRenderRadius: 8, lowRenderRadius: 8},
     {highRenderRadius: 2, lowRenderRadius: 20}, {highRenderRadius: 8, lowRenderRadius: 257}]) {
     const result = load({...bad, cameraSensitivity: 1.5});
@@ -438,30 +440,20 @@ test('raycasting a raised terrain span returns the actual block height', () => {
   assert.equal(context.findAimedBlock().y, 9);
 });
 
-test('grass and leaves use climate colors while cherry foliage keeps its texture color', () => {
+test('grass and leaves retain their texture colors regardless of climate', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
-  const start = source.indexOf('        function sampleClimateColor(');
+  const start = source.indexOf('        function grassBiomeColor(');
   const end = source.indexOf('        const waterCanvas', start);
   assert.ok(start !== -1 && end !== -1);
-  const map = { width: 16, height: 16, data: new Uint8ClampedArray(16 * 16 * 4) };
-  for (let y = 0; y < 16; y++) {
-    for (let x = 0; x < 16; x++) {
-      const offset = (y * 16 + x) * 4;
-      map.data.set([x * 16, y * 16, 120, 255], offset);
-    }
-  }
-  const clamp01 = n => Math.max(0, Math.min(1, n));
-  const context = vm.createContext({
-    grassColorMap: map, foliageColorMap: map, clamp01,
-    smoothstep: (a, b, value) => { const t = clamp01((value - a) / (b - a)); return t * t * (3 - 2 * t); }
-  });
+  const context = vm.createContext({});
   vm.runInContext(source.slice(start, end), context);
   const warm = { temperature: 0.8, moisture: 0.8, snowWeight: 0 };
-  const cool = { temperature: 0.4, moisture: 0.8, snowWeight: 0 };
-  assert.notDeepEqual(Array.from(context.grassBiomeColor(warm)), Array.from(context.grassBiomeColor(cool)));
-  assert.notDeepEqual(Array.from(context.foliageBiomeColor(warm, 'spruce')), Array.from(context.foliageBiomeColor(cool, 'spruce')));
-  assert.deepEqual(Array.from(context.foliageBiomeColor(cool, 'cherry')), [1, 1, 1]);
-  assert.deepEqual(Array.from(context.grassBiomeColor({ ...cool, snowWeight: 1 })), [208 / 255, 16 / 255, 120 / 255]);
+  const snowy = { temperature: 0.1, moisture: 0.8, snowWeight: 1 };
+  for (const column of [warm, snowy]) {
+    assert.deepEqual(Array.from(context.grassBiomeColor(column)), [1, 1, 1]);
+    assert.deepEqual(Array.from(context.foliageBiomeColor(column, 'spruce')), [1, 1, 1]);
+    assert.deepEqual(Array.from(context.foliageBiomeColor(column, 'cherry')), [1, 1, 1]);
+  }
 });
 
 test('natural trees are rendered and tracked in both near and distant chunks', () => {

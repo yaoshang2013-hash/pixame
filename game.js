@@ -119,7 +119,8 @@
         const settingsStorageKey = 'pixame.settings.v1';
         const defaultSettings = {
             cameraSensitivity: 1, mobileControlScale: 1, cameraView: 'first', mobileMode: null,
-            shoulderSide: 'right', highRenderRadius: 8, lowRenderRadius: 128
+            shoulderSide: 'right', dominantHand: 'right', highRenderRadius: 8, lowRenderRadius: 128,
+            sunRaytrace: false
         };
         const minHighRenderRadius = 3, maxHighRenderRadius = 16;
         const minLowRenderRadius = 4, maxLowRenderRadius = 256;
@@ -231,6 +232,8 @@
                     cameraView: perspectiveModes.includes(saved.cameraView) ? saved.cameraView : defaultSettings.cameraView,
                     mobileMode: typeof saved.mobileMode === 'boolean' ? saved.mobileMode : defaultSettings.mobileMode,
                     shoulderSide: saved.shoulderSide === 'left' ? 'left' : defaultSettings.shoulderSide,
+                    dominantHand: saved.dominantHand === 'left' ? 'left' : defaultSettings.dominantHand,
+                    sunRaytrace: saved.sunRaytrace === true,
                     highRenderRadius,
                     lowRenderRadius,
                     keybindings: invalidKeybindings ? createDefaultKeybindings() : keybindings
@@ -285,13 +288,20 @@
         renderer.setSize(innerWidth, innerHeight);
         renderer.domElement.style.position = 'fixed';
         renderer.domElement.style.inset = '0';
+        renderer.domElement.style.width = '100%';
+        renderer.domElement.style.height = '100%';
         renderer.domElement.style.zIndex = '0';
         renderer.domElement.style.touchAction = 'none';
         document.body.appendChild(renderer.domElement);
 
         function resize() {
-            renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-            renderer.setSize(innerWidth, innerHeight);
+            if (gameSettings.sunRaytrace) {
+                renderer.setPixelRatio(1);
+                renderer.setSize(3840, 2160, false);
+            } else {
+                renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+                renderer.setSize(innerWidth, innerHeight, false);
+            }
             camera.aspect = innerWidth / innerHeight;
             camera.updateProjectionMatrix();
             viewCamera.aspect = innerWidth / innerHeight;
@@ -500,7 +510,6 @@
         }
         updateMediumAtlas();
 
-        let grassColorMap = null;
         let grassIconOverlay = null;
         const blockIconTiles = {
             grass: {side: 0, top: 1},
@@ -531,20 +540,6 @@
             ctx.imageSmoothingEnabled = false;
             const width = canvas.width;
             const height = canvas.height;
-            let tintedOverlay = null;
-            if (type === 'grass' && grassColorMap && grassIconOverlay) {
-                tintedOverlay = document.createElement('canvas');
-                tintedOverlay.width = grassIconOverlay.naturalWidth;
-                tintedOverlay.height = grassIconOverlay.naturalHeight;
-                const overlayContext = tintedOverlay.getContext('2d', {willReadFrequently: true});
-                overlayContext.drawImage(grassIconOverlay, 0, 0);
-                const image = overlayContext.getImageData(0, 0, tintedOverlay.width, tintedOverlay.height);
-                const color = grassBiomeColor({snowWeight: 0, desertWeight: 0});
-                for (let i = 0; i < image.data.length; i += 4) {
-                    for (let channel = 0; channel < 3; channel++) image.data[i + channel] *= color[channel];
-                }
-                overlayContext.putImageData(image, 0, 0);
-            }
             const drawFace = (points, tileIndex, shade) => {
                 ctx.save();
                 ctx.beginPath();
@@ -553,15 +548,8 @@
                 ctx.closePath();
                 ctx.clip();
                 ctx.drawImage(blockTexture.image, tileIndex * tile, 0, tile, tile, 0, 0, width, height);
-                if (type === 'grass' && tileIndex === 0 && tintedOverlay) {
-                    ctx.drawImage(tintedOverlay, 0, 0, width, height);
-                }
-                if (type === 'grass' && tileIndex === 1 && grassColorMap) {
-                    const [r, g, b] = grassBiomeColor({snowWeight: 0, desertWeight: 0});
-                    ctx.globalCompositeOperation = 'multiply';
-                    ctx.fillStyle = `rgb(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)})`;
-                    ctx.fillRect(0, 0, width, height);
-                    ctx.globalCompositeOperation = 'source-over';
+                if (type === 'grass' && tileIndex === 0 && grassIconOverlay) {
+                    ctx.drawImage(grassIconOverlay, 0, 0, width, height);
                 }
                 if (shade) {
                     ctx.fillStyle = shade;
@@ -1300,6 +1288,7 @@
         heldItemModel.visible = false;
         heldItemCamera.add(heldItemModel);
         let heldItemArm = null;
+        const heldItemArms = {};
         let heldItemModelType = null;
 
         function getItemIconImage(type) {
@@ -1937,6 +1926,9 @@
         const leavesGeo = blockGeo.clone();
         applyTextureSet(leavesGeo, 'leaves');
         const leavesMaterial = new THREE.MeshStandardMaterial({map: blockTexture, alphaTest: 0.35, roughness: 1, metalness: 0});
+        const leavesDepthMaterial = new THREE.MeshDepthMaterial({
+            map: blockTexture, alphaTest: 0.35, depthPacking: THREE.RGBADepthPacking
+        });
         const shortGrassGeometry = new THREE.BufferGeometry();
         shortGrassGeometry.setAttribute('position', new THREE.Float32BufferAttribute([
             -0.5,-0.5,-0.5, 0.5,-0.5,0.5, 0.5,0.5,0.5, -0.5,0.5,-0.5,
@@ -2026,30 +2018,11 @@
         grassOverlayGeo.scale(1.002, 1, 1.002);
         grassOverlayGeo.clearGroups();
         for (const face of [0, 1, 4, 5]) grassOverlayGeo.addGroup(face * 6, 6, 0);
-        let foliageColorMap = null;
-        function sampleClimateColor(map, column) {
-            if (!map) return [1, 1, 1];
-            const temperature = clamp01(column.temperature ?? 0.6);
-            const moisture = clamp01(column.moisture ?? 0.6);
-            const sample = (x, y) => {
-                const px = Math.round(x * (map.width - 1));
-                const py = Math.round(y * (map.height - 1));
-                const offset = (py * map.width + px) * 4;
-                return Array.from(map.data.slice(offset, offset + 3), channel => channel / 255);
-            };
-            const color = sample(1 - temperature, 1 - temperature * moisture);
-            const snow = clamp01(column.snowWeight ?? 0);
-            const cold = sample(0.85, 0.05);
-            return color.map((channel, index) => channel * (1 - snow) + cold[index] * snow);
+        function grassBiomeColor() {
+            return [1, 1, 1];
         }
-        function grassBiomeColor(column) {
-            return sampleClimateColor(grassColorMap, column);
-        }
-        function foliageBiomeColor(column, species) {
-            if (species === 'cherry') return [1, 1, 1];
-            const color = sampleClimateColor(foliageColorMap, column);
-            const frost = smoothstep(0.65, 1, column.snowWeight ?? 0);
-            return color.map((channel, index) => channel * (1 - frost) + [0.78, 0.9, 1][index] * frost);
+        function foliageBiomeColor() {
+            return [1, 1, 1];
         }
         const waterCanvas = document.createElement('canvas');
         waterCanvas.width = 32;
@@ -2801,8 +2774,69 @@
                 const shouldCast = chunk.lod === 'high' && dx * dx + dz * dz <= radiusSquared;
                 chunk.group.traverse(object => {
                     if (object.userData.blockShadowCaster) object.castShadow = shouldCast;
+                    if (object.userData.foliageSpecies && object.isInstancedMesh) {
+                        object.customDepthMaterial = gameSettings.sunRaytrace ? leavesDepthMaterial : undefined;
+                    }
                 });
             }
+        }
+
+        let sunRaytrace = null;
+        let lastSunRaytraceUpdate = -Infinity;
+        function applySunRaytraceSettings() {
+            let error = '';
+            if (gameSettings.sunRaytrace) {
+                const gl = renderer.getContext();
+                const viewport = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
+                if (renderer.capabilities.maxTextureSize < 4096 ||
+                    gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) < 4096 ||
+                    viewport[0] < 3840 || viewport[1] < 2160) {
+                    error = '4K sun ray tracing is not supported by this graphics device.';
+                } else {
+                    try {
+                        if (!sunRaytrace) sunRaytrace = createSunRaytrace(THREE, blockTexture, atlasTileCount, treeSpecies);
+                    } catch (cause) {
+                        console.error('Could not initialize sun ray tracing:', cause);
+                        error = 'Could not initialize sun ray tracing; see the console.';
+                    }
+                }
+                if (error) gameSettings.sunRaytrace = false;
+            }
+            if (sunRaytrace) sunRaytrace.uniforms.pixameRayEnabled.value = false;
+            resize();
+            if (gameSettings.sunRaytrace) {
+                const gl = renderer.getContext();
+                if (gl.drawingBufferWidth !== 3840 || gl.drawingBufferHeight !== 2160) {
+                    error = 'The graphics device could not allocate a 4K drawing buffer.';
+                    gameSettings.sunRaytrace = false;
+                    resize();
+                }
+            }
+            const shadowSize = gameSettings.sunRaytrace ? 4096 : 1024;
+            if (sun.shadow.mapSize.x !== shadowSize) {
+                if (sun.shadow.map) sun.shadow.map.dispose();
+                sun.shadow.map = null;
+                sun.shadow.mapSize.set(shadowSize, shadowSize);
+                sun.shadow.needsUpdate = true;
+            }
+            lastSunRaytraceUpdate = -Infinity;
+            updateBlockShadowCasting();
+            return error;
+        }
+
+        function updateSunRaytrace() {
+            if (!gameSettings.sunRaytrace || !sunRaytrace ||
+                performance.now() - lastSunRaytraceUpdate < 350) return;
+            lastSunRaytraceUpdate = performance.now();
+            sunRaytrace.rebuild(terrainChunks.values(), camera.position);
+            sunRaytrace.uniforms.pixameRayDirection.value.copy(sun.position).sub(sun.target.position).normalize();
+            scene.traverse(object => {
+                if (!object.material) return;
+                for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+                    sunRaytrace.install(material);
+                }
+            });
+            sunRaytrace.uniforms.pixameRayEnabled.value = true;
         }
 
         const fullDetailRadius = 80;
@@ -3064,6 +3098,7 @@
 
         let playerAvatar = null;
         let avatarFactory = null;
+        let loadedCustomAnimations = null;
 
         updateTerrainChunks();
         updateSunForPlayer();
@@ -3077,84 +3112,47 @@
             mediumGrassOverlayTexture.needsUpdate = true;
             mediumGrassOverlayMaterial.visible = true;
             grassIconOverlay = grassOverlayImage;
-            refreshGrassColors();
             drawAllBlockIcons();
         };
         grassOverlayImage.onerror = error => console.error('Failed to load grass side overlay:', error);
         grassOverlayImage.src = '/assets/textures/block/grass_block_side_overlay.png';
 
-        function refreshGrassColors() {
-            const chunks = Array.from(terrainChunks.values());
-            let nextChunk = 0;
-            const color = new THREE.Color();
-            function updateGrassColors() {
-                const deadline = performance.now() + 8;
-                while (nextChunk < chunks.length && performance.now() < deadline) {
-                    const chunk = chunks[nextChunk++];
-                    if (terrainChunks.get(`${chunk.chunkX},${chunk.chunkZ}`) !== chunk) continue;
-                    const colors = new Map();
-                    for (const mesh of chunk.group.children) {
-                        if (!mesh.isInstancedMesh ||
-                            (mesh.userData.blockType !== 'grass' && mesh.userData.blockType !== 'short_grass' &&
-                                !mesh.userData.foliageSpecies)) continue;
-                        mesh.userData.blockRecords.forEach(([x, , z], index) => {
-                            const species = mesh.userData.foliageSpecies;
-                            const key = `${terrainColumnKey(x, z)}:${species || 'grass'}`;
-                            if (!colors.has(key)) {
-                                const column = sampleTerrainColumn(x, z);
-                                colors.set(key, species ? foliageBiomeColor(column, species)
-                                    : grassBiomeColor(column));
-                            }
-                            color.setRGB(...colors.get(key));
-                            mesh.setColorAt(index, color);
-                        });
-                        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-                    }
-                }
-                if (nextChunk < chunks.length) requestAnimationFrame(updateGrassColors);
+        async function loadCustomPlayerAnimations() {
+            const requested = new URLSearchParams(location.search).get('animation');
+            if (requested === 'none') return null;
+            const name = requested === null ? 'player_handed_v3.pixanim' : requested;
+            if (!/^[a-zA-Z0-9_-]+\.pixanim$/.test(name)) {
+                throw new Error('Animation name must be a .pixanim filename');
             }
-            updateGrassColors();
+            const response = await fetch(`/${name}`);
+            if (!response.ok) throw new Error(`Animation request failed: ${response.status}`);
+            return PixameAnimation.decode(await response.text());
         }
-
-        const grassColorMapImage = new Image();
-        grassColorMapImage.onload = () => {
-            const canvas = document.createElement('canvas');
-            canvas.width = grassColorMapImage.naturalWidth;
-            canvas.height = grassColorMapImage.naturalHeight;
-            const context = canvas.getContext('2d', {willReadFrequently: true});
-            context.drawImage(grassColorMapImage, 0, 0);
-            grassColorMap = context.getImageData(0, 0, canvas.width, canvas.height);
-            drawAllBlockIcons();
-            refreshGrassColors();
-        };
-        grassColorMapImage.onerror = error => console.error('Failed to load grass colormap:', error);
-        grassColorMapImage.src = '/assets/textures/colormap/grass.png';
-        const foliageColorMapImage = new Image();
-        foliageColorMapImage.onload = () => {
-            const canvas = document.createElement('canvas');
-            canvas.width = foliageColorMapImage.naturalWidth;
-            canvas.height = foliageColorMapImage.naturalHeight;
-            const context = canvas.getContext('2d', {willReadFrequently: true});
-            context.drawImage(foliageColorMapImage, 0, 0);
-            foliageColorMap = context.getImageData(0, 0, canvas.width, canvas.height);
-            refreshGrassColors();
-        };
-        foliageColorMapImage.onerror = error => console.error('Failed to load foliage colormap:', error);
-        foliageColorMapImage.src = '/assets/textures/colormap/foliage.png';
 
         Promise.all([
             fetch('/player.json').then(response => {
                 if (!response.ok) throw new Error(`Player model request failed: ${response.status}`);
                 return response.json();
             }),
-            new Promise((resolve, reject) => new THREE.TextureLoader().load('/player_texture.png', resolve, undefined, reject))
-        ]).then(([model, texture]) => {
-            avatarFactory = createPlayerAvatarFactory(THREE, model, texture);
+            new Promise((resolve, reject) => new THREE.TextureLoader().load('/player_texture.png', resolve, undefined, reject)),
+            loadCustomPlayerAnimations().catch(error => {
+                console.error('Failed to load custom animations:', error);
+                roomMessage.textContent = `Custom animation failed: ${error.message}. Using built-in animations.`;
+                return null;
+            })
+        ]).then(([model, texture, customAnimations]) => {
+            loadedCustomAnimations = customAnimations;
+            avatarFactory = createPlayerAvatarFactory(THREE, model, texture, customAnimations);
             playerAvatar = avatarFactory.create();
             scene.add(playerAvatar.root);
-            heldItemArm = avatarFactory.createFirstPersonArm();
-            heldItemArm.scale.setScalar(firstPersonArmScale);
-            heldItemCamera.add(heldItemArm);
+            for (const hand of ['right', 'left']) {
+                const arm = avatarFactory.createFirstPersonArm(hand);
+                arm.scale.setScalar(firstPersonArmScale);
+                arm.visible = false;
+                heldItemArms[hand] = arm;
+                heldItemCamera.add(arm);
+            }
+            heldItemArm = heldItemArms[gameSettings.dominantHand];
         }).catch(error => {
             console.error('Failed to load player model or skin:', error);
             roomMessage.textContent = 'Failed to load player model or skin.';
@@ -4398,17 +4396,14 @@
                 horizontalSpeed: Number.isFinite(playerData.horizontalSpeed) ? playerData.horizontalSpeed : null,
                 sprinting: !!playerData.sprinting,
                 mining: !!playerData.mining,
+                animationAction: typeof playerData.animationAction === 'string' ? playerData.animationAction : null,
                 crouching: !!playerData.crouching,
                 swimming: !!playerData.swimming,
                 floating: !!playerData.floating,
                 flying: !!playerData.flying,
                 grounded: playerData.grounded !== false,
                 verticalSpeed: Number.isFinite(playerData.verticalSpeed) ? playerData.verticalSpeed : 0,
-                wallContact: playerData.wallContact,
-                wallSide: playerData.wallSide,
-                wallLevel: playerData.wallLevel,
-                wallBlock: playerData.wallBlock,
-                wallFront: playerData.wallFront,
+                facingYaw: Number.isFinite(playerData.yaw) ? playerData.yaw : null,
                 headHit: !!playerData.headHit,
                 braking: !!playerData.braking
             };
@@ -4510,6 +4505,8 @@
         const cameraPerspectiveSelect = document.getElementById('camera-perspective');
         const shoulderSideRow = document.getElementById('shoulder-side-row');
         const shoulderSideSelect = document.getElementById('shoulder-side');
+        const dominantHandSelect = document.getElementById('dominant-hand');
+        const sunRaytraceSelect = document.getElementById('sun-raytrace');
         const keybindingsList = document.getElementById('keybindings-list');
         const mobileJoystick = document.getElementById('mobile-joystick');
         const mobileKnob = document.getElementById('mobile-joystick-knob');
@@ -4636,10 +4633,30 @@
             renderTerrainRadiusPreview();
             cameraPerspectiveSelect.value = perspectiveModes[perspectiveModeIndex];
             shoulderSideSelect.value = gameSettings.shoulderSide;
+            dominantHandSelect.value = gameSettings.dominantHand;
+            sunRaytraceSelect.value = gameSettings.sunRaytrace ? 'on' : 'off';
             shoulderSideRow.hidden = perspectiveModes[perspectiveModeIndex] !== 'thirdBack';
             updateShoulderToggleButton();
             renderKeybindings();
         }
+        const sunRaytraceLoadError = applySunRaytraceSettings();
+        if (sunRaytraceLoadError) {
+            settingsLoadError = sunRaytraceLoadError;
+            saveGameSettings();
+        }
+        renderer.domElement.addEventListener('webglcontextlost', event => {
+            event.preventDefault();
+            if (!gameSettings.sunRaytrace) return;
+            gameSettings.sunRaytrace = false;
+            settingsLoadError = 'Graphics context lost; 4K sun ray tracing was disabled.';
+            settingsMessage.textContent = settingsLoadError;
+            renderSettings();
+            saveGameSettings();
+            settingsMessage.textContent = settingsLoadError;
+        });
+        renderer.domElement.addEventListener('webglcontextrestored', () => {
+            applySunRaytraceSettings();
+        });
         renderSettings();
         settingsButton.addEventListener('click', () => setSettingsOpen(settingsScreen.hidden));
         document.getElementById('settings-close').addEventListener('click', () => setSettingsOpen(false));
@@ -4670,6 +4687,19 @@
             saveGameSettings();
         });
         shoulderSideSelect.addEventListener('change', () => setShoulderSide(shoulderSideSelect.value));
+        dominantHandSelect.addEventListener('change', () => {
+            gameSettings.dominantHand = dominantHandSelect.value === 'left' ? 'left' : 'right';
+            if (heldItemArm) heldItemArm.visible = false;
+            heldItemArm = heldItemArms[gameSettings.dominantHand] || null;
+            saveGameSettings();
+        });
+        sunRaytraceSelect.addEventListener('change', () => {
+            gameSettings.sunRaytrace = sunRaytraceSelect.value === 'on';
+            const error = applySunRaytraceSettings();
+            renderSettings();
+            saveGameSettings();
+            if (error) settingsMessage.textContent = error;
+        });
         keybindingsList.addEventListener('click', event => {
             const button = event.target.closest('button[data-keybinding]');
             if (!button) return;
@@ -4716,6 +4746,8 @@
         });
         document.getElementById('settings-reset').addEventListener('click', () => {
             Object.assign(gameSettings, createDefaultSettings());
+            if (heldItemArm) heldItemArm.visible = false;
+            heldItemArm = heldItemArms[gameSettings.dominantHand] || null;
             mobileMode = gameSettings.mobileMode === null
                 ? window.matchMedia('(pointer: coarse)').matches
                 : gameSettings.mobileMode;
@@ -4725,6 +4757,7 @@
             updateMobileControlScale();
             updateMobileMode();
             applyTerrainRenderSettings();
+            applySunRaytraceSettings();
             saveGameSettings();
         });
         updateMobileMode();
@@ -4857,7 +4890,22 @@
             }
         }
 
-        function updateHeldItemAnimation(dt, horizontalDistance, canAnimate, swimming, floating) {
+        function getCustomAnimationAction(selectedType, hand = 'right', clips = null) {
+            if (miningActive) {
+                const isAxe = selectedType === 'wooden_axe' || selectedType === 'stone_axe';
+                const namedAction = `${isAxe ? 'axe_mining' : 'mine'}_${hand}`;
+                if (clips && clips[namedAction]) return namedAction;
+                if (isAxe) return 'axe_chopping';
+                if (selectedType === 'wooden_pickaxe' || selectedType === 'stone_pickaxe') return 'pickaxe_mining';
+                return 'fist_mine';
+            }
+            if (crouching) return 'sneaking';
+            if (selectedType === 'torch') return `hold_torch_${hand}`;
+            return null;
+        }
+
+        function updateHeldItemAnimation(dt, horizontalDistance, canAnimate, swimming, floating, customArmRotation = null, hand = 'right') {
+            const side = hand === 'left' ? -1 : 1;
             const walking = canAnimate && grounded && horizontalDistance > 0.00001;
             if (walking) {
                 heldItemWalkPhase += dt * (crouching ? 5 : move.sprint ? 12.5 : 8.5);
@@ -4896,27 +4944,33 @@
             const itemHalfWidth = itemDepth * fovScale * camera.aspect;
             const baseX = Math.max(0, Math.min(0.36, itemHalfWidth - 0.155));
             heldItemModel.position.set(
-                baseX + bob * 0.012 - swing * 0.075 - place * 0.025 + stroke * 0.025,
+                side * (baseX + bob * 0.012 - swing * 0.075 - place * 0.025 + stroke * 0.025),
                 -0.3 + Math.abs(bob) * 0.012 - swing * 0.045 - place * 0.025 +
                     stroke * 0.025 + heldItemAirAmount * 0.035 - heldItemLanding * 0.05,
                 -itemDepth
             );
             heldItemModel.rotation.set(
                 -0.2 - swing * 0.55 + place * 0.18 + stroke * 0.12 - heldItemAirAmount * 0.15 + heldItemLanding * 0.2,
-                -0.7 + bob * 0.035 + swing * 0.16 + place * 0.06 + stroke * 0.07,
-                1.35 + bob * 0.04 - swing * 0.35 + place * 0.12 + stroke * 0.08
+                side * (-0.7 + bob * 0.035 + swing * 0.16 + place * 0.06 + stroke * 0.07),
+                side * (1.35 + bob * 0.04 - swing * 0.35 + place * 0.12 + stroke * 0.08)
             );
             if (heldItemArm) {
+                const armSwing = customArmRotation ? 0 : swing;
                 heldItemArm.rotation.set(
-                    0.12 - swing * 0.15 + place * 0.08 + stroke * 0.08 - heldItemAirAmount * 0.08 + heldItemLanding * 0.1,
-                    -0.08 + bob * 0.02 + swing * 0.12 + stroke * 0.04,
-                    -1.85 - Math.PI / 6 - swing * 0.25 + place * 0.08 + stroke * 0.05
+                    0.12 - armSwing * 0.15 + place * 0.08 + stroke * 0.08 - heldItemAirAmount * 0.08 + heldItemLanding * 0.1,
+                    side * (-0.08 + bob * 0.02 + armSwing * 0.12 + stroke * 0.04),
+                    side * (-1.85 - Math.PI / 6 - armSwing * 0.25 + place * 0.08 + stroke * 0.05)
                 );
+                if (customArmRotation) {
+                    heldItemArm.rotation.x += customArmRotation.x;
+                    heldItemArm.rotation.y += customArmRotation.y;
+                    heldItemArm.rotation.z += customArmRotation.z;
+                }
                 firstPersonHandOffset.set(0, -10 / 16, 0)
                     .applyEuler(heldItemArm.rotation)
                     .multiplyScalar(firstPersonArmScale);
                 heldItemArm.position.set(
-                    heldItemModel.position.x + 0.02 - firstPersonHandOffset.x,
+                    heldItemModel.position.x + side * 0.02 - firstPersonHandOffset.x,
                     heldItemModel.position.y + 0.02 - firstPersonHandOffset.y,
                     heldItemModel.position.z - 0.02 - firstPersonHandOffset.z
                 );
@@ -5203,90 +5257,6 @@
             return {blockedX, blockedZ};
         }
 
-        function wallAnimationContact(position, right, displacement, blockedX, blockedZ, moving, checkNearby) {
-            const probe = createBodyProbe(position);
-            const splitY = position.y - playerEyeHeight + Math.min(1, playerBodyHeight * 0.55);
-            const solids = new Map();
-            const solidAt = (x, y, z) => {
-                const key = `${x},${y},${z}`;
-                if (!solids.has(key)) solids.set(key, isSolidBlockAt(x, y, z));
-                return solids.get(key);
-            };
-            const overlap = (box, x, z) => Math.max(0, Math.min(box.max.x, x + 1) - Math.max(box.min.x, x)) *
-                Math.max(0, Math.min(box.max.z, z + 1) - Math.max(box.min.z, z));
-            function levelsInDirection(dx, dz, frontOnly = false) {
-                const next = probe.clone().translate(new THREE.Vector3(dx, 0, dz));
-                let levels = 0;
-                let block = null, blockDistance = Infinity;
-                let obstacle = null, obstacleDistance = Infinity;
-                for (let x = Math.floor(next.min.x); x < Math.ceil(next.max.x); x++) {
-                    for (let z = Math.floor(next.min.z); z < Math.ceil(next.max.z); z++) {
-                        if (overlap(next, x, z) <= overlap(probe, x, z) + 0.000001) continue;
-                        if (frontOnly && !blockIsInFront({x, z})) continue;
-                        const distance = Math.hypot(
-                            Math.max(x - position.x, 0, position.x - x - 1),
-                            Math.max(z - position.z, 0, position.z - z - 1)
-                        );
-                        for (let y = Math.floor(next.min.y); y < Math.ceil(next.max.y); y++) {
-                            if (!solidAt(x, y, z)) continue;
-                            if (distance < obstacleDistance) {
-                                obstacle = {x, y, z};
-                                obstacleDistance = distance;
-                            }
-                            if (Math.min(y + 1, splitY) > Math.max(y, next.min.y) + 0.001) {
-                                levels |= 1;
-                                if (distance < blockDistance && !solidAt(x, y + 1, z)) {
-                                    block = {x, y, z};
-                                    blockDistance = distance;
-                                }
-                            }
-                            if (Math.min(y + 1, next.max.y) > Math.max(y, splitY) + 0.001) levels |= 2;
-                        }
-                    }
-                }
-                return {levels, block, blockDistance, obstacle, obstacleDistance};
-            }
-            const levelName = levels => levels === 1 ? 'lower' : levels === 2 ? 'upper' : levels === 3 ? 'both' : null;
-            const blockIsInFront = block => {
-                if (!block) return false;
-                const dx = Math.max(block.x, Math.min(block.x + 1, position.x)) - position.x;
-                const dz = Math.max(block.z, Math.min(block.z + 1, position.z)) - position.z;
-                const forward = dx * right.z - dz * right.x;
-                const side = dx * right.x + dz * right.z;
-                return forward > Math.abs(side);
-            };
-            if (blockedX || blockedZ) {
-                const side = (blockedX ? Math.sign(displacement.x) * right.x : 0) +
-                    (blockedZ ? Math.sign(displacement.z) * right.z : 0);
-                const xContact = blockedX ? levelsInDirection(displacement.x, 0) : null;
-                const zContact = blockedZ ? levelsInDirection(0, displacement.z) : null;
-                const levels = (xContact ? xContact.levels : 0) | (zContact ? zContact.levels : 0);
-                if (!levels) return {wallContact: null, wallSide: 0, wallLevel: null};
-                const nearest = !xContact ? zContact : !zContact ? xContact :
-                    xContact.blockDistance <= zContact.blockDistance ? xContact : zContact;
-                const nearestObstacle = !xContact ? zContact : !zContact ? xContact :
-                    xContact.obstacleDistance <= zContact.obstacleDistance ? xContact : zContact;
-                return {wallContact: moving ? 'slide' : 'hit', wallSide: Math.abs(side) < 0.25 ? 0 : Math.sign(side),
-                    wallLevel: levelName(levels), wallBlock: nearest.block,
-                    wallFront: blockIsInFront(nearest.block || nearestObstacle.obstacle)};
-            }
-            if (checkNearby) {
-                const front = levelsInDirection(right.z * 0.16, -right.x * 0.16, true);
-                if (front.levels) {
-                    return {wallContact: 'near', wallSide: 0, wallLevel: levelName(front.levels),
-                        wallBlock: front.block, wallFront: true};
-                }
-                const left = levelsInDirection(-right.x * 0.27, -right.z * 0.27);
-                const rightLevels = levelsInDirection(right.x * 0.27, right.z * 0.27);
-                if (!!left.levels !== !!rightLevels.levels) {
-                    const contact = rightLevels.levels ? rightLevels : left;
-                    return {wallContact: 'near', wallSide: rightLevels.levels ? 1 : -1,
-                        wallLevel: levelName(contact.levels), wallBlock: contact.block, wallFront: blockIsInFront(contact.block)};
-                }
-            }
-            return {wallContact: null, wallSide: 0, wallLevel: null};
-        }
-
         function waterVerticalVelocity(velocity, immersion, ascending, descending, dt) {
             if (ascending !== descending) return ascending ? speed * 0.6 : -speed * 0.6;
             return (velocity + (-gravity + gravity * 2.4 * immersion) * dt) * Math.exp(-7 * immersion * dt);
@@ -5463,20 +5433,26 @@
                 ? {x: (camera.position.x - previousX) / horizontalDistance, z: (camera.position.z - previousZ) / horizontalDistance}
                 : null;
             const avatarYaw = perspectiveModes[perspectiveModeIndex] === 'thirdFront' ? thirdPersonYaw : look.yaw;
-            const avatarRight = new THREE.Vector3(Math.cos(avatarYaw), 0, -Math.sin(avatarYaw));
-            const {wallContact, wallSide, wallLevel, wallBlock, wallFront} = wallAnimationContact(camera.position, avatarRight, moveDir,
-                blockedX, blockedZ, horizontalDistance > 0.0001, grounded && !inWater && !flying && !miningActive);
             const supportEyeY = worldGroundEyeY(camera.position.x, camera.position.z, camera.position.y - playerEyeHeight);
+            const animationAction = getCustomAnimationAction(hotbarItems[selectedHotbarIndex]?.type,
+                gameSettings.dominantHand, loadedCustomAnimations);
             if (playerAvatar) avatarFactory.update(playerAvatar, {
-                moving: animationMoving, horizontalSpeed, forwardMove, strafeMove, mining: miningActive, sprinting: move.sprint && !crouching,
+                moving: animationMoving, horizontalSpeed, forwardMove, strafeMove, mining: miningActive,
+                animationAction, sprinting: move.sprint && !crouching,
                 crouching,
                 swimming, floating, flying: flying && isPlayerAdmin, grounded, verticalSpeed: velocityY,
+                facingYaw: avatarYaw,
                 groundDistance: Number.isFinite(supportEyeY) ? Math.max(0, camera.position.y - supportEyeY) : null,
-                wallContact, wallSide, wallLevel, wallBlock, wallFront, headHit: headHitTimer > 0, braking, aimDirection: localAimDirection
+                headHit: headHitTimer > 0, braking, aimDirection: localAimDirection
             }, dt);
             const canAnimateHeldItem = perspectiveModes[perspectiveModeIndex] === 'first' &&
                 authScreen.hidden && !playerInventoryOpen && !workbenchOpen && !furnaceOpen && blockPalette.hidden;
-            updateHeldItemAnimation(dt, horizontalDistance, canAnimateHeldItem, swimming, floating);
+            const activeArm = gameSettings.dominantHand === 'left' ? 'left_arm' : 'right_arm';
+            const hasCustomArm = playerAvatar && (activeArm === 'left_arm'
+                ? playerAvatar.customAnimationLeftArm : playerAvatar.customAnimationRightArm);
+            const customArmRotation = hasCustomArm ? playerAvatar.limbs[activeArm].rotation : null;
+            updateHeldItemAnimation(dt, horizontalDistance, canAnimateHeldItem, swimming, floating,
+                customArmRotation, gameSettings.dominantHand);
 
             if (socket.connected) socket.emit('move', {
                 x: camera.position.x,
@@ -5490,16 +5466,12 @@
                 sprinting: move.sprint && !crouching,
                 crouching,
                 mining: miningActive,
+                animationAction,
                 swimming,
                 floating,
                 flying: flying && isPlayerAdmin,
                 grounded,
                 verticalSpeed: velocityY,
-                wallContact,
-                wallSide,
-                wallLevel,
-                wallBlock,
-                wallFront,
                 headHit: headHitTimer > 0,
                 braking
             });
@@ -5508,6 +5480,7 @@
             const renderCamera = updatePerspectiveCamera();
             if (playerAvatar) avatarFactory.constrainArms(playerAvatar, isSolidBlockAt, dt);
             updateTerrainVisibility(renderCamera);
+            updateSunRaytrace();
             renderer.render(scene, renderCamera);
             if ((heldItemArm && heldItemArm.visible) || (heldItemModel.visible && heldItemModel.children.length)) {
                 renderer.autoClear = false;

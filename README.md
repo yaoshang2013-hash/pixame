@@ -22,6 +22,71 @@ world edits, furnaces, inventory and player position are independent. Return
 items from crafting grids before switching. Room saves are stored under
 `save-data/rooms/`; the previous world and player saves are retained separately.
 
+## Custom player animations
+
+The optional `.pixanim` format stores obfuscated animation data, not secure
+encryption: anyone who can run the game can recover it. Do not use it to store
+passwords, secrets, or content you do not have permission to use.
+
+1. In Blockbench open `player-animation-template.geo.json` as a **Bedrock
+   Model** and import `player_texture.png` as its texture for the preview.
+   The template has the six supported bones: `head`, `body`, `right_arm`,
+   `left_arm`, `right_leg` and `left_leg`. Animation on `root` and `waist` is
+   also supported. The game keeps its own model and skin; model geometry and
+   bone pivots are not imported.
+2. In Animate mode create an animation named, for example,
+   `animation.player.walk` or `animation.player.fist_mine`; set its length,
+   enable looping if needed, and add rotation keyframes. Export using **Export
+   Animations** to a Bedrock animation JSON. Save the editable Blockbench
+   project separately.
+3. From the Pixame directory run, substituting your actual paths:
+
+   ```powershell
+   node .\tools\convert-animation.js "C:\your-work\walk.animation.json" .\walk.pixanim
+   ```
+
+   The output filename can use letters, numbers, underscores and hyphens,
+   followed by lowercase `.pixanim`. The converter does not overwrite existing
+   output. It maps `jumping` to `jump` and `free_fall` to `fall`, skips
+   `falling`, and reports
+   animations, bones, or channels it cannot use. Keep the source JSON and
+   project outside the served Pixame folder if you do not want them publicly
+   accessible through the server.
+   Add `--rotate-180` to rotate animation movement coordinates and exchange
+   opposite limb and directional tracks without turning the skin; the default
+   package was converted with this option.
+4. The server loads `player_handed_v3.pixanim` by default. To choose another
+   file, open your server with `?animation=walk.pixanim`, for example
+   `http://localhost:3000/?room=lobby3&animation=walk.pixanim`. The file must
+   exist in the server's Pixame directory. Use `?animation=none` to use only
+   built-in animations. Each viewer chooses their own animation file; it is
+   not sent to other players.
+
+The last part of each animation name selects a locomotion state (`idle`, `walk`,
+`sprint`, `jump`, `fall`, `air`, `brake`, `swim`, `float`, or `flight`) or an
+action. The settings menu's MAIN HAND controls the first-person hand and
+selects `axe_mining_left/right` or `mine_left/right` when available. Otherwise,
+mining uses the older `fist_mine`, `pickaxe_mining`, or `axe_chopping` clips.
+Crouching can use `sneaking`, holding a torch can use
+`hold_torch_left/right`, and landings can use `jump-landing` or `fall_on_ground`.
+Turning in place uses `step_left/right`, while sideways movement uses
+`sidestep_left/right`. Jump remains active through descent, followed by
+`jump-landing` on reaching the ground.
+Other action clips are accepted but only play when the game has a matching
+action. The visible first-person arm uses the selected arm's rotation keys as
+an offset from its view pose, and the held item remains attached to the hand.
+
+Numeric rotation, position and scale keyframes with linear or Catmull-Rom
+interpolation are supported. Expressions and other interpolation modes fail
+conversion. Unsupported bones, including `right_item` and `left_item`, are
+skipped with converter warnings. The in-game hierarchy and pivots are an
+approximation; the original model geometry is not included in animation JSON.
+Angles are in degrees and positions are in sixteenths of a block.
+Missing states and bones use built-in poses. Head impacts still use built-in
+animations; active head aiming also takes precedence.
+If loading fails, a message is shown and the built-in animations remain
+available.
+
 ## Updating and backups
 
 On Windows, `update.bat` backs up the default `save-data` directory to a
@@ -120,13 +185,21 @@ The medium radius is calculated automatically as the high radius plus 10% of
 the difference, rounded to the nearest chunk. Lower radii reduce terrain memory
 use; changes apply when the slider is released and are saved on this device.
 
+The experimental **4K SUN RAY TRACING** setting is off by default. It renders
+at 3840×2160 with a 4096×4096 sun shadow map, and traces sunlight through
+nearby terrain and transparent leaf pixels in a bounded voxel volume. It is
+software ray tracing in WebGL, not hardware ray tracing or global illumination;
+reflections and distant geometry are not ray traced. It can be very slow, and
+unsupported devices report an error and keep the setting off.
+
 ## Biomes
 
 Chunks are 32×32 blocks. Seeded climate regions cover multiple chunks and have
 curved boundaries and mixed transition zones. Regions include birch and dark
 forests, mixed woods, cold taiga, alpine meadow, dry scrub and frozen forest,
 as well as the existing plains, rainforest, savanna, tundra and desert.
-Temperature and humidity tint grass and foliage. Trees have varied shapes and
+Grass and foliage use the texture pack's original colors without climate tinting.
+Trees have varied shapes and
 branches; different species drop and place their own wood and leaves. Existing
 `wood` and `leaves` saves remain oak.
 Short grass uses the texture pack's `short_grass.png`, grows naturally on grass,

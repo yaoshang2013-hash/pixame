@@ -87,12 +87,33 @@ function firstPersonAnimationContext() {
   return context;
 }
 
-function assertHandAttached(context) {
+function assertHandAttached(context, side = 1) {
   const hand = new THREE.Vector3(0, -10 / 16, 0).applyEuler(context.heldItemArm.rotation)
     .multiplyScalar(context.firstPersonArmScale).add(context.heldItemArm.position);
-  const target = context.heldItemModel.position.clone().add(new THREE.Vector3(0.02, 0.02, -0.02));
+  const target = context.heldItemModel.position.clone().add(new THREE.Vector3(side * 0.02, 0.02, -0.02));
   assert.ok(hand.distanceTo(target) < 1e-10);
 }
+
+test('game selects custom actions for mining tools, crouching and torches', () => {
+  const context = firstPersonAnimationContext();
+  context.miningActive = true;
+  assert.equal(context.getCustomAnimationAction('wooden_pickaxe'), 'pickaxe_mining');
+  assert.equal(context.getCustomAnimationAction('stone_axe'), 'axe_chopping');
+  assert.equal(context.getCustomAnimationAction(null), 'fist_mine');
+  const clips = {axe_mining_left: {}, mine_left: {}};
+  assert.equal(context.getCustomAnimationAction('stone_axe', 'left', clips), 'axe_mining_left');
+  assert.equal(context.getCustomAnimationAction('stone_pickaxe', 'left', clips), 'mine_left');
+  const defaultClips = require('../pixanim.js').decode(
+    fs.readFileSync(path.join(__dirname, '..', 'player_handed_v3.pixanim'), 'utf8')
+  );
+  assert.equal(context.getCustomAnimationAction(null, 'left', defaultClips), 'mine_left');
+  assert.equal(context.getCustomAnimationAction(null, 'right', defaultClips), 'mine_right');
+  context.miningActive = false;
+  context.crouching = true;
+  assert.equal(context.getCustomAnimationAction('torch'), 'sneaking');
+  context.crouching = false;
+  assert.equal(context.getCustomAnimationAction('torch'), 'hold_torch_right');
+});
 
 test('first-person mining repeats and placement uses a distinct attached-hand motion', () => {
   const context = firstPersonAnimationContext();
@@ -119,6 +140,25 @@ test('first-person mining repeats and placement uses a distinct attached-hand mo
   assert.ok(Math.abs(context.heldItemModel.rotation.x - rest) < 1e-10);
 });
 
+test('first-person arm follows a custom rotation while the held item stays attached', () => {
+  const context = firstPersonAnimationContext();
+  const customRotation = new THREE.Euler(0.7, -0.35, -1.1);
+  context.updateHeldItemAnimation(0.016, 0, true, false, false);
+  const rest = context.heldItemArm.rotation.clone();
+  context.updateHeldItemAnimation(0.016, 0, true, false, false, customRotation);
+  assert.ok(Math.abs(context.heldItemArm.rotation.x - rest.x - customRotation.x) < 1e-10);
+  assert.ok(Math.abs(context.heldItemArm.rotation.z - rest.z - customRotation.z) < 1e-10);
+  assertHandAttached(context);
+});
+
+test('left-handed first-person view mirrors the held item and keeps the hand attached', () => {
+  const right = firstPersonAnimationContext(), left = firstPersonAnimationContext();
+  right.updateHeldItemAnimation(0.016, 0, true, false, false, null, 'right');
+  left.updateHeldItemAnimation(0.016, 0, true, false, false, null, 'left');
+  assert.equal(left.heldItemModel.position.x, -right.heldItemModel.position.x);
+  assert.equal(left.heldItemModel.rotation.z, -right.heldItemModel.rotation.z);
+  assertHandAttached(left, -1);
+});
 test('first-person walking, jumping, landing and swimming have distinct motion', () => {
   const context = firstPersonAnimationContext();
   context.updateHeldItemAnimation(0.016, 0, true, false, false);
@@ -221,147 +261,6 @@ test('horizontal movement remains blocked by walls while sliding along them', ()
   assert.deepEqual(position.toArray(), [0.7, 2, 0.3]);
 });
 
-test('wall animation detects side proximity and distinguishes frontal impacts', () => {
-  const start = source.indexOf('        function wallAnimationContact(');
-  const end = source.indexOf('        function waterVerticalVelocity(', start);
-  assert.ok(start !== -1 && end !== -1);
-  const blocks = new Set(['1,1,0']);
-  const context = vm.createContext({
-    THREE, playerEyeHeight: 1.8, playerBodyHeight: 1.9,
-    createBodyProbe: position => new THREE.Box3(
-      new THREE.Vector3(position.x - 0.48, position.y - 1.72, position.z - 0.48),
-      new THREE.Vector3(position.x + 0.48, position.y + 0.1, position.z + 0.48)),
-    isSolidBlockAt: (x, y, z) => blocks.has(`${x},${y},${z}`)
-  });
-  vm.runInContext(source.slice(start, end), context);
-  const position = new THREE.Vector3(0.5, 1.8, 0.5);
-  const right = new THREE.Vector3(1, 0, 0);
-  const displacement = new THREE.Vector3(0, 0, -0.1);
-  const near = context.wallAnimationContact(position, right, displacement, false, false, true, true);
-  assert.equal(near.wallContact, 'near');
-  assert.equal(near.wallSide, 1);
-  assert.equal(near.wallLevel, 'upper');
-  assert.equal(near.wallFront, false);
-  const left = context.wallAnimationContact(position, right.clone().negate(), displacement, false, false, true, true);
-  assert.equal(left.wallSide, -1);
-  assert.equal(context.wallAnimationContact(position, right, displacement, false, false, true, false).wallContact, null);
-  position.x = 0.2;
-  assert.equal(context.wallAnimationContact(position, right, displacement, false, false, true, true).wallContact, null);
-  blocks.add('0,1,-1');
-  const hit = context.wallAnimationContact(position, right, displacement, false, true, false, true);
-  assert.equal(hit.wallContact, 'hit');
-  assert.equal(hit.wallSide, 0);
-  assert.equal(hit.wallLevel, 'upper');
-  position.x = 0.5;
-  const slide = context.wallAnimationContact(position, right, new THREE.Vector3(0.1, 0, -0.1), true, false, true, true);
-  assert.equal(slide.wallContact, 'slide');
-  assert.equal(slide.wallSide, 1);
-});
-
-test('wall contact identifies lower, upper and combined obstacle heights', () => {
-  const start = source.indexOf('        function wallAnimationContact(');
-  const end = source.indexOf('        function waterVerticalVelocity(', start);
-  const blocks = new Set();
-  const context = vm.createContext({
-    THREE, playerEyeHeight: 1.8, playerBodyHeight: 1.9,
-    createBodyProbe: position => new THREE.Box3(
-      new THREE.Vector3(position.x - 0.48, position.y - 1.72, position.z - 0.48),
-      new THREE.Vector3(position.x + 0.48, position.y + 0.1, position.z + 0.48)),
-    isSolidBlockAt: (x, y, z) => blocks.has(`${x},${y},${z}`)
-  });
-  vm.runInContext(source.slice(start, end), context);
-  const position = new THREE.Vector3(0.5, 1.8, 0.5);
-  const right = new THREE.Vector3(1, 0, 0);
-  const displacement = new THREE.Vector3(0.1, 0, 0);
-  for (const [heights, expected] of [[[0], 'lower'], [[1], 'upper'], [[0, 1], 'both']]) {
-    blocks.clear();
-    for (const y of heights) blocks.add(`1,${y},0`);
-    const hit = context.wallAnimationContact(position, right, displacement, true, false, false, true);
-    assert.equal(hit.wallLevel, expected);
-    const near = context.wallAnimationContact(position, right, displacement, false, false, false, true);
-    assert.equal(near.wallLevel, expected);
-    if (expected === 'lower') {
-      assert.equal(hit.wallBlock.x, 1);
-      assert.equal(hit.wallBlock.y, 0);
-      assert.equal(hit.wallBlock.z, 0);
-      assert.equal(near.wallBlock.y, 0);
-    } else {
-      assert.equal(hit.wallBlock, null);
-      assert.equal(near.wallBlock, null);
-    }
-  }
-  blocks.clear();
-  blocks.add('1,-1,0');
-  blocks.add('1,2,0');
-  assert.equal(context.wallAnimationContact(position, right, displacement, false, false, false, true).wallContact, null);
-  blocks.clear();
-  blocks.add('1,1,1');
-  position.z = 0.8;
-  assert.equal(context.wallAnimationContact(position, right, displacement, true, false, false, true).wallLevel, 'upper');
-  blocks.add('1,0,0');
-  const mixed = context.wallAnimationContact(position, right, displacement, true, false, false, true);
-  assert.equal(mixed.wallLevel, 'both');
-  assert.equal(mixed.wallBlock.y, 0);
-  assert.equal(mixed.wallBlock.z, 0);
-  position.y += 0.25;
-  assert.equal(context.wallAnimationContact(position, right, displacement, true, false, false, true).wallLevel, 'both');
-  blocks.clear();
-  blocks.add('0,0,-1');
-  position.set(0.5, 1.8, 0.5);
-  const forwardCollision = new THREE.Vector3(0, 0, -0.1);
-  for (const [degrees, expected] of [[0, true], [40, true], [60, false]]) {
-    const yaw = degrees * Math.PI / 180;
-    const facingRight = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
-    const hit = context.wallAnimationContact(position, facingRight, forwardCollision, false, true, false, true);
-    assert.equal(hit.wallFront, expected);
-  }
-});
-
-test('facing a nearby block detects its height without movement input', () => {
-  const start = source.indexOf('        function wallAnimationContact(');
-  const end = source.indexOf('        function waterVerticalVelocity(', start);
-  const blocks = new Set();
-  const context = vm.createContext({
-    THREE, playerEyeHeight: 1.8, playerBodyHeight: 1.9,
-    createBodyProbe: position => new THREE.Box3(
-      new THREE.Vector3(position.x - 0.48, position.y - 1.72, position.z - 0.48),
-      new THREE.Vector3(position.x + 0.48, position.y + 0.1, position.z + 0.48)),
-    isSolidBlockAt: (x, y, z) => blocks.has(`${x},${y},${z}`)
-  });
-  vm.runInContext(source.slice(start, end), context);
-  const position = new THREE.Vector3(0.5, 1.8, 0.6);
-  const right = new THREE.Vector3(1, 0, 0);
-  const stopped = new THREE.Vector3();
-  for (const [heights, level] of [[[0], 'lower'], [[1], 'upper'], [[0, 1], 'both']]) {
-    blocks.clear();
-    for (const y of heights) blocks.add(`0,${y},-1`);
-    const contact = context.wallAnimationContact(position, right, stopped, false, false, false, true);
-    assert.equal(contact.wallContact, 'near');
-    assert.equal(contact.wallSide, 0);
-    assert.equal(contact.wallFront, true);
-    assert.equal(contact.wallLevel, level);
-    if (level === 'lower') assert.equal(contact.wallBlock.y, 0);
-  }
-  position.x = 0.1;
-  blocks.clear();
-  blocks.add('0,1,-1');
-  blocks.add('-1,0,0');
-  const corner = context.wallAnimationContact(position, right, stopped, false, false, false, true);
-  assert.equal(corner.wallFront, true);
-  assert.equal(corner.wallLevel, 'upper');
-  assert.equal(corner.wallBlock, null);
-  position.x = 0.5;
-  blocks.clear();
-  blocks.add('0,1,-1');
-  assert.equal(context.wallAnimationContact(position, right, stopped, false, false, false, false).wallContact, null);
-  position.z = 0.9;
-  assert.equal(context.wallAnimationContact(position, right, stopped, false, false, false, true).wallContact, null);
-  position.z = 0.6;
-  blocks.clear();
-  blocks.add('0,0,1');
-  assert.equal(context.wallAnimationContact(position, right, stopped, false, false, false, true).wallContact, null);
-});
-
 test('player collision box blocks trees while fitting through a one-block passage', () => {
   const start = source.indexOf('        function createBodyProbe(');
   const end = source.indexOf('        function isSolidBlockAt(', start);
@@ -403,13 +302,6 @@ test('remote players receive sprint braking state', () => {
   context.updateRemotePlayer(remote, {x: 0.9, y: 1.5, z: 0, moving: true, horizontalSpeed: 6.2});
   assert.equal(remote.animation.moving, true);
   assert.equal(remote.animation.horizontalSpeed, 6.2);
-  const wallBlock = {x: -1, y: 0, z: 0};
-  context.updateRemotePlayer(remote, {x: 0.9, y: 1.5, z: 0, wallContact: 'near', wallSide: -1, wallLevel: 'lower', wallBlock, wallFront: true});
-  assert.equal(remote.animation.wallContact, 'near');
-  assert.equal(remote.animation.wallSide, -1);
-  assert.equal(remote.animation.wallLevel, 'lower');
-  assert.equal(remote.animation.wallBlock, wallBlock);
-  assert.equal(remote.animation.wallFront, true);
 });
 
 test('crouching preserves foot position and cannot stand through a ceiling', () => {

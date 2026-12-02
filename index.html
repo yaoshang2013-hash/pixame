@@ -6,7 +6,9 @@
     <title>pixame</title>
     <link rel="stylesheet" href="/style.css">
     <script src="/node_modules/three/build/three.min.js"></script>
+    <script src="/pixanim.js"></script>
     <script src="/player-avatar.js"></script>
+    <script src="/sun-raytrace.js"></script>
     <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
@@ -19,7 +21,7 @@
         </select>
         <span id="room-message" role="status"></span>
     </div>
-    <div id="room-switching" hidden>Saving room...</div>
+<div id="room-switching" hidden>Saving room...</div>
     <aside id="auth-screen" aria-label="Pixame main menu">
         <div class="title-screen-layout">
             <header class="title-screen-brand">
@@ -84,6 +86,13 @@
                 <output id="low-render-radius-value" for="low-render-radius">128 CHUNKS</output>
                 <input id="low-render-radius" type="range" min="4" max="256" step="1">
             </label>
+            <label class="settings-row" for="sun-raytrace">
+                <span>EXPERIMENTAL 4K SUN RAY TRACING</span>
+                <select id="sun-raytrace">
+                    <option value="off">OFF</option>
+                    <option value="on">ON (HIGH GPU COST)</option>
+                </select>
+            </label>
             <label class="settings-row" for="camera-perspective">
                 <span>CAMERA VIEW</span>
                 <select id="camera-perspective">
@@ -95,6 +104,13 @@
             <label id="shoulder-side-row" class="settings-row" for="shoulder-side">
                 <span>THIRD-PERSON SHOULDER</span>
                 <select id="shoulder-side">
+                    <option value="right">RIGHT</option>
+                    <option value="left">LEFT</option>
+                </select>
+            </label>
+            <label class="settings-row" for="dominant-hand">
+                <span>MAIN HAND</span>
+                <select id="dominant-hand">
                     <option value="right">RIGHT</option>
                     <option value="left">LEFT</option>
                 </select>

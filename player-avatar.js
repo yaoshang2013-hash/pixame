@@ -10,7 +10,10 @@
     root.createPlayerAvatarFactory = factory;
     root.playerWaterPose = waterPose;
   }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function createPlayerAvatarFactory(THREE, model, texture) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function createPlayerAvatarFactory(THREE, model, texture, customAnimations = null) {
+  const animationApi = customAnimations
+    ? (typeof module === 'object' && module.exports ? require('./pixanim.js') : globalThis.PixameAnimation)
+    : null;
   const required = ['head', 'headwear', 'body', 'jacket', 'right_arm', 'right_sleeve',
     'left_arm', 'left_sleeve', 'right_leg', 'right_pants', 'left_leg', 'left_pants'];
   if (!model || !Array.isArray(model.models) || !Array.isArray(model.textureSize) ||
@@ -251,10 +254,46 @@
     return pivot;
   }
 
-  function createFirstPersonArm() {
-    const arm = createLimb('right_arm', 'right_sleeve');
+  function createFirstPersonArm(hand = 'right') {
+    const arm = createLimb(hand === 'left' ? 'left_arm' : 'right_arm',
+      hand === 'left' ? 'left_sleeve' : 'right_sleeve');
     arm.position.set(0, 0, 0);
     return arm;
+  }
+
+  function applyCustomClip(avatar, clip, time, blend, hasAimDirection) {
+    const apply = (name, frames, additive) => {
+      if (name === 'head' && hasAimDirection) return;
+      const target = name === 'root' ? avatar.animationRoot
+        : name === 'waist' ? avatar.animationWaist : avatar.limbs[name];
+      if (!target) return;
+      const angles = animationApi.sample(frames, time);
+      for (let axis = 0; axis < 3; axis++) {
+        const key = ['x', 'y', 'z'][axis];
+        const value = angles[axis] * Math.PI / 180;
+        if (additive) target.rotation[key] += value * blend;
+        else target.rotation[key] += (value - target.rotation[key]) * blend;
+      }
+    };
+    for (const [name, frames] of Object.entries(clip.channels)) {
+      if (name !== 'waist') apply(name, frames, false);
+    }
+    if (clip.channels.waist) apply('waist', clip.channels.waist, false);
+    for (const [channel, tracks] of [['position', clip.positions], ['scale', clip.scales]]) {
+      for (const [name, frames] of Object.entries(tracks || {})) {
+        const target = name === 'root' ? avatar.animationRoot
+          : name === 'waist' ? avatar.animationWaist : avatar.limbs[name];
+        if (!target) continue;
+        const value = animationApi.sample(frames, time);
+        const rest = avatar.animationRest[name][channel];
+        for (let axis = 0; axis < 3; axis++) {
+          const key = ['x', 'y', 'z'][axis];
+          const targetValue = channel === 'position' ? rest[axis] + value[axis] / 16 : rest[axis] * value[axis];
+          target[channel][key] += (targetValue - target[channel][key]) * blend;
+        }
+      }
+    }
+    return !!clip.channels.right_arm;
   }
 
   function create() {
@@ -269,15 +308,36 @@
     ]) {
       limbs[base] = createLimb(base, overlay, pose);
     }
+    const animationRoot = new THREE.Group();
+    const animationWaist = new THREE.Group();
+    animationRoot.position.y = -1;
+    animationWaist.position.y = 12 / 16;
+    if (customAnimations) {
+      pose.add(animationRoot);
+      animationRoot.add(animationWaist);
+      pose.updateWorldMatrix(true, true);
+      for (const name of ['right_leg', 'left_leg']) animationRoot.attach(limbs[name]);
+      animationWaist.attach(limbs.body);
+      for (const name of ['head', 'right_arm', 'left_arm']) limbs.body.attach(limbs[name]);
+    }
+    const animationRest = {};
+    for (const [name, object] of Object.entries({root: animationRoot, waist: animationWaist, ...limbs})) {
+      animationRest[name] = {position: object.position.toArray(), scale: object.scale.toArray()};
+    }
     return {
-      root, pose, limbs, armRestX: [limbs.right_arm.position.x, limbs.left_arm.position.x],
+      root, pose, limbs, animationRoot, animationWaist, animationRest,
+      armRestX: [limbs.right_arm.position.x, limbs.left_arm.position.x],
+      armTargetX: [limbs.right_arm.position.x, limbs.left_arm.position.x],
       phase: 0, cycleRate: 1.1, airPhase: 0, miningPhase: 0, wasAirborne: false, wasFalling: false,
       fallStartGroundDistance: Infinity, mode: 'idle', activeTransition: null,
+      customAnimationMode: null, customAnimationTime: 0, customAnimationBlend: 0,
+      customAnimationAction: null, customAnimationActionTime: 0, customAnimationActionBlend: 0,
+      customAnimationRightArm: false, customAnimationLeftArm: false,
+      pendingCustomAction: null, pendingCustomActionTime: 0,
+      lastFacingYaw: null, turnAnimationName: null, turnAnimationTime: 0,
+      customAirborneFromJump: false,
       transitionElapsed: 0, transitionName: null, transitionPose: {},
-      wasWallContact: false, wasWallPress: false, wallImpactTime: 0, wallImpactUpper: false,
       wasHeadHit: false, headImpactTime: 0,
-      wallFrontStrength: 0, wallRightStrength: 0, wallLeftStrength: 0, wallLowerStrength: 0,
-      wallTopBlock: null, wallTopSide: 0, wallTopFront: false, wallTopStrength: 0,
       walkStrength: 0, sprintStrength: 0,
       jumpStrength: 0, fallStrength: 0, airStrength: 0, flightStrength: 0,
       miningStrength: 0, swimStrength: 0, floatStrength: 0, crouchStrength: 0
@@ -297,26 +357,13 @@
     const floating = !!state.floating && !swimming;
     const flying = !!state.flying && !swimming;
     const airborne = state.grounded === false && !swimming && !floating && !flying;
+    const previouslyAirborne = avatar.wasAirborne;
+    const previouslyFalling = avatar.wasFalling;
     const crouching = !!state.crouching && !swimming && !floating && !flying && !airborne;
     const verticalSpeed = Number.isFinite(state.verticalSpeed) ? state.verticalSpeed : 0;
-    const wallContact = state.wallContact === 'hit' || state.wallContact === 'slide' ||
-      state.wallContact === 'near' ? state.wallContact : null;
-    const wallSide = Math.max(-1, Math.min(1, Number.isFinite(state.wallSide) ? state.wallSide : 0));
-    const wallUpper = state.wallLevel !== 'lower';
-    const wallLower = state.wallLevel !== 'upper';
-    const wallPress = wallContact === 'hit' || wallContact === 'slide';
-    if (wallPress && !avatar.wasWallPress) {
-      avatar.wallImpactTime = 0.3;
-      avatar.wallImpactUpper = wallUpper;
-    }
-    avatar.wasWallContact = !!wallContact;
-    avatar.wasWallPress = wallPress;
     if (state.headHit && !avatar.wasHeadHit) avatar.headImpactTime = 0.35;
     avatar.wasHeadHit = !!state.headHit;
-    avatar.wallImpactTime = Math.max(0, avatar.wallImpactTime - delta);
     avatar.headImpactTime = Math.max(0, avatar.headImpactTime - delta);
-    const wallImpact = Math.sin(Math.PI * avatar.wallImpactTime / 0.3);
-    const upperWallImpact = avatar.wallImpactUpper ? wallImpact : 0;
     const headImpact = Math.sin(Math.PI * avatar.headImpactTime / 0.35);
     const groundDistance = Number.isFinite(state.groundDistance) ? Math.max(0, state.groundDistance) : Infinity;
     const braking = !!state.braking && !swimming && !floating && !airborne && !flying;
@@ -324,6 +371,9 @@
     const walking = moving && !sprinting && !braking && !swimming && !floating && !airborne;
     const jumping = airborne && verticalSpeed > 0.35;
     const falling = airborne && verticalSpeed < -0.35;
+    if (!airborne) avatar.customAirborneFromJump = false;
+    else if (!previouslyAirborne) avatar.customAirborneFromJump = jumping;
+    else if (jumping) avatar.customAirborneFromJump = true;
     const fallSeverity = Math.max(0, Math.min(1, (-verticalSpeed - 0.35) / 8));
     if (falling && !avatar.wasFalling) avatar.fallStartGroundDistance = groundDistance;
     if (!falling) avatar.fallStartGroundDistance = Infinity;
@@ -342,6 +392,22 @@
       avatar.airPhase += delta * (falling ? fallCycleRate : jumpCycleRate);
     }
     avatar.wasAirborne = airborne;
+    const requestedAction = typeof state.animationAction === 'string' && customAnimations &&
+      customAnimations[state.animationAction] ? state.animationAction : null;
+    const interruptLanding = !!state.mining || crouching || !!state.headHit;
+    if (previouslyAirborne && state.grounded !== false && !swimming && !floating && !flying &&
+        !interruptLanding) {
+      const landingAction = customAnimations && customAnimations['jump-landing'] ? 'jump-landing'
+        : previouslyFalling ? 'fall_on_ground' : null;
+      if (customAnimations && customAnimations[landingAction]) {
+        avatar.pendingCustomAction = landingAction;
+        avatar.pendingCustomActionTime = 0;
+      }
+    }
+    if (interruptLanding && avatar.pendingCustomAction) {
+      avatar.pendingCustomAction = null;
+      avatar.pendingCustomActionTime = 0;
+    }
     const mode = swimming ? 'swim' : floating ? 'float' : flying ? 'flight'
       : jumping ? 'jump' : falling ? 'fall' : airborne ? 'air'
         : braking ? 'brake' : sprinting ? 'sprint' : walking ? 'walk' : 'idle';
@@ -375,28 +441,6 @@
     avatar.swimStrength += ((swimming ? 1 : 0) - avatar.swimStrength) * transition;
     avatar.floatStrength += ((floating ? 1 : 0) - avatar.floatStrength) * transition;
     avatar.crouchStrength += ((crouching ? 1 : 0) - avatar.crouchStrength) * transition;
-    const canBraceWall = wallUpper && !state.mining && !swimming && !floating && !flying;
-    const facingWall = state.wallFront === true ||
-      (state.wallFront === undefined && Math.abs(wallSide) < 0.25);
-    const frontWall = canBraceWall && (wallContact === 'hit' || wallContact === 'near') && facingWall && forwardMove >= 0;
-    const rightWall = canBraceWall && wallContact && !frontWall && wallSide >= 0.25;
-    const leftWall = canBraceWall && wallContact && !frontWall && wallSide <= -0.25;
-    avatar.wallFrontStrength += ((frontWall ? 1 : 0) - avatar.wallFrontStrength) * transition;
-    avatar.wallRightStrength += ((rightWall ? 1 : 0) - avatar.wallRightStrength) * transition;
-    avatar.wallLeftStrength += ((leftWall ? 1 : 0) - avatar.wallLeftStrength) * transition;
-    const lowerWall = wallLower && wallPress && !swimming && !floating && !flying && !airborne;
-    avatar.wallLowerStrength += ((lowerWall ? 1 : 0) - avatar.wallLowerStrength) * transition;
-    const block = state.wallBlock;
-    const canRestHand = wallContact && (state.wallLevel === 'lower' || state.wallLevel === 'both') && block &&
-      Number.isInteger(block.x) && Number.isInteger(block.y) && Number.isInteger(block.z) &&
-      !state.mining && !swimming && !floating && !flying && !airborne &&
-      !(wallContact === 'hit' && Math.abs(wallSide) < 0.25 && forwardMove < 0);
-    avatar.wallTopBlock = canRestHand ? block : null;
-    avatar.wallTopSide = wallSide;
-    avatar.wallTopFront = typeof state.wallFront === 'boolean' ? state.wallFront
-      : wallContact === 'hit' && Math.abs(wallSide) < 0.25;
-    avatar.wallTopStrength += ((canRestHand ? 1 : 0) - avatar.wallTopStrength) * transition;
-
     const walk = avatar.walkStrength;
     const run = avatar.sprintStrength;
     const onGround = state.grounded !== false;
@@ -426,7 +470,7 @@
     const targetPitch = -Math.PI / 2 * swim - 0.1 * float - 0.12 * run - 0.28 * crouch + 0.16 * jump + 0.08 * air - 0.1 * fall + 0.08 * flight +
       0.12 * landingAnticipation +
       Math.max(0, -forwardMove) * 0.08 * walk +
-      -0.3 * wallImpact - 0.18 * headImpact +
+      -0.18 * headImpact +
       (transitionPose.pitch || 0);
     avatar.pose.rotation.x += (targetPitch - avatar.pose.rotation.x) * transition;
     const targetYaw = cycle * 0.04 * (run + float) + Math.sin(avatar.phase * 0.35) * 0.025 * walk +
@@ -434,7 +478,6 @@
     avatar.pose.rotation.y += (targetYaw - avatar.pose.rotation.y) * transition;
     const targetRoll = cycle * (0.055 * run + 0.035 * walk) + Math.sin(avatar.phase * 0.5) * 0.055 * float -
       strafeMove * 0.1 * (walk + run) +
-      (avatar.wallRightStrength - avatar.wallLeftStrength) * 0.16 +
       (transitionPose.roll || 0);
     avatar.pose.rotation.z += (targetRoll - avatar.pose.rotation.z) * transition;
     const bob = Math.abs(cycle) * (0.022 * walk + 0.042 * run) +
@@ -456,11 +499,11 @@
     let rightArmX = armSwing * (1 - swim) + swim * (-0.65 + swimArm * 0.62) +
       float * (-0.12 + floatStroke) + mining * (-1.05 + Math.sin(avatar.miningPhase) * 0.4) +
       0.4 * jump + 0.18 * air - 0.45 * fall - 0.18 * flight - 0.2 * crouch -
-      0.5 * upperWallImpact - 0.65 * headImpact +
+      0.65 * headImpact +
       armCounter * (0.1 * jump + 0.08 * air + fallWobble * fall) + sideArmSwing + (transitionPose.rightArm || 0);
     let leftArmX = -armSwing * (1 - swim) + swim * (-0.65 - swimArm * 0.62) +
       float * (-0.12 - floatStroke) + 0.4 * jump + 0.18 * air - 0.45 * fall - 0.18 * flight - 0.2 * crouch -
-      0.5 * upperWallImpact - 0.65 * headImpact -
+      0.65 * headImpact -
       armCounter * (0.1 * jump + 0.08 * air + fallWobble * fall) - sideArmSwing +
       (transitionPose.leftArm || 0);
     const armSplay = 0.035 * walk + 0.07 * run + 0.06 * float + 0.32 * jump + 0.42 * air +
@@ -469,14 +512,6 @@
     const armFlutter = airCycle * fallWobble * 0.5 * fall;
     let rightArmZ = armSplay + sideArmSwing + armFlutter + (transitionPose.rightArmSplay || 0);
     let leftArmZ = -armSplay - sideArmSwing - armFlutter - (transitionPose.leftArmSplay || 0);
-    rightArmX += (0.18 - rightArmX) * avatar.wallRightStrength;
-    leftArmX += (0.18 - leftArmX) * avatar.wallLeftStrength;
-    rightArmZ += (0.85 - rightArmZ) * avatar.wallRightStrength;
-    leftArmZ += (-0.85 - leftArmZ) * avatar.wallLeftStrength;
-    rightArmX += (1.05 - rightArmX) * avatar.wallFrontStrength;
-    leftArmX += (1.05 - leftArmX) * avatar.wallFrontStrength;
-    rightArmZ += (0.1 - rightArmZ) * avatar.wallFrontStrength;
-    leftArmZ += (-0.1 - leftArmZ) * avatar.wallFrontStrength;
     const legKick = swim * (moving ? 0.48 : 0.19);
     const floatKick = float * (moving ? 0.28 : 0.1);
     const airLegKick = airCycle * (0.14 * jump + 0.12 * air + fallWobble * 1.4 * fall);
@@ -486,11 +521,11 @@
     const leftRunLeg = (0.12 + Math.min(0, -cycle) * 1.35) * forwardRun - 0.95 * cycle * backwardRun;
     const rightLegX = cycle * 0.72 * walk * (1 - 0.5 * crouch) * forwardMove + 0.25 * crouch + rightRunLeg + Math.sin(avatar.phase + Math.PI) * legKick +
       Math.sin(avatar.phase * 0.6) * floatKick - 0.18 * jump + 0.04 * air + 0.22 * fall - 0.08 * flight +
-      airLegKick + landingAnticipation * 0.42 - 0.2 * avatar.wallLowerStrength * (wallSide >= 0 ? 1 : 0) +
+      airLegKick + landingAnticipation * 0.42 +
       (transitionPose.rightLeg || 0);
     const leftLegX = -cycle * 0.72 * walk * (1 - 0.5 * crouch) * forwardMove + 0.25 * crouch + leftRunLeg + Math.sin(avatar.phase) * legKick +
       Math.sin(avatar.phase * 0.6 + Math.PI) * floatKick - 0.18 * jump + 0.04 * air + 0.22 * fall - 0.08 * flight -
-      airLegKick + landingAnticipation * 0.42 - 0.2 * avatar.wallLowerStrength * (wallSide <= 0 ? 1 : 0) +
+      airLegKick + landingAnticipation * 0.42 +
       (transitionPose.leftLeg || 0);
     const sideLegSwing = cycle * (0.24 * walk + 0.3 * run) * strafeMove;
     const legSplay = 0.025 * walk + 0.05 * run + 0.17 * jump + 0.26 * air +
@@ -513,6 +548,7 @@
       aimPitch = Math.atan2(localDirection.y, Math.hypot(localDirection.x, localDirection.z));
     }
     const limbTransition = 1 - Math.exp(-36 * delta);
+    if (customAnimations) avatar.limbs.head.rotation.order = 'XYZ';
     for (const [name, x, y, z] of [
       ['right_arm', rightArmX, swim * Math.sin(avatar.phase + 0.5) * 0.12, rightArmZ],
       ['left_arm', leftArmX, -swim * Math.sin(avatar.phase + 0.5) * 0.12, leftArmZ],
@@ -525,6 +561,119 @@
       limb.rotation.x += (x - limb.rotation.x) * blend;
       limb.rotation.y += (y - limb.rotation.y) * blend;
       limb.rotation.z += (z - limb.rotation.z) * blend;
+    }
+    if (customAnimations) {
+      for (const [name, object] of Object.entries({
+        root: avatar.animationRoot, waist: avatar.animationWaist, ...avatar.limbs
+      })) {
+        object.position.fromArray(avatar.animationRest[name].position);
+        object.scale.fromArray(avatar.animationRest[name].scale);
+      }
+      avatar.animationRoot.rotation.set(0, 0, 0);
+      avatar.animationWaist.rotation.set(0, 0, 0);
+      avatar.limbs.body.rotation.set(0, 0, 0);
+    }
+    const facingYaw = Number.isFinite(state.facingYaw) ? state.facingYaw : null;
+    const yawDelta = facingYaw !== null && avatar.lastFacingYaw !== null
+      ? Math.atan2(Math.sin(facingYaw - avatar.lastFacingYaw), Math.cos(facingYaw - avatar.lastFacingYaw)) : 0;
+    if (facingYaw !== null) avatar.lastFacingYaw = facingYaw;
+    const turning = !moving && !airborne && !swimming && !floating && !flying &&
+      !crouching && !state.mining && !state.headHit && Math.abs(yawDelta) > 0.0001;
+    const turnName = turning ? (yawDelta < 0 ? 'step_right' : 'step_left') : null;
+    if (moving || airborne || swimming || floating || flying || crouching || state.mining || state.headHit ||
+        (turnName && avatar.turnAnimationName && turnName !== avatar.turnAnimationName)) {
+      avatar.turnAnimationName = null;
+      avatar.turnAnimationTime = 0;
+    }
+    if (avatar.turnAnimationName && avatar.turnAnimationTime >= customAnimations[avatar.turnAnimationName].length) {
+      avatar.turnAnimationName = null;
+      avatar.turnAnimationTime = 0;
+      avatar.customAnimationMode = null;
+    }
+    if (!avatar.turnAnimationName && turnName && customAnimations && customAnimations[turnName]) {
+      avatar.turnAnimationName = turnName;
+      avatar.turnAnimationTime = 0;
+    }
+    let customMode = mode;
+    if (airborne) customMode = avatar.customAirborneFromJump ? 'jump' : null;
+    else if (moving && !swimming && !floating && !flying && !braking &&
+        Math.abs(strafeMove) > Math.abs(forwardMove)) {
+      const sideMode = strafeMove > 0 ? 'sidestep_right' : 'sidestep_left';
+      if (customAnimations && customAnimations[sideMode]) customMode = sideMode;
+    } else if (avatar.turnAnimationName) customMode = avatar.turnAnimationName;
+    const baseClip = customAnimations && customAnimations[customMode];
+    const actionName = avatar.pendingCustomAction || requestedAction;
+    const actionClip = actionName && customAnimations && customAnimations[actionName];
+    const miningAction = ['axe_chopping', 'pickaxe_mining', 'fist_mine',
+      'axe_mining_right', 'axe_mining_left', 'mine_right', 'mine_left'].includes(actionName);
+    const useBaseCustom = baseClip && !state.mining && !crouching && !state.headHit;
+    const useActionCustom = actionClip && !state.headHit &&
+      (!state.mining || miningAction) && (!crouching || actionName === 'sneaking');
+    avatar.customAnimationRightArm = false;
+    avatar.customAnimationLeftArm = false;
+    if (useBaseCustom || useActionCustom) {
+      avatar.pose.rotation.set(0, 0, 0);
+      avatar.pose.position.set(0, 1, 0);
+      avatar.pose.scale.set(1, 1, 1);
+    }
+    if (!useBaseCustom) {
+      avatar.customAnimationMode = null;
+      avatar.customAnimationTime = 0;
+      avatar.customAnimationBlend = 0;
+    } else {
+      if (avatar.customAnimationMode !== customMode) {
+        avatar.customAnimationMode = customMode;
+        avatar.customAnimationTime = 0;
+        avatar.customAnimationBlend = 0;
+      }
+      const time = baseClip.loop ? avatar.customAnimationTime % baseClip.length
+        : Math.min(avatar.customAnimationTime, baseClip.length);
+      avatar.customAnimationBlend = Math.min(1, avatar.customAnimationBlend + delta / 0.15);
+      avatar.customAnimationRightArm = applyCustomClip(
+        avatar, baseClip, time, avatar.customAnimationBlend, hasAimDirection
+      ) || avatar.customAnimationRightArm;
+      avatar.customAnimationLeftArm = !!baseClip.channels.left_arm;
+      avatar.customAnimationTime += delta;
+      if (customMode === avatar.turnAnimationName) avatar.turnAnimationTime += delta;
+    }
+    if (!useActionCustom) {
+      avatar.customAnimationAction = null;
+      avatar.customAnimationActionTime = 0;
+      avatar.customAnimationActionBlend = 0;
+    } else {
+      if (avatar.customAnimationAction !== actionName) {
+        avatar.customAnimationAction = actionName;
+        avatar.customAnimationActionTime = 0;
+        avatar.customAnimationActionBlend = 0;
+      }
+      const time = actionClip.loop ? avatar.customAnimationActionTime % actionClip.length
+        : Math.min(avatar.customAnimationActionTime, actionClip.length);
+      avatar.customAnimationActionBlend = Math.min(1, avatar.customAnimationActionBlend + delta / 0.15);
+      avatar.customAnimationRightArm = applyCustomClip(
+        avatar, actionClip, time, avatar.customAnimationActionBlend, hasAimDirection
+      ) || avatar.customAnimationRightArm;
+      avatar.customAnimationLeftArm = !!actionClip.channels.left_arm || avatar.customAnimationLeftArm;
+      avatar.customAnimationActionTime += delta;
+      if (actionName === avatar.pendingCustomAction) {
+        avatar.pendingCustomActionTime += delta;
+        if (avatar.pendingCustomActionTime >= actionClip.length) {
+          avatar.pendingCustomAction = null;
+          avatar.pendingCustomActionTime = 0;
+        }
+      }
+    }
+    if (customAnimations) {
+      avatar.armTargetX = [avatar.limbs.right_arm.position.x, avatar.limbs.left_arm.position.x];
+      if (hasAimDirection) {
+        const parent = avatar.limbs.head.parent;
+        parent.updateWorldMatrix(true, false);
+        const localDirection = new THREE.Vector3(aimDirection.x, aimDirection.y, aimDirection.z)
+          .normalize().applyQuaternion(parent.getWorldQuaternion(new THREE.Quaternion()).invert());
+        avatar.limbs.head.rotation.order = 'YXZ';
+        avatar.limbs.head.rotation.x = Math.atan2(localDirection.y, Math.hypot(localDirection.x, localDirection.z));
+        avatar.limbs.head.rotation.y = Math.atan2(-localDirection.x, -localDirection.z);
+        avatar.limbs.head.rotation.z = 0;
+      }
     }
   }
 
@@ -551,27 +700,8 @@
       return false;
     };
     const blend = 1 - Math.exp(-14 * Math.max(0, Math.min(Number.isFinite(dt) ? dt : 0, 0.1)));
-    const block = avatar.wallTopBlock;
-    const blockAvailable = block && block.x + 1 >= avatar.root.position.x - 1 &&
-      block.x <= avatar.root.position.x + 1 && block.z + 1 >= avatar.root.position.z - 1 &&
-      block.z <= avatar.root.position.z + 1 && Math.abs(block.y - avatar.root.position.y) <= 2 &&
-      isSolidBlockAt(block.x, block.y, block.z) && !isSolidBlockAt(block.x, block.y + 1, block.z);
-    const offset = new THREE.Vector3();
-    if (blockAvailable && avatar.wallTopFront) {
-      offset.set(
-        Math.max(block.x, Math.min(block.x + 1, avatar.root.position.x)) - avatar.root.position.x,
-        0,
-        Math.max(block.z, Math.min(block.z + 1, avatar.root.position.z)) - avatar.root.position.z
-      );
-      if (offset.lengthSq() > 0) {
-        offset.normalize().multiplyScalar(0.1 * avatar.wallTopStrength)
-          .applyQuaternion(avatar.root.quaternion.clone().invert());
-      }
-    }
-    avatar.pose.position.x += (offset.x - avatar.pose.position.x) * blend;
-    avatar.pose.position.z += (offset.z - avatar.pose.position.z) * blend;
     arms.forEach((arm, index) => {
-      arm.position.x += (avatar.armRestX[index] - arm.position.x) * blend;
+      arm.position.x += (avatar.armTargetX[index] - arm.position.x) * blend;
     });
     if (arms.some(intersectsSolid)) {
       // Find a clear relaxed pose first, then restore as much animation as fits.
@@ -580,7 +710,7 @@
       if (arms.some(intersectsSolid)) {
         const positions = arms.map(arm => arm.position.x);
         const innerPositions = arms.map((arm, index) => {
-          const rest = avatar.armRestX[index];
+          const rest = avatar.armTargetX[index];
           return rest - Math.sign(rest) * Math.min(0.06, Math.abs(rest));
         });
         arms.forEach((arm, index) => {
@@ -630,47 +760,6 @@
       });
     }
 
-    if (!blockAvailable || avatar.wallTopStrength < 0.01) return;
-    avatar.root.updateWorldMatrix(true, true);
-    const center = new THREE.Vector3(block.x + 0.5, block.y + 1, block.z + 0.5);
-    const candidates = avatar.wallTopSide > 0.25 ? [arms[0], arms[1]]
-      : avatar.wallTopSide < -0.25 ? [arms[1], arms[0]]
-        : arms.slice().sort((a, b) => a.getWorldPosition(new THREE.Vector3()).distanceToSquared(center) -
-          b.getWorldPosition(new THREE.Vector3()).distanceToSquared(center));
-    for (const arm of candidates) {
-      const original = arm.rotation.clone();
-      const shoulder = arm.getWorldPosition(new THREE.Vector3());
-      const x = Math.max(block.x + 0.05, Math.min(block.x + 0.95, shoulder.x));
-      const z = Math.max(block.z + 0.05, Math.min(block.z + 0.95, shoulder.z));
-      const target = new THREE.Vector3(x, block.y + 1.1, z);
-      if (shoulder.distanceTo(target) > 0.85) continue;
-      let resting = false;
-      for (let h = 0.1; h <= 0.5; h += 0.025) {
-        target.y = block.y + 1 + h;
-        const direction = avatar.pose.worldToLocal(target.clone()).sub(arm.position).normalize();
-        const xAngle = Math.atan2(-direction.z, -direction.y);
-        const zAngle = Math.asin(Math.max(-1, Math.min(1, direction.x)));
-        arm.rotation.set(xAngle, 0, zAngle);
-        if (intersectsSolid(arm)) continue;
-        const tip = arm.localToWorld(new THREE.Vector3(0, -10 / 16, 0));
-        if (bounds.min.y > block.y + 1.1 ||
-            bounds.max.x <= block.x || bounds.min.x >= block.x + 1 ||
-            bounds.max.z <= block.z || bounds.min.z >= block.z + 1 ||
-            tip.x < block.x - 0.14 || tip.x > block.x + 1.14 ||
-            tip.z < block.z - 0.14 || tip.z > block.z + 1.14) continue;
-        const strength = avatar.wallTopStrength;
-        arm.rotation.set(original.x + (xAngle - original.x) * strength,
-          original.y * (1 - strength), original.z + (zAngle - original.z) * strength);
-        if (intersectsSolid(arm)) arm.rotation.set(xAngle, 0, zAngle);
-        resting = true;
-        break;
-      }
-      if (resting) {
-        if (!avatar.wallTopFront) return;
-      } else {
-        arm.rotation.copy(original);
-      }
-    }
   }
 
   function setShadowOnly(avatar, shadowOnly) {
