@@ -44,6 +44,28 @@
         </div>
     </aside>
     <div id="crosshair" aria-hidden="true"></div>
+    <section id="social-panel" aria-label="Chat and friends" hidden>
+        <div id="chat-log" role="log" aria-live="polite"></div>
+        <form id="chat-form" hidden>
+            <input id="chat-input" aria-label="Chat message" maxlength="200" autocomplete="off" placeholder="Message (Enter to send)">
+            <button type="submit">SEND</button>
+            <button type="button" id="chat-close">X</button>
+        </form>
+        <div class="social-controls">
+            <button id="chat-open" type="button">CHAT [T]</button>
+            <button id="friends-open" type="button">FRIENDS</button>
+        </div>
+        <div id="friends-panel" hidden>
+            <div id="friend-code"></div>
+            <form id="friend-form">
+                <input id="friend-username" aria-label="Friend username or code" maxlength="36" autocomplete="off" placeholder="Username or friend code">
+                <button type="submit">ADD</button>
+                <button type="button" id="friends-close">X</button>
+            </form>
+            <div id="friends-list"></div>
+            <div id="friends-message" role="status"></div>
+        </div>
+    </section>
     <button id="settings-button" type="button" aria-expanded="false" aria-controls="settings-screen">SETTINGS</button>
     <div id="mobile-controls" hidden>
         <div id="mobile-joystick" aria-label="Move"><div id="mobile-joystick-knob"></div></div>

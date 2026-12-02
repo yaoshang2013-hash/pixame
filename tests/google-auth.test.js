@@ -64,6 +64,97 @@ async function stopServer(child) {
   await exited;
 }
 
+test('social chat and friendships work across rooms and persist without chat history', {timeout: 60000}, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-social-test-'));
+  const port = await unusedPort();
+  let server = await startServer(directory, port);
+  const sockets = [];
+  t.after(async () => {
+    sockets.forEach(socket => socket.disconnect());
+    await stopServer(server);
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  const base = `http://127.0.0.1:${port}`;
+  const post = (url, body) => fetch(base + url, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  });
+  const signup = async username => {
+    const response = await post('/api/auth/signup', {username, password: 'password123'});
+    assert.equal(response.status, 201);
+    return response.json();
+  };
+  const alice = await signup('Alice');
+  const bob = await signup('Bob');
+  const connect = async (token, room, onChat) => {
+    const socket = io(base, {autoConnect: false, reconnection: false, transports: ['websocket'], query: {room}, auth: {token}, timeout: 3000});
+    if (onChat) socket.on('chatMessage', onChat);
+    sockets.push(socket);
+    socket.connect();
+    await once(socket, 'connect');
+    return socket;
+  };
+  const a = await connect(alice.token, 'lobby1');
+  const joinNotice = once(a, 'socialNotice');
+  const b = await connect(bob.token, 'lobby2');
+  assert.deepEqual((await joinNotice)[0], {username: 'Bob', joined: true});
+  const message = once(b, 'chatMessage');
+  assert.deepEqual(await a.timeout(3000).emitWithAck('chatMessage', 'Hello!'), {ok: true});
+  assert.deepEqual((await message)[0], {username: 'Alice', text: 'Hello!'});
+  assert.match((await a.timeout(3000).emitWithAck('chatMessage', 'x'.repeat(201))).error, /200/);
+  const replayed = [];
+  const duplicate = await connect(alice.token, 'lobby1', message => replayed.push(message));
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.deepEqual(replayed, []);
+  const state = new Promise(resolve => {
+    duplicate.on('state', players => {
+      if (players[a.id]) resolve(players[a.id]);
+    });
+  });
+  a.emit('move', {x: 1, y: 2, z: 3, username: 'Imposter'});
+  assert.equal((await state).username, 'Alice');
+  const aList = await a.timeout(3000).emitWithAck('friendsList');
+  const bList = await b.timeout(3000).emitWithAck('friendsList');
+  assert.match(aList.code, /^[\da-f-]{36}$/i);
+  const googleOne = await (await post('/api/auth/google', {credential: 'valid-test-token'})).json();
+  await post('/api/auth/google', {credential: 'unverified-token'});
+  const googleSocket = await connect(googleOne.token, 'lobby3');
+  const googleCode = (await googleSocket.timeout(3000).emitWithAck('friendsList')).code;
+  assert.match((await a.timeout(3000).emitWithAck('friendAction', {action: 'request', username: 'Google player'})).error, /ambiguous/);
+  assert.deepEqual(await a.timeout(3000).emitWithAck('friendAction', {action: 'request', username: googleCode}), {ok: true});
+  assert.deepEqual(await googleSocket.timeout(3000).emitWithAck('friendAction', {action: 'reject', id: aList.code}), {ok: true});
+  assert.deepEqual(await a.timeout(3000).emitWithAck('friendAction', {action: 'request', username: bList.code}), {ok: true});
+  assert.match((await a.timeout(3000).emitWithAck('friendAction', {action: 'accept', id: bList.code})).error, /incoming/);
+  assert.equal((await b.timeout(3000).emitWithAck('friendsList')).incoming[0].username, 'Alice');
+  assert.deepEqual(await b.timeout(3000).emitWithAck('friendAction', {action: 'reject', id: aList.code}), {ok: true});
+  assert.deepEqual(await a.timeout(3000).emitWithAck('friendAction', {action: 'request', username: 'Bob'}), {ok: true});
+  assert.deepEqual(await b.timeout(3000).emitWithAck('friendAction', {action: 'accept', id: aList.code}), {ok: true});
+  assert.equal((await b.timeout(3000).emitWithAck('friendsList')).friends[0].online, true);
+  a.disconnect();
+  assert.equal((await b.timeout(3000).emitWithAck('friendsList')).friends[0].online, true);
+  const notices = [];
+  b.on('socialNotice', notice => notices.push(notice));
+  duplicate.disconnect();
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal((await b.timeout(3000).emitWithAck('friendsList')).friends[0].online, false);
+  const reconnected = await connect(alice.token, 'lobby3');
+  await new Promise(resolve => setTimeout(resolve, 5200));
+  assert.deepEqual(notices, []);
+  const leave = once(b, 'socialNotice');
+  reconnected.disconnect();
+  assert.deepEqual((await leave)[0], {username: 'Alice', joined: false});
+  b.disconnect();
+  googleSocket.disconnect();
+  await stopServer(server);
+  server = await startServer(directory, port);
+  const login = await (await post('/api/auth/login', {username: 'Alice', password: 'password123'})).json();
+  const restarted = await connect(login.token, 'lobby1');
+  const restored = await restarted.timeout(3000).emitWithAck('friendsList');
+  assert.equal(restored.friends[0].username, 'Bob');
+  assert.equal(restored.friends[0].online, false);
+  assert.deepEqual(await restarted.timeout(3000).emitWithAck('friendAction', {action: 'remove', id: bList.code}), {ok: true});
+  assert.equal((await restarted.timeout(3000).emitWithAck('friendsList')).friends.length, 0);
+});
+
 test('creative palette adds blocks only for an administrator', () => {
   const source = fs.readFileSync(path.join(root, 'game.js'), 'utf8');
   const start = source.indexOf('        function addPaletteBlock(');

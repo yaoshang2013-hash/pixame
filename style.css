@@ -204,3 +204,43 @@
         #mobile-actions button { min-height: var(--mobile-button-height); font-size: var(--mobile-control-font); }
         #mobile-actions button[hidden] { display: none; }
         @media (max-width: 600px) { #settings-button { top: 10px; right: 10px; padding: 7px 9px; font-size: 9px; } .settings-panel { padding: 14px; } #mobile-mode-toggle { padding: 7px 9px; } }
+#social-panel {
+    position: fixed;
+    z-index: 8;
+    left: 12px;
+    bottom: 112px;
+    width: min(360px, calc(100vw - 24px));
+    color: white;
+    font: 14px sans-serif;
+}
+#social-panel[hidden], #social-panel [hidden] { display: none; }
+#chat-log {
+    max-height: 180px;
+    overflow-y: auto;
+    background: rgba(0, 0, 0, .45);
+    overflow-wrap: anywhere;
+    pointer-events: none;
+}
+#chat-log > div { padding: 3px 6px; }
+#chat-form, #friend-form, .social-controls { display: flex; gap: 4px; }
+#chat-input, #friend-username { min-width: 0; flex: 1; }
+#social-panel button, #social-panel input {
+    color: #eaf2e5;
+    background: #192720;
+    border: 1px solid #becbb9;
+    border-radius: 4px;
+    padding: 5px;
+    font: 12px monospace;
+}
+#social-panel button { cursor: pointer; }
+#friends-panel {
+    background: rgba(0, 0, 0, .88);
+    padding: 8px;
+    max-height: 250px;
+    overflow-y: auto;
+}
+.friend-row { display: flex; align-items: center; gap: 6px; padding: 3px 0; }
+.friend-row span { flex: 1; overflow-wrap: anywhere; }
+body.mobile-mode #social-panel { bottom: 250px; }
+body.mobile-mode #chat-log { max-height: 100px; }
+#friend-code { overflow-wrap: anywhere; margin-bottom: 6px; }

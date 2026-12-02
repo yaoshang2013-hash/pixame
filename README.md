@@ -102,6 +102,17 @@ Existing tracked saves and previously published history are not removed by this
 script. If account data was already published, treat it as exposed and seek
 help removing it from history; do not overwrite a working save when restoring.
 
+## Chat and friends
+
+Press T or click CHAT to send messages to all rooms. Messages and join/leave
+notices are temporary and are not replayed after reconnecting. Other players'
+names appear above their avatars. Open FRIENDS to send a request by username or
+the friend's code shown in their panel,
+accept or reject incoming requests, see online status, or remove a friend.
+Friend data is saved on the server. Use the friend code for accounts with
+non-unique displayed names, such as Google accounts. Departures are announced
+after a short delay to avoid spurious notices during quick reconnects.
+
 ## Administrator
 
 Set `PIXAME_ADMIN_GOOGLE_EMAIL` in the server's environment to the Google

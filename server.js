@@ -112,6 +112,7 @@ const playerSavePath = path.join(saveDirectory, 'players.json');
 const furnaceSavePath = path.join(saveDirectory, 'furnace-state.json');
 const roomRegistryPath = path.join(saveDirectory, 'rooms.json');
 const bansPath = path.join(saveDirectory, 'bans.json');
+const friendsPath = path.join(saveDirectory, 'friends.json');
 const sessions = new Map();
 const adminGoogleEmail = (process.env.PIXAME_ADMIN_GOOGLE_EMAIL || '').trim().toLowerCase();
 const googleClientId = process.env.GOOGLE_CLIENT_ID || '751302852382-vn0e9d0qb6sp8v5h52i9cr37ctt20197.apps.googleusercontent.com';
@@ -151,6 +152,12 @@ function saveJson(filePath, value) {
 }
 
 const accounts = loadJson(accountSavePath, {});
+const friends = fs.existsSync(friendsPath) ? JSON.parse(fs.readFileSync(friendsPath, 'utf8')) : { friendships: [], requests: [] };
+if (!friends || !Array.isArray(friends.friendships) || !Array.isArray(friends.requests) ||
+    ![...friends.friendships, ...friends.requests].every(pair =>
+      Array.isArray(pair) && pair.length === 2 && pair.every(id => typeof id === 'string') && pair[0] !== pair[1])) {
+  throw new Error('Invalid friend data; refusing to overwrite it.');
+}
 const bans = fs.existsSync(bansPath) ? JSON.parse(fs.readFileSync(bansPath, 'utf8')) : {};
 if (!bans || typeof bans !== 'object' || Array.isArray(bans) ||
     !Object.values(bans).every(ban => ban && (ban.until === null || Number.isFinite(ban.until) && ban.until > 0))) {
@@ -579,10 +586,22 @@ io.use((socket, next) => {
   next();
 });
 
+const pendingDepartures = new Map();
 io.on('connection', socket => {
   const room = socket.data.room;
   const { players, worldEdits, furnaces, worldSavePath } = room;
   socket.join(room.id);
+  const account = socket.data.account;
+  const otherConnections = () => Array.from(io.sockets.sockets.values())
+    .filter(other => other.id !== socket.id && other.data.account.id === account.id);
+  const pendingDeparture = pendingDepartures.get(account.id);
+  if (pendingDeparture) {
+    clearTimeout(pendingDeparture);
+    pendingDepartures.delete(account.id);
+  } else if (!otherConnections().length) {
+    socket.broadcast.emit('socialNotice', { username: account.username, joined: true });
+  }
+  io.emit('friendsChanged');
   console.log('player connected', socket.id);
 
   // send current players to the new client
@@ -590,7 +609,82 @@ io.on('connection', socket => {
   socket.emit('worldEdits', Array.from(worldEdits.values()));
 
   socket.on('move', pos => {
-    players[socket.id] = pos;
+    if (!pos || typeof pos !== 'object' ||
+        !['x', 'y', 'z'].every(axis => Number.isFinite(pos[axis]))) return;
+    players[socket.id] = {...pos, username: account.username};
+  });
+
+  let lastChatAt = 0;
+  socket.on('chatMessage', (text, acknowledge) => {
+    const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
+    if (typeof text !== 'string' || !text.trim() || text.length > 200 || /[\u0000-\u001f\u007f]/.test(text)) {
+      return reply({error: 'Message must contain 1-200 characters on one line.'});
+    }
+    if (Date.now() - lastChatAt < 500) return reply({error: 'Please wait before sending another message.'});
+    lastChatAt = Date.now();
+    io.emit('chatMessage', {username: account.username, text: text.trim()});
+    reply({ok: true});
+  });
+
+  socket.on('friendsList', acknowledge => {
+    if (typeof acknowledge !== 'function') return;
+    const findAccount = id => Object.values(accounts).find(item => item.id === id);
+    const online = new Set(Array.from(io.sockets.sockets.values(), other => other.data.account.id));
+    const describe = id => {
+      const target = findAccount(id);
+      return target ? {id, username: target.username, online: online.has(id)} : null;
+    };
+    acknowledge({
+      code: account.id,
+      friends: friends.friendships.filter(pair => pair.includes(account.id))
+        .map(pair => describe(pair[0] === account.id ? pair[1] : pair[0])).filter(Boolean),
+      incoming: friends.requests.filter(pair => pair[1] === account.id).map(pair => describe(pair[0])).filter(Boolean),
+      outgoing: friends.requests.filter(pair => pair[0] === account.id).map(pair => describe(pair[1])).filter(Boolean)
+    });
+  });
+
+  socket.on('friendAction', (payload, acknowledge) => {
+    const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
+    if (!payload || !['request', 'accept', 'reject', 'remove'].includes(payload.action)) {
+      return reply({error: 'Invalid friend action.'});
+    }
+    let target;
+    if (payload.action === 'request') {
+      const username = typeof payload.username === 'string' ? payload.username.trim().toLowerCase() : '';
+      const matches = Object.values(accounts).filter(item => item.id.toLowerCase() === username || item.username.toLowerCase() === username);
+      if (matches.length !== 1) return reply({error: 'Username or friend code not found or ambiguous.'});
+      target = matches[0];
+    } else {
+      target = Object.values(accounts).find(item => item.id === payload.id);
+    }
+    if (!target || target.id === account.id) return reply({error: 'Invalid friend account.'});
+    const pair = [account.id, target.id];
+    const isPair = entry => entry.includes(pair[0]) && entry.includes(pair[1]);
+    const next = {friendships: friends.friendships.map(entry => [...entry]), requests: friends.requests.map(entry => [...entry])};
+    const existing = next.friendships.some(isPair);
+    const incoming = next.requests.some(entry => entry[0] === target.id && entry[1] === account.id);
+    const outgoing = next.requests.some(entry => entry[0] === account.id && entry[1] === target.id);
+    if (payload.action === 'request') {
+      if (existing || incoming || outgoing) return reply({error: 'A friendship or request already exists.'});
+      next.requests.push(pair);
+    } else if (payload.action === 'accept' || payload.action === 'reject') {
+      if (!incoming) return reply({error: 'No incoming request from this player.'});
+      next.requests = next.requests.filter(entry => !(entry[0] === target.id && entry[1] === account.id));
+      if (payload.action === 'accept') next.friendships.push(pair);
+    } else {
+      if (!existing) return reply({error: 'This player is not your friend.'});
+      next.friendships = next.friendships.filter(entry => !isPair(entry));
+    }
+    try {
+      saveJson(friendsPath, next);
+    } catch (error) {
+      console.error('Failed to save friends:', error);
+      return reply({error: 'Could not save friend changes.'});
+    }
+    friends.friendships = next.friendships;
+    friends.requests = next.requests;
+    io.emit('friendsChanged');
+    reply({ok: true});
   });
 
   socket.on('blockEdit', (edit, acknowledge) => {
@@ -635,6 +729,13 @@ io.on('connection', socket => {
     console.log('player disconnected', socket.id);
     delete players[socket.id];
     socket.broadcast.to(room.id).emit('playerDisconnected', socket.id);
+    if (!otherConnections().length) {
+      pendingDepartures.set(account.id, setTimeout(() => {
+        pendingDepartures.delete(account.id);
+        io.emit('socialNotice', { username: account.username, joined: false });
+      }, 5000));
+    }
+    io.emit('friendsChanged');
   });
 
   socket.on('roomSwitchBarrier', acknowledge => {

@@ -1622,6 +1622,13 @@
             setAdminStatus(false);
             authMessage.textContent = message;
             authScreen.hidden = false;
+            document.getElementById('social-panel').hidden = true;
+            document.getElementById('chat-form').hidden = true;
+            document.getElementById('friends-panel').hidden = true;
+            document.getElementById('chat-log').replaceChildren();
+            document.getElementById('friends-list').replaceChildren();
+            document.getElementById('friend-code').textContent = '';
+            document.getElementById('friends-message').textContent = '';
         }
 
         function hideAuth() {
@@ -4356,6 +4363,105 @@
         // 🌐 【联机核心第二步】连接服务器 & 渲染其他玩家
         // ==========================================
         const socket = io({autoConnect: false, query: {room: roomId}});
+        const socialPanel = document.getElementById('social-panel');
+        const chatLog = document.getElementById('chat-log');
+        const chatForm = document.getElementById('chat-form');
+        const chatInput = document.getElementById('chat-input');
+        const friendsPanel = document.getElementById('friends-panel');
+        const friendsList = document.getElementById('friends-list');
+        const friendsMessage = document.getElementById('friends-message');
+        function addChatLine(text) {
+            const line = document.createElement('div');
+            line.textContent = text;
+            chatLog.appendChild(line);
+            while (chatLog.children.length > 100) chatLog.firstElementChild.remove();
+            chatLog.scrollTop = chatLog.scrollHeight;
+        }
+        function openSocialInput() {
+            resetMobileInput();
+            look.dragging = false;
+            if (document.pointerLockElement === renderer.domElement) document.exitPointerLock();
+        }
+        function openChat() {
+            if (!accountReady || !authScreen.hidden || roomSwitching) return;
+            openSocialInput();
+            chatForm.hidden = false;
+            chatInput.focus();
+        }
+        document.getElementById('chat-open').addEventListener('click', openChat);
+        document.getElementById('chat-close').addEventListener('click', () => { chatForm.hidden = true; });
+        chatForm.addEventListener('submit', event => {
+            event.preventDefault();
+            if (!socket.connected) return addChatLine('Not connected to the server.');
+            const text = chatInput.value.trim();
+            if (!text) return;
+            socket.timeout(5000).emit('chatMessage', text, (error, result) => {
+                if (error || !result?.ok) addChatLine(result?.error || 'Message could not be sent.');
+                else chatInput.value = '';
+            });
+        });
+        socket.on('chatMessage', message => addChatLine(`${message.username}: ${message.text}`));
+        socket.on('socialNotice', message => addChatLine(`${message.username} ${message.joined ? 'joined' : 'left'} the server.`));
+        socket.on('connect', () => { socialPanel.hidden = false; if (!friendsPanel.hidden) refreshFriends(); });
+        socket.on('disconnect', () => {
+            chatLog.replaceChildren();
+            addChatLine('Disconnected from server.');
+            if (!friendsPanel.hidden) friendsMessage.textContent = 'Disconnected from server.';
+            for (const id of Object.keys(otherPlayers)) removeRemotePlayer(id);
+        });
+        function friendAction(action, target) {
+            if (!socket.connected) { friendsMessage.textContent = 'Disconnected from server.'; return; }
+            socket.timeout(5000).emit('friendAction', {action, ...target}, (error, result) => {
+                friendsMessage.textContent = error ? 'Friend action timed out.' : result?.ok ? '' : result?.error || 'Friend action failed.';
+                if (!error && result?.ok) {
+                    if (action === 'request') document.getElementById('friend-username').value = '';
+                    refreshFriends();
+                }
+            });
+        }
+        function refreshFriends() {
+            if (!socket.connected) { friendsMessage.textContent = 'Disconnected from server.'; return; }
+            socket.timeout(5000).emit('friendsList', (error, result) => {
+                if (error || !result) { friendsMessage.textContent = 'Could not load friends.'; return; }
+                document.getElementById('friend-code').textContent = `Your friend code: ${result.code}`;
+                friendsList.replaceChildren();
+                for (const [label, entries] of [['FRIENDS', result.friends], ['REQUESTS', result.incoming], ['SENT', result.outgoing]]) {
+                    const heading = document.createElement('strong');
+                    heading.textContent = label;
+                    friendsList.appendChild(heading);
+                    for (const friend of entries) {
+                        const row = document.createElement('div');
+                        row.className = 'friend-row';
+                        const name = document.createElement('span');
+                        name.textContent = `${friend.username} (${friend.online ? 'online' : 'offline'})`;
+                        row.appendChild(name);
+                        for (const [text, action] of label === 'REQUESTS'
+                            ? [['ACCEPT', 'accept'], ['REJECT', 'reject']]
+                            : label === 'FRIENDS' ? [['REMOVE', 'remove']] : []) {
+                            const button = document.createElement('button');
+                            button.type = 'button';
+                            button.textContent = text;
+                            button.addEventListener('click', () => friendAction(action, {id: friend.id}));
+                            row.appendChild(button);
+                        }
+                        friendsList.appendChild(row);
+                    }
+                }
+            });
+        }
+        socket.on('friendsChanged', () => { if (!friendsPanel.hidden) refreshFriends(); });
+        document.getElementById('friends-open').addEventListener('click', () => {
+            if (!accountReady || !authScreen.hidden || roomSwitching) return;
+            openSocialInput();
+            friendsPanel.hidden = false;
+            refreshFriends();
+            document.getElementById('friend-username').focus();
+        });
+        document.getElementById('friends-close').addEventListener('click', () => { friendsPanel.hidden = true; });
+        document.getElementById('friend-form').addEventListener('submit', event => {
+            event.preventDefault();
+            friendAction('request', {username: document.getElementById('friend-username').value});
+        });
         socket.on('moderationAction', ({message}) => {
             accountReady = false;
             accountSession = null;
@@ -4377,11 +4483,33 @@
         function loadRemotePlayer(id) {
             if (!avatarFactory) return;
             const avatar = avatarFactory.create();
-            otherPlayers[id] = { avatar, lastPosition: null, animation: {} };
+            const nameCanvas = document.createElement('canvas');
+            nameCanvas.width = 512;
+            nameCanvas.height = 96;
+            const nameTexture = new THREE.CanvasTexture(nameCanvas);
+            const tag = new THREE.Sprite(new THREE.SpriteMaterial({map: nameTexture, depthTest: true, depthWrite: false}));
+            tag.position.set(0, 2.08, 0);
+            tag.scale.set(1.25, 0.235, 1);
+            avatar.root.add(tag);
+            otherPlayers[id] = { avatar, lastPosition: null, animation: {}, tag, nameCanvas, nameTexture, username: null };
             scene.add(avatar.root);
         }
 
         function updateRemotePlayer(remotePlayer, playerData) {
+            const username = typeof playerData.username === 'string' ? playerData.username : 'Player';
+            if (remotePlayer.username !== username) {
+                remotePlayer.username = username;
+                const ctx = remotePlayer.nameCanvas.getContext('2d');
+                ctx.clearRect(0, 0, 512, 96);
+                ctx.fillStyle = 'rgba(0,0,0,0.65)';
+                ctx.fillRect(0, 6, 512, 80);
+                ctx.font = 'bold 44px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillStyle = 'white';
+                ctx.fillText(username, 256, 48, 492);
+                remotePlayer.nameTexture.needsUpdate = true;
+            }
             const remoteEyeHeight = playerData.crouching ? crouchedPlayerEyeHeight : standingPlayerEyeHeight;
             const position = new THREE.Vector3(playerData.x, playerData.y - remoteEyeHeight, playerData.z);
             const isMoving = typeof playerData.moving === 'boolean' ? playerData.moving : !!(remotePlayer.lastPosition &&
@@ -4443,12 +4571,15 @@
             for (const [x, z, y] of dirtyColumns.values()) rebuildTerrainAroundEdit(x, y, z);
         });
 
-        socket.on('playerDisconnected', (id) => {
+        function removeRemotePlayer(id) {
             if (otherPlayers[id]) {
                 if (otherPlayers[id].avatar) scene.remove(otherPlayers[id].avatar.root);
+                otherPlayers[id].nameTexture.dispose();
+                otherPlayers[id].tag.material.dispose();
                 delete otherPlayers[id];
             }
-        });
+        }
+        socket.on('playerDisconnected', removeRemotePlayer);
         // ==========================================
 
         function boxesOverlapStrict(a, b) {
@@ -5131,6 +5262,20 @@
 
         window.addEventListener('keydown', e => {
             if (roomSwitching) return;
+            if (e.key === 'Escape' && !e.isComposing && (!chatForm.hidden || !friendsPanel.hidden)) {
+                chatForm.hidden = true;
+                friendsPanel.hidden = true;
+                if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+                e.preventDefault();
+                return;
+            }
+            if (e.code === 'KeyT' && !e.repeat && !isTextInputTarget(e.target) &&
+                settingsScreen.hidden && document.getElementById('admin-screen').hidden &&
+                !playerInventoryOpen && !workbenchOpen && !furnaceOpen && blockPalette.hidden) {
+                e.preventDefault();
+                openChat();
+                return;
+            }
             if (!settingsScreen.hidden) {
                 if (e.key === 'Escape') setSettingsOpen(false);
                 return;
