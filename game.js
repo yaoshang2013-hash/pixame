@@ -2,11 +2,9 @@
         const roomSeeds = Object.fromEntries(window.pixameRooms.map(room => [room.id, room.seed]));
         const requestedRoom = new URLSearchParams(location.search).get('room');
         const roomId = Object.hasOwn(roomSeeds, requestedRoom) ? requestedRoom : Object.keys(roomSeeds)[0];
-        const roomSelect = document.getElementById('room-select');
+        const leaveRoom = document.getElementById('leave-room');
         const roomMessage = document.getElementById('room-message');
         const roomSwitchScreen = document.getElementById('room-switching');
-        roomSelect.replaceChildren(...Object.keys(roomSeeds).map(id => new Option(id, id)));
-        roomSelect.value = roomId;
         if (requestedRoom && !Object.hasOwn(roomSeeds, requestedRoom)) roomMessage.textContent = `Room unavailable; using ${roomId}.`;
         let roomSwitching = false;
         let accountInitializing = true;
@@ -1131,8 +1129,8 @@
             const offset = faceIndex * 8;
             const centerU = (tx + 0.5) * tileU;
             const centerV = 0.5;
-            const halfU = tileU / (2.0 * textureZoom);
-            const halfV = 1.0 / (2.0 * textureZoom);
+            const halfU = tileU / (2.0 * textureZoom) - 0.5 / atlasW;
+            const halfV = 1.0 / (2.0 * textureZoom) - 0.5 / atlasH;
             const u0 = centerU - halfU;
             const u1 = centerU + halfU;
             const v0 = centerV - halfV;
@@ -1560,6 +1558,7 @@
         let flying = false;
         let profileRevision = 0;
         let signingUp = false;
+        let googleSignInInitialized = false;
         let accountProfileTimer = null;
         let profileSaveChain = Promise.resolve();
         let furnacePending = false;
@@ -1629,6 +1628,7 @@
             document.getElementById('friends-list').replaceChildren();
             document.getElementById('friend-code').textContent = '';
             document.getElementById('friends-message').textContent = '';
+            initializeGoogleSignIn();
         }
 
         function hideAuth() {
@@ -1692,6 +1692,8 @@
 
         authSwitch.addEventListener('click', () => setAuthMode(!signingUp));
         async function initializeGoogleSignIn() {
+            if (googleSignInInitialized) return;
+            googleSignInInitialized = true;
             try {
                 const response = await fetch('/api/auth/google-config');
                 if (!response.ok) throw new Error('Google sign-in configuration is unavailable.');
@@ -2387,6 +2389,19 @@
             const treeKeys = [];
             const startX = chunkX * chunkSize;
             const startZ = chunkZ * chunkSize;
+            const editedNeighbors = new Set();
+            if (lod === 'high') {
+                for (const edits of [removedBlocks, placedBlocks.keys()]) {
+                    for (const key of edits) {
+                        const [x, y, z] = key.split(',').map(Number);
+                        if (y < 0 || x < startX - 1 || x > startX + chunkSize ||
+                            z < startZ - 1 || z > startZ + chunkSize) continue;
+                        for (const [dx, dy, dz] of [[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+                            editedNeighbors.add(blockKey(x + dx, y + dy, z + dz));
+                        }
+                    }
+                }
+            }
             if (lod === 'high') {
                 const exposed = new Set();
                 for (const key of removedBlocks) {
@@ -2458,6 +2473,12 @@
                 if (!columns.has(key)) columns.set(key, sampleTerrainColumn(x, z));
                 return columns.get(key);
             };
+            const mountainProfiles = new Map();
+            const mountainAt = (x, z) => {
+                const key = cellKey(x, z);
+                if (!mountainProfiles.has(key)) mountainProfiles.set(key, mountainProfileAt(x, z));
+                return mountainProfiles.get(key);
+            };
             const minX = startX - waterSpreadRadius;
             const maxX = startX + chunkSize + waterSpreadRadius;
             const minZ = startZ - waterSpreadRadius;
@@ -2511,7 +2532,7 @@
                         if (!removedBlocks.has(blockKey(x, -2, z))) waterBed.push([x, -2, z]);
                     }
                     if (isWater) continue;
-                    const mountainCave = height > 2 ? mountainProfileAt(x, z) : null;
+                    const mountainCave = height > 2 ? mountainAt(x, z) : null;
                     const openSurface = PixameCaves.contains(mountainCave, height - 1);
                     if (column.surfaceType === 'grass' && column.snowWeight < 0.5 &&
                         !openSurface &&
@@ -2545,6 +2566,15 @@
                             }
                         }
                     } else {
+                        const neighbors = [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]];
+                        let enclosedHeight = 0;
+                        if (height > 2 && x > startX && x < startX + chunkSize - 1 &&
+                            z > startZ && z < startZ + chunkSize - 1 && !mountainCave) {
+                            const minimum = Math.min(height - 1, ...neighbors.map(([nx, nz]) => columnAt(nx, nz).height));
+                            if (minimum > 1 && neighbors.every(([nx, nz]) => !filled.has(cellKey(nx, nz)) && !mountainAt(nx, nz))) {
+                                enclosedHeight = minimum;
+                            }
+                        }
                         for (let y = 0; y < height; y++) {
                             const key = blockKey(x, y, z);
                             if (removedBlocks.has(key)) continue;
@@ -2552,6 +2582,7 @@
                                 if (mountainSupportAt(mountainCave, y) && !placedBlocks.has(key)) highWood.push([x, y, z]);
                                 continue;
                             }
+                            if (y > 0 && y < enclosedHeight && !editedNeighbors.has(key)) continue;
                             if (column.surfaceType === 'sand') {
                                 highSand.push([x, y, z]);
                             } else if (y === height - 1 && column.surfaceType === 'snow') {
@@ -5719,17 +5750,13 @@
         document.getElementById('admin-refresh').addEventListener('click', () => runAdminAction(() => Promise.resolve()));
         document.getElementById('admin-room-create').addEventListener('click', () => runAdminAction(() =>
             adminRequest('/api/admin/rooms', {id: document.getElementById('admin-room-name').value})));
-        roomSelect.addEventListener('change', async () => {
-            const nextRoom = roomSelect.value;
-            if (!Object.hasOwn(roomSeeds, nextRoom) || nextRoom === roomId) return;
+        leaveRoom.addEventListener('click', async () => {
             if (accountInitializing || authSubmit.disabled || furnacePending || furnaceSaveUncertain) {
                 roomMessage.textContent = 'Wait for the current operation to finish before switching rooms.';
-                roomSelect.value = roomId;
                 return;
             }
             if (personalCraftingGrid.some(Boolean) || craftingGrid.some(Boolean)) {
                 roomMessage.textContent = 'Return or craft the items in your crafting grids before switching.';
-                roomSelect.value = roomId;
                 return;
             }
             roomSwitching = true;
@@ -5757,14 +5784,18 @@
                     if (!accountReady) throw new Error('Sign in before switching rooms.');
                 }
                 const url = new URL(location.href);
-                url.searchParams.set('room', nextRoom);
+                url.searchParams.delete('play');
                 location.assign(url.href);
             } catch (error) {
                 console.error('Failed to switch rooms:', error);
                 roomMessage.textContent = error.message;
-                roomSelect.value = roomId;
                 roomSwitching = false;
                 roomSwitchScreen.hidden = true;
             }
         });
-        initializeAccountSession().finally(() => { accountInitializing = false; }).then(initializeGoogleSignIn);
+        document.getElementById('menu-back').addEventListener('click', () => {
+            const url = new URL(location.href);
+            url.searchParams.delete('play');
+            location.assign(url.href);
+        });
+        initializeAccountSession().finally(() => { accountInitializing = false; });

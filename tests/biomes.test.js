@@ -585,6 +585,36 @@ test('natural trees are rendered and tracked in both near and distant chunks', (
   const editedMine = context.buildTerrainChunk(0, 0, 'high');
   assert.ok(!editedMine.group.children.filter(mesh => mesh.userData.blockType === 'wood')
     .some(mesh => mesh.userData.blockRecords.some(([x, y, z]) => x === 0 && y === 4 && z === 0)));
+
+  context.removedBlocks.clear();
+  context.placedBlocks.clear();
+  context.placedColumns.clear();
+  context.mountainProfileAt = () => null;
+  const contains = (chunk, x, y, z) => chunk.group.children
+    .filter(mesh => ['stone', 'dirt', 'grass'].includes(mesh.userData.blockType))
+    .some(mesh => mesh.userData.blockRecords.some(record => record[0] === x && record[1] === y && record[2] === z));
+  const enclosed = context.buildTerrainChunk(0, 0, 'high');
+  assert.equal(contains(enclosed, 5, 4, 5), false);
+  assert.equal(contains(enclosed, 0, 4, 5), true);
+  assert.equal(contains(enclosed, 5, 11, 5), true);
+  context.removedBlocks.add('6,4,5');
+  assert.equal(contains(context.buildTerrainChunk(0, 0, 'high'), 5, 4, 5), true);
+});
+
+test('block atlas coordinates stay inside their texture tile', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
+  const start = source.indexOf('        const tileU =');
+  const end = source.indexOf('        function applyTextureSet(', start);
+  assert.ok(start !== -1 && end !== -1);
+  const context = vm.createContext({atlasTileCount: 40, atlasW: 640, atlasH: 16});
+  vm.runInContext(source.slice(start, end), context);
+  const geometry = new THREE.BoxGeometry(1, 1, 1);
+  context.setFaceUV(geometry, 0, 7);
+  const uv = geometry.attributes.uv.array;
+  assert.ok(uv[0] < 8 / 40);
+  assert.ok(uv[2] > 7 / 40);
+  assert.ok(uv[1] < 1);
+  assert.ok(uv[5] > 0);
 });
 
 test('mountain tunnels include connected openings, varied natural caves and small supported mines', () => {

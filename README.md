@@ -12,14 +12,24 @@ JavaScript origins. Add `http://localhost:3000` separately if testing locally
 on that address. While the OAuth app is in testing, add each test account under
 Google Auth Platform's Audience page.
 
-Google sign-in creates a separate player account; it does not yet link an
-existing account or implement the planned main menu or guest play.
+Google sign-in creates a separate player account; it does not link existing
+accounts or transfer guest progress.
+
+## Guest play and accounts
+
+The main menu assigns a random guest name automatically. An HTTP-only cookie
+keeps that guest identity for one year in the same browser; clearing cookies
+or changing browsers loses access to it. Guest progress is stored on the
+server. Signing in with a local account or Google uses that account's separate
+progress, without replacing the guest's data. LOG OUT on the main menu returns
+to the guest identity. Local account sessions continue to use browser local
+storage and must be renewed after a server restart.
 
 ## Rooms
 
-Use the room selector to switch between available rooms. Their terrain seeds,
-world edits, furnaces, inventory and player position are independent. Return
-items from crafting grids before switching. Room saves are stored under
+Choose a room on the main menu and use EXIT ROOM to return there. Their terrain
+seeds, world edits, furnaces, inventory and player position are independent.
+Return items from crafting grids before exiting. Room saves are stored under
 `save-data/rooms/`; the previous world and player saves are retained separately.
 
 ## Custom player animations
@@ -57,7 +67,8 @@ passwords, secrets, or content you do not have permission to use.
    package was converted with this option.
 4. The server loads `player_handed_v3.pixanim` by default. To choose another
    file, open your server with `?animation=walk.pixanim`, for example
-   `http://localhost:3000/?room=lobby3&animation=walk.pixanim`. The file must
+   `http://localhost:3000/?room=lobby3&animation=walk.pixanim`, then enter the
+   room from the main menu. The file must
    exist in the server's Pixame directory. Use `?animation=none` to use only
    built-in animations. Each viewer chooses their own animation file; it is
    not sent to other players.

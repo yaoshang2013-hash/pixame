@@ -217,6 +217,42 @@ function validPlayerProfile(profile) {
     profile.position && ['x', 'y', 'z'].every(axis => Number.isFinite(profile.position[axis]) && Math.abs(profile.position[axis]) < 100000);
 }
 
+app.post('/api/auth/guest', (request, response) => {
+  const { playerProfiles, profileRevisions } = request.room;
+  const cookie = (request.get('cookie') || '').match(/(?:^|;\s*)pixame_guest=([a-f0-9]{64})(?:;|$)/);
+  const secret = cookie ? cookie[1] : crypto.randomBytes(32).toString('hex');
+  const key = `guest:${crypto.createHash('sha256').update(secret).digest('hex')}`;
+  let account = accounts[key];
+  if (account && isBanned(account.id)) return response.status(403).json({ error: 'This guest is banned.' });
+  if (!account) {
+    const adjectives = ['Extreme', 'Swift', 'Brave', 'Bright', 'Lucky', 'Quiet', 'Wild', 'Happy', 'Clever', 'Cosmic', 'Golden', 'Flying'];
+    const nouns = ['Mango', 'Panda', 'Fox', 'Tiger', 'Wolf', 'Dragon', 'Apple', 'Cloud', 'Penguin', 'Falcon', 'Dolphin', 'Otter'];
+    let username;
+    do {
+      username = adjectives[crypto.randomInt(adjectives.length)] + nouns[crypto.randomInt(nouns.length)] + crypto.randomInt(10000, 100000);
+    } while (Object.values(accounts).some(entry => entry.username.toLowerCase() === username.toLowerCase()));
+    account = { id: crypto.randomUUID(), username, guest: true };
+    try {
+      saveJson(accountSavePath, { ...accounts, [key]: account });
+    } catch (error) {
+      console.error('Failed to save guest account:', error);
+      return response.status(500).json({ error: 'Could not save guest identity.' });
+    }
+    accounts[key] = account;
+  }
+  response.cookie('pixame_guest', secret, {
+    httpOnly: true, sameSite: 'lax', secure: request.secure, path: '/api/auth/guest', maxAge: 365 * 24 * 60 * 60 * 1000
+  });
+  return response.json({ token: createSession(account.id), username: account.username, provider: 'guest',
+    isAdmin: false, profile: playerProfiles[account.id] || null, revision: profileRevisions[account.id] || 0 });
+});
+
+app.post('/api/auth/logout', (request, response) => {
+  const header = request.get('authorization') || '';
+  if (header.startsWith('Bearer ')) sessions.delete(header.slice(7));
+  response.json({ ok: true });
+});
+
 app.post('/api/auth/signup', (request, response) => {
   const username = typeof request.body.username === 'string' ? request.body.username.trim() : '';
   const password = typeof request.body.password === 'string' ? request.body.password : '';
@@ -292,7 +328,7 @@ app.get('/api/auth/session', (request, response) => {
   const { playerProfiles, profileRevisions } = request.room;
   const account = getAccountFromRequest(request);
   if (!account) return response.status(401).json({ error: 'Sign in is required.' });
-  return response.json({ username: account.username, provider: account.googleSub ? 'google' : 'password', isAdmin: isAdmin(account), profile: playerProfiles[account.id] || null, revision: profileRevisions[account.id] || 0 });
+  return response.json({ username: account.username, provider: account.guest ? 'guest' : account.googleSub ? 'google' : 'password', isAdmin: isAdmin(account), profile: playerProfiles[account.id] || null, revision: profileRevisions[account.id] || 0 });
 });
 
 app.post('/api/player-profile', (request, response) => {

@@ -11,14 +11,9 @@
     <script src="/sun-raytrace.js"></script>
     <script src="/socket.io/socket.io.js"></script>
 </head>
-<body>
+<body class="menu-mode">
     <div id="room-picker">
-        <label for="room-select">ROOM</label>
-        <select id="room-select" aria-label="Room">
-            <option value="lobby1">Lobby 1</option>
-            <option value="lobby2">Lobby 2</option>
-            <option value="lobby3">Lobby 3</option>
-        </select>
+        <button id="leave-room" type="button">EXIT ROOM</button>
         <span id="room-message" role="status"></span>
     </div>
 <div id="room-switching" hidden>Saving room...</div>
@@ -30,6 +25,17 @@
                 <p class="title-screen-tagline">EXPLORE / BUILD / SURVIVE</p>
             </header>
             <div class="auth-card">
+                <div id="main-menu" hidden>
+                    <h2>PLAY</h2>
+                    <p id="menu-player">Connecting...</p>
+                    <label for="menu-room">ROOM</label>
+                    <select id="menu-room" aria-label="Room"></select>
+                    <button id="menu-play" type="button" disabled>ENTER ROOM</button>
+                    <button id="menu-retry" type="button" hidden>RETRY CONNECTION</button>
+                    <button id="menu-login" type="button">SIGN IN / CREATE ACCOUNT</button>
+                    <button id="menu-logout" type="button" hidden>LOG OUT</button>
+                </div>
+                <div id="account-options">
                 <h2 id="auth-title">SIGN IN</h2>
                 <p id="auth-description">Sign in to start and restore this player's saved inventory and position.</p>
                 <form id="auth-form" class="auth-form">
@@ -39,6 +45,8 @@
                 </form>
                 <button id="auth-switch" class="auth-switch" type="button">Need an account? Sign up</button>
                 <div id="google-sign-in"></div>
+                <button id="menu-back" type="button">BACK TO MAIN MENU</button>
+                </div>
                 <div id="auth-message" role="alert"></div>
             </div>
         </div>
@@ -261,8 +269,11 @@
         }).then(rooms => {
             if (!Array.isArray(rooms) || !rooms.length) throw new Error('No rooms available.');
             window.pixameRooms = rooms;
+            const params = new URLSearchParams(location.search);
+            const playing = params.get('play') === '1' && rooms.some(room => room.id === params.get('room'));
+            document.body.classList.toggle('menu-mode', !playing);
             const script = document.createElement('script');
-            script.src = '/game.js';
+            script.src = playing ? '/game.js' : '/menu.js';
             document.body.appendChild(script);
         }).catch(error => {
             console.error('Failed to load rooms:', error);

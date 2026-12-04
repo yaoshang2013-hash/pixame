@@ -1,0 +1,199 @@
+'use strict';
+
+const storageKey = 'pixame.account-session.v1';
+const menu = document.getElementById('main-menu');
+const options = document.getElementById('account-options');
+const playerLabel = document.getElementById('menu-player');
+const roomSelect = document.getElementById('menu-room');
+const play = document.getElementById('menu-play');
+const login = document.getElementById('menu-login');
+const logout = document.getElementById('menu-logout');
+const retry = document.getElementById('menu-retry');
+const message = document.getElementById('auth-message');
+const form = document.getElementById('auth-form');
+const submit = document.getElementById('auth-submit');
+const switchButton = document.getElementById('auth-switch');
+const username = document.getElementById('auth-username');
+const password = document.getElementById('auth-password');
+let session = null;
+let signingUp = false;
+let busy = false;
+let googleStarted = false;
+
+roomSelect.replaceChildren(...window.pixameRooms.map(room => new Option(room.id, room.id)));
+const requestedRoom = new URLSearchParams(location.search).get('room');
+if (window.pixameRooms.some(room => room.id === requestedRoom)) roomSelect.value = requestedRoom;
+menu.hidden = false;
+options.hidden = true;
+
+function showMenu() {
+    options.hidden = true;
+    menu.hidden = false;
+    password.value = '';
+    message.textContent = '';
+}
+
+function renderSession() {
+    playerLabel.textContent = session ? `${session.username} (${session.provider === 'guest' ? 'GUEST' : 'SIGNED IN'})` : 'Not connected';
+    play.disabled = !session || busy;
+    login.hidden = !!session && session.provider !== 'guest';
+    logout.hidden = !session || session.provider === 'guest';
+}
+
+function saveSession(payload) {
+    const next = {token: payload.token, username: payload.username, provider: payload.provider};
+    localStorage.setItem(storageKey, JSON.stringify(next));
+    session = next;
+    renderSession();
+}
+
+async function requestJson(url, init) {
+    const response = await fetch(url, init);
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.error || 'Server request failed.');
+    return body;
+}
+
+async function initialize() {
+    busy = true;
+    retry.hidden = true;
+    renderSession();
+    try {
+        const saved = JSON.parse(localStorage.getItem(storageKey) || 'null');
+        if (saved?.token) {
+            const response = await fetch('/api/auth/session', {headers: {Authorization: `Bearer ${saved.token}`}});
+            if (response.ok) {
+                const payload = await response.json();
+                saveSession({...payload, token: saved.token});
+            } else if (response.status === 401) {
+                localStorage.removeItem(storageKey);
+                session = null;
+            } else {
+                throw new Error('Could not restore the player session.');
+            }
+        }
+        if (!session) saveSession(await requestJson('/api/auth/guest', {method: 'POST'}));
+        message.textContent = '';
+    } catch (error) {
+        console.error('Could not initialize player:', error);
+        message.textContent = error.message;
+        retry.hidden = false;
+    } finally {
+        busy = false;
+        renderSession();
+    }
+}
+
+retry.addEventListener('click', initialize);
+login.addEventListener('click', () => {
+    menu.hidden = true;
+    options.hidden = false;
+    message.textContent = '';
+    username.focus();
+    if (!googleStarted) {
+        googleStarted = true;
+        initializeGoogle();
+    }
+});
+document.getElementById('menu-back').addEventListener('click', showMenu);
+play.addEventListener('click', () => {
+    if (!session || busy) return;
+    const url = new URL(location.href);
+    url.searchParams.set('play', '1');
+    url.searchParams.set('room', roomSelect.value);
+    location.assign(url.href);
+});
+logout.addEventListener('click', async () => {
+    if (!session || busy) return;
+    busy = true;
+    renderSession();
+    try {
+        await requestJson('/api/auth/logout', {method: 'POST', headers: {Authorization: `Bearer ${session.token}`}});
+        localStorage.removeItem(storageKey);
+        session = null;
+        showMenu();
+    } catch (error) {
+        console.error('Logout failed:', error);
+        message.textContent = error.message;
+        busy = false;
+        renderSession();
+        return;
+    }
+    busy = false;
+    await initialize();
+});
+
+switchButton.addEventListener('click', () => {
+    signingUp = !signingUp;
+    document.getElementById('auth-title').textContent = signingUp ? 'CREATE ACCOUNT' : 'SIGN IN';
+    document.getElementById('auth-description').textContent = signingUp
+        ? 'Create a local server account.' : 'Sign in to your local server account.';
+    submit.textContent = signingUp ? 'CREATE ACCOUNT' : 'SIGN IN';
+    switchButton.textContent = signingUp ? 'Already have an account? Sign in' : 'Need an account? Sign up';
+    password.autocomplete = signingUp ? 'new-password' : 'current-password';
+    message.textContent = '';
+});
+
+async function finishLogin(payload, provider) {
+    saveSession({...payload, provider});
+    showMenu();
+}
+
+form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (busy) return;
+    busy = true;
+    submit.disabled = true;
+    message.textContent = '';
+    try {
+        const payload = await requestJson(signingUp ? '/api/auth/signup' : '/api/auth/login', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({username: username.value, password: password.value})
+        });
+        await finishLogin(payload, 'password');
+    } catch (error) {
+        message.textContent = error.message;
+    } finally {
+        busy = false;
+        submit.disabled = false;
+        renderSession();
+    }
+});
+
+async function initializeGoogle() {
+    try {
+        const config = await requestJson('/api/auth/google-config');
+        const script = document.createElement('script');
+        script.src = 'https://accounts.google.com/gsi/client';
+        script.onload = () => {
+            google.accounts.id.initialize({
+                client_id: config.clientId,
+                callback: async ({credential}) => {
+                    if (busy) return;
+                    busy = true;
+                    submit.disabled = true;
+                    try {
+                        const payload = await requestJson('/api/auth/google', {
+                            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({credential})
+                        });
+                        await finishLogin(payload, 'google');
+                    } catch (error) {
+                        message.textContent = error.message;
+                    } finally {
+                        busy = false;
+                        submit.disabled = false;
+                        renderSession();
+                    }
+                }
+            });
+            google.accounts.id.renderButton(document.getElementById('google-sign-in'), {theme: 'outline', size: 'large'});
+        };
+        script.onerror = () => { message.textContent = 'Google sign-in could not be loaded.'; };
+        document.head.appendChild(script);
+    } catch (error) {
+        console.error('Failed to initialize Google sign-in:', error);
+        message.textContent = error.message;
+    }
+}
+
+initialize();

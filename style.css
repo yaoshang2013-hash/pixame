@@ -244,3 +244,17 @@
 body.mobile-mode #social-panel { bottom: 250px; }
 body.mobile-mode #chat-log { max-height: 100px; }
 #friend-code { overflow-wrap: anywhere; margin-bottom: 6px; }
+body.menu-mode > :not(#auth-screen):not(script) { display: none !important; }
+#main-menu[hidden], #account-options[hidden], #menu-logout[hidden], #menu-retry[hidden] { display: none; }
+#main-menu { display: grid; gap: 10px; }
+#main-menu select, #main-menu button, #menu-back, #leave-room {
+    padding: 9px;
+    color: #eaf2e5;
+    background: #192720;
+    border: 1px solid #becbb9;
+    border-radius: 6px;
+    font: bold 12px monospace;
+    cursor: pointer;
+}
+#main-menu button:disabled { opacity: .5; cursor: default; }
+#menu-back { margin-top: 10px; }

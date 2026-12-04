@@ -64,6 +64,50 @@ async function stopServer(child) {
   await exited;
 }
 
+test('guest cookie restores its separate profile after logout and restart', {timeout: 30000}, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-guest-test-'));
+  const port = await unusedPort();
+  let server = await startServer(directory, port);
+  t.after(async () => {
+    await stopServer(server);
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  const base = `http://127.0.0.1:${port}`;
+  const guestResponse = await fetch(base + '/api/auth/guest', {method: 'POST'});
+  const cookie = guestResponse.headers.get('set-cookie').split(';')[0];
+  assert.match(guestResponse.headers.get('set-cookie'), /HttpOnly/i);
+  const guest = await guestResponse.json();
+  assert.match(guest.username, /^[A-Z][a-z]+[A-Z][a-z]+\d{5}$/);
+  const profile = {
+    hotbarItems: [{type: 'wood', count: 3}, ...Array(7).fill(null)],
+    backpackItems: Array(27).fill(null), selectedHotbarIndex: 0, position: {x: 1, y: 10, z: 2}
+  };
+  const saved = await fetch(base + '/api/player-profile', {
+    method: 'POST', headers: {'Content-Type': 'application/json', 'X-Pixame-Room': 'lobby1',
+      'X-Profile-Revision': '0', Authorization: `Bearer ${guest.token}`},
+    body: JSON.stringify(profile)
+  });
+  assert.equal(saved.status, 200);
+  const signup = await fetch(base + '/api/auth/signup', {
+    method: 'POST', headers: {'Content-Type': 'application/json', 'X-Pixame-Room': 'lobby1'},
+    body: JSON.stringify({username: 'SeparateUser', password: 'password123'})
+  });
+  const registered = await signup.json();
+  assert.equal(registered.profile, null);
+  const logout = await fetch(base + '/api/auth/logout', {method: 'POST', headers: {Authorization: `Bearer ${registered.token}`}});
+  assert.equal(logout.status, 200);
+  assert.equal((await fetch(base + '/api/auth/session', {headers: {Authorization: `Bearer ${registered.token}`}})).status, 401);
+  await stopServer(server);
+  server = await startServer(directory, port);
+  const restored = await (await fetch(base + '/api/auth/guest', {
+    method: 'POST', headers: {Cookie: cookie, 'X-Pixame-Room': 'lobby1'}
+  })).json();
+  assert.equal(restored.username, guest.username);
+  assert.equal(restored.provider, 'guest');
+  assert.deepEqual(restored.profile.hotbarItems, profile.hotbarItems);
+  assert.ok(!fs.readFileSync(path.join(directory, 'accounts.json'), 'utf8').includes(cookie.split('=')[1]));
+});
+
 test('social chat and friendships work across rooms and persist without chat history', {timeout: 60000}, async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-social-test-'));
   const port = await unusedPort();
