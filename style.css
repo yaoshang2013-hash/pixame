@@ -249,7 +249,9 @@
 body.mobile-mode #social-panel { bottom: 250px; }
 body.mobile-mode #chat-log { max-height: 100px; }
 #friend-code { overflow-wrap: anywhere; margin-bottom: 6px; }
-body.menu-mode > :not(#auth-screen):not(script) { display: none !important; }
+body.menu-mode > :not(#auth-screen):not(#social-panel):not(script) { display: none !important; }
+body.menu-mode #social-panel { z-index: 22; bottom: 12px; }
+body.menu-mode #friends-panel { max-height: min(250px, 45vh); }
 #main-menu[hidden], #account-options[hidden], #menu-logout[hidden], #menu-retry[hidden] { display: none; }
 #main-menu { display: grid; gap: 10px; }
 #main-menu select, #main-menu button, #menu-back, #leave-room {

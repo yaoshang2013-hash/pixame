@@ -119,7 +119,9 @@ help removing it from history; do not overwrite a working save when restoring.
 
 ## Chat and friends
 
-Press T or click CHAT to send messages to all rooms. Messages and join/leave
+Open CHAT on the main menu or press T or click CHAT in a room. The GENERAL and
+FRIENDS tabs share the same interface in both places. General messages go to
+all rooms. Messages and join/leave
 notices are temporary and are not replayed after reconnecting. Other players'
 names appear above their avatars. Open FRIENDS to search for players, send or
 accept requests, see online status, invite an online friend to your room, or
@@ -237,6 +239,12 @@ screen-space approximation of sunlight scattered around visible occluders,
 including cutout leaf textures; it is not hardware ray tracing or true
 volumetric lighting. The effect requires looking toward the sun and adds GPU
 cost, especially when both settings are enabled.
+
+The **LIGHTING EFFECTS (BLOOM)** setting is off by default and offers LOW,
+MEDIUM, HIGH and ULTRA strengths. It adds screen-space bloom, subtle color
+grading and a vignette, and can be used with either experimental sun option.
+It is a WebGL post-process, not HDR or hardware ray tracing; higher settings
+and 4K rendering can be expensive.
 
 ## Biomes
 

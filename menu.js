@@ -19,6 +19,34 @@ let session = null;
 let signingUp = false;
 let busy = false;
 let googleStarted = false;
+const socket = io({autoConnect: false, query: {scope: 'menu'}});
+const social = createSocialUI({
+    socket,
+    canOpen: () => !!session && !menu.hidden,
+    prepareInput: () => {},
+    currentRoom: null,
+    joinRoom: room => {
+        const url = new URL(location.href);
+        url.searchParams.set('play', '1');
+        url.searchParams.set('room', room);
+        location.assign(url.href);
+    },
+    onDisconnect: () => {},
+    onRenamed: name => {
+        if (!session) return;
+        try { saveSession({...session, username: name}); }
+        catch (error) { console.error('Could not save updated name:', error); message.textContent = 'Could not save updated name locally.'; }
+    }
+});
+socket.on('connect_error', error => { message.textContent = `Chat connection failed: ${error.message}`; });
+socket.on('moderationAction', ({message: reason}) => {
+    socket.disconnect();
+    social.reset();
+    session = null;
+    localStorage.removeItem(storageKey);
+    renderSession();
+    message.textContent = reason;
+});
 
 roomSelect.replaceChildren(...window.pixameRooms.map(room => new Option(room.id, room.id)));
 const requestedRoom = new URLSearchParams(location.search).get('room');
@@ -31,6 +59,7 @@ function showMenu() {
     menu.hidden = false;
     password.value = '';
     message.textContent = '';
+    document.getElementById('social-panel').hidden = !socket.connected;
 }
 
 function renderSession() {
@@ -43,6 +72,12 @@ function renderSession() {
 function saveSession(payload) {
     const next = {token: payload.token, username: payload.username, provider: payload.provider};
     localStorage.setItem(storageKey, JSON.stringify(next));
+    if (session?.token !== next.token) {
+        socket.disconnect();
+        social.reset();
+        socket.auth = {token: next.token};
+        socket.connect();
+    }
     session = next;
     renderSession();
 }
@@ -110,6 +145,8 @@ document.getElementById('rename-form').addEventListener('submit', async event =>
 login.addEventListener('click', () => {
     menu.hidden = true;
     options.hidden = false;
+    social.closeChat();
+    document.getElementById('social-panel').hidden = true;
     message.textContent = '';
     username.focus();
     if (!googleStarted) {
@@ -133,6 +170,8 @@ logout.addEventListener('click', async () => {
         await requestJson('/api/auth/logout', {method: 'POST', headers: {Authorization: `Bearer ${session.token}`}});
         localStorage.removeItem(storageKey);
         session = null;
+        socket.disconnect();
+        social.reset();
         showMenu();
     } catch (error) {
         console.error('Logout failed:', error);

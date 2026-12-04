@@ -172,8 +172,8 @@ test('friends can search, invite, block and retain private messages across resta
   const alice = await signup('SocialAlice');
   const bob = await signup('SocialBob');
   const outsider = await signup('Outsider');
-  async function connect(token, room) {
-    const socket = io(base, {autoConnect: false, reconnection: false, transports: ['websocket'], query: {room}, auth: {token}, timeout: 3000});
+  async function connect(token, room, menu = false) {
+    const socket = io(base, {autoConnect: false, reconnection: false, transports: ['websocket'], query: menu ? {scope: 'menu'} : {room}, auth: {token}, timeout: 3000});
     socket.pendingNotices = [];
     socket.on('socialPending', notice => socket.pendingNotices.push(notice));
     sockets.push(socket);
@@ -187,6 +187,14 @@ test('friends can search, invite, block and retain private messages across resta
   const aId = (await a.timeout(3000).emitWithAck('friendsList')).code;
   const bId = (await b.timeout(3000).emitWithAck('friendsList')).code;
   const cId = (await c.timeout(3000).emitWithAck('friendsList')).code;
+  const menu = await connect(alice.token, null, true);
+  assert.equal((await menu.timeout(3000).emitWithAck('friendsList')).code, aId);
+  assert.match((await menu.timeout(3000).emitWithAck('friendInvite', bId)).error, /enter a room/i);
+  assert.match((await menu.timeout(3000).emitWithAck('blockEdit', {x: 1, y: 1, z: 1, removed: true, placedType: null})).error, /enter a room/i);
+  assert.match((await menu.timeout(3000).emitWithAck('roomSwitchBarrier')).error, /not in a room/i);
+  const general = once(c, 'chatMessage');
+  assert.deepEqual(await menu.timeout(3000).emitWithAck('chatMessage', 'hello from menu'), {ok: true});
+  assert.equal((await general)[0].text, 'hello from menu');
   assert.equal((await a.timeout(3000).emitWithAck('playerSearch', 'cialBo')).results[0].id, bId);
   assert.match((await c.timeout(3000).emitWithAck('privateHistory', {id: aId})).error, /friends/i);
   const request = once(b, 'friendRequest');
@@ -201,6 +209,10 @@ test('friends can search, invite, block and retain private messages across resta
   assert.equal((await b.timeout(3000).emitWithAck('friendsList')).friends[0].unread, true);
   await new Promise(resolve => setTimeout(resolve, 510));
   assert.deepEqual(await a.timeout(3000).emitWithAck('privateMessage', {id: bId, text: 'second message'}), {ok: true});
+  const menuMessage = once(b, 'privateMessage');
+  assert.deepEqual(await menu.timeout(3000).emitWithAck('privateMessage', {id: bId, text: 'menu private'}), {ok: true});
+  assert.equal((await menuMessage)[0].text, 'menu private');
+  assert.equal((await menu.timeout(3000).emitWithAck('privateHistory', {id: bId})).messages.length, 3);
   assert.deepEqual(await b.timeout(3000).emitWithAck('privateRead', {id: aId, through: firstMessage.end}), {ok: true});
   assert.equal((await b.timeout(3000).emitWithAck('friendsList')).friends[0].unread, true);
   assert.match((await b.timeout(3000).emitWithAck('privateRead', {id: aId, through: Number.MAX_SAFE_INTEGER})).error, /position/i);
@@ -229,7 +241,7 @@ test('friends can search, invite, block and retain private messages across resta
   assert.equal((await restored.timeout(3000).emitWithAck('friendsList')).friends[0].unread, true);
   assert.equal(restored.pendingNotices[0].unread, 1);
   const history = await restored.timeout(3000).emitWithAck('privateHistory', {id: aId});
-  assert.equal(history.messages.length, 2);
+  assert.equal(history.messages.length, 3);
   assert.equal(history.messages[0].text, 'permanent hello');
   assert.equal((await restored.timeout(3000).emitWithAck('friendsList')).friends[0].unread, false);
   restored.disconnect();

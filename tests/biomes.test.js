@@ -61,6 +61,7 @@ test('old and invalid saved render settings preserve other preferences', () => {
   assert.equal(old.settings.cameraSensitivity, 1.5);
   assert.equal(old.settings.cameraView, 'thirdBack');
   assert.equal(old.settings.sunRaytrace, false);
+  assert.equal(old.settings.lightingQuality, 'off');
   assert.equal(old.error, '');
   const migrated = load({keybindings: {toggleShoulder: ['KeyC'], moveForward: ['KeyI']}});
   assert.deepEqual(Array.from(migrated.settings.keybindings.crouch), ['KeyC']);
@@ -74,6 +75,10 @@ test('old and invalid saved render settings preserve other preferences', () => {
   assert.equal(valid.settings.highRenderRadius, 4);
   assert.equal(valid.settings.lowRenderRadius, 20);
   assert.equal(load({sunRaytrace: true}).settings.sunRaytrace, true);
+  assert.equal(load({lightingQuality: 'ultra', godrays: true}).settings.lightingQuality, 'ultra');
+  const invalidLighting = load({lightingQuality: 'invalid'});
+  assert.equal(invalidLighting.settings.lightingQuality, 'off');
+  assert.match(invalidLighting.error, /lighting quality/i);
   for (const bad of [{highRenderRadius: 4.5, lowRenderRadius: 20}, {highRenderRadius: 8, lowRenderRadius: 8},
     {highRenderRadius: 2, lowRenderRadius: 20}, {highRenderRadius: 8, lowRenderRadius: 257}]) {
     const result = load({...bad, cameraSensitivity: 1.5});

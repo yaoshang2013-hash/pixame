@@ -10,7 +10,9 @@
     <script src="/player-avatar.js"></script>
     <script src="/sun-raytrace.js"></script>
     <script src="/godrays.js"></script>
+    <script src="/lighting.js"></script>
     <script src="/socket.io/socket.io.js"></script>
+    <script src="/social.js"></script>
 </head>
 <body class="menu-mode">
     <div id="room-picker">
@@ -59,21 +61,24 @@
     <div id="crosshair" aria-hidden="true"></div>
     <section id="social-panel" aria-label="Chat and friends" hidden>
         <div id="chat-log" role="log" aria-live="polite"></div>
+        <div class="social-controls">
+            <button id="chat-open" type="button">CHAT [T]</button>
+        </div>
+        <div id="chat-window" hidden>
+        <div class="social-controls">
+            <button id="chat-normal" type="button">GENERAL</button>
+            <button id="chat-friends" type="button">FRIENDS</button>
+            <button id="chat-close" type="button">X</button>
+        </div>
         <form id="chat-form" hidden>
             <input id="chat-input" aria-label="Chat message" maxlength="200" autocomplete="off" placeholder="Message (Enter to send)">
             <button type="submit">SEND</button>
-            <button type="button" id="chat-close">X</button>
         </form>
-        <div class="social-controls">
-            <button id="chat-open" type="button">CHAT [T]</button>
-            <button id="friends-open" type="button">FRIENDS</button>
-        </div>
         <div id="friends-panel" hidden>
             <div id="friend-code"></div>
             <form id="friend-form">
                 <input id="friend-username" aria-label="Search username or code" maxlength="36" autocomplete="off" placeholder="Search username or friend code">
                 <button type="submit">SEARCH</button>
-                <button type="button" id="friends-close">X</button>
             </form>
             <div id="friend-search-results"></div>
             <div id="friend-invites"></div>
@@ -89,6 +94,7 @@
                 </form>
             </section>
             <div id="friends-message" role="status"></div>
+        </div>
         </div>
     </section>
     <button id="settings-button" type="button" aria-expanded="false" aria-controls="settings-screen">SETTINGS</button>
@@ -138,6 +144,16 @@
                 <select id="sun-raytrace">
                     <option value="off">OFF</option>
                     <option value="on">ON (HIGH GPU COST)</option>
+                </select>
+            </label>
+            <label class="settings-row" for="lighting-quality">
+                <span>LIGHTING EFFECTS (BLOOM)</span>
+                <select id="lighting-quality">
+                    <option value="off">OFF</option>
+                    <option value="low">LOW</option>
+                    <option value="medium">MEDIUM</option>
+                    <option value="high">HIGH</option>
+                    <option value="ultra">ULTRA (HIGH GPU COST)</option>
                 </select>
             </label>
             <label class="settings-row" for="godrays">

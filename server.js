@@ -501,7 +501,7 @@ function requireAdmin(request, response, next) {
 
 app.get('/api/admin/status', requireAdmin, (request, response) => {
   const online = Array.from(io.sockets.sockets.values()).map(socket => ({
-    accountId: socket.data.account.id, username: socket.data.account.username, room: socket.data.room.id
+    accountId: socket.data.account.id, username: socket.data.account.username, room: socket.data.room?.id || null
   }));
   const activeBans = Object.entries(bans).filter(([id]) => isBanned(id)).map(([accountId, ban]) => ({ accountId, until: ban.until }));
   response.json({ online, bans: activeBans, rooms: roomRegistry });
@@ -530,7 +530,7 @@ app.post('/api/admin/rooms/archive', requireAdmin, (request, response) => {
   const id = request.body.id;
   if (typeof id !== 'string' || !Object.hasOwn(roomRegistry, id) || !roomRegistry[id].active) return response.status(404).json({ error: 'Room not found.' });
   if (Object.values(roomRegistry).filter(room => room.active).length <= 1) return response.status(400).json({ error: 'At least one room must remain.' });
-  if (Array.from(io.sockets.sockets.values()).some(socket => socket.data.room.id === id)) {
+  if (Array.from(io.sockets.sockets.values()).some(socket => socket.data.room?.id === id)) {
     return response.status(409).json({ error: 'Room must be empty before archiving.' });
   }
   const next = { ...roomRegistry, [id]: { ...roomRegistry[id], active: false } };
@@ -685,9 +685,10 @@ function saveWorldEdits(room) {
 }
 
 io.use((socket, next) => {
+  const menu = socket.handshake.query.scope === 'menu';
   const roomId = socket.handshake.query.room || 'legacy';
-  const room = rooms.get(roomId);
-  if (!room) return next(new Error('Invalid room.'));
+  const room = menu ? null : rooms.get(roomId);
+  if (!menu && !room) return next(new Error('Invalid room.'));
   const accountId = sessions.get(socket.handshake.auth?.token);
   const account = Object.values(accounts).find(entry => entry.id === accountId);
   if (!account || isBanned(account.id)) return next(new Error('Sign in is required or your account is banned.'));
@@ -745,8 +746,8 @@ function markPrivateRead(a, b, size) {
 }
 io.on('connection', socket => {
   const room = socket.data.room;
-  const { players, worldEdits, furnaces, worldSavePath } = room;
-  socket.join(room.id);
+  const { players, worldEdits, furnaces, worldSavePath } = room || {};
+  if (room) socket.join(room.id);
   const account = socket.data.account;
   const otherConnections = () => Array.from(io.sockets.sockets.values())
     .filter(other => other.id !== socket.id && other.data.account.id === account.id);
@@ -773,10 +774,13 @@ io.on('connection', socket => {
   }
 
   // send current players to the new client
-  socket.emit('state', players);
-  socket.emit('worldEdits', Array.from(worldEdits.values()));
+  if (room) {
+    socket.emit('state', players);
+    socket.emit('worldEdits', Array.from(worldEdits.values()));
+  }
 
   socket.on('move', pos => {
+    if (!room) return;
     if (!pos || typeof pos !== 'object' ||
         !['x', 'y', 'z'].every(axis => Number.isFinite(pos[axis]))) return;
     players[socket.id] = {...pos, username: account.username};
@@ -991,6 +995,7 @@ io.on('connection', socket => {
   let lastInviteAt = 0;
   socket.on('friendInvite', (targetId, acknowledge) => {
     const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
+    if (!room) return reply({error: 'Enter a room before inviting a friend.'});
     const target = Object.values(accounts).find(item => item.id === targetId);
     if (!target || !areFriends(account.id, target.id) || blockedBetween(account.id, target.id) ||
         !Array.from(io.sockets.sockets.values()).some(other => other.data.account.id === target.id)) {
@@ -1016,6 +1021,10 @@ io.on('connection', socket => {
   });
 
   socket.on('blockEdit', (edit, acknowledge) => {
+    if (!room) {
+      if (typeof acknowledge === 'function') acknowledge({error: 'Enter a room before editing the world.'});
+      return;
+    }
     if (!edit || !Number.isInteger(edit.x) || !Number.isInteger(edit.y) || !Number.isInteger(edit.z)) return;
     if (edit.y === -32) return;
     if (typeof edit.removed !== 'boolean') return;
@@ -1055,8 +1064,10 @@ io.on('connection', socket => {
 
   socket.on('disconnect', () => {
     console.log('player disconnected', socket.id);
-    delete players[socket.id];
-    socket.broadcast.to(room.id).emit('playerDisconnected', socket.id);
+    if (room) {
+      delete players[socket.id];
+      socket.broadcast.to(room.id).emit('playerDisconnected', socket.id);
+    }
     if (!otherConnections().length) {
       pendingDepartures.set(account.id, setTimeout(() => {
         pendingDepartures.delete(account.id);
@@ -1069,7 +1080,8 @@ io.on('connection', socket => {
 
   socket.on('roomSwitchBarrier', acknowledge => {
     if (typeof acknowledge === 'function') {
-      acknowledge(socket.data.worldEditError ? { error: socket.data.worldEditError } : { ok: true });
+      acknowledge(!room ? {error: 'Not in a room.'} :
+        socket.data.worldEditError ? { error: socket.data.worldEditError } : { ok: true });
     }
   });
 });
