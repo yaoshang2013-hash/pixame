@@ -13,7 +13,8 @@ on that address. While the OAuth app is in testing, add each test account under
 Google Auth Platform's Audience page.
 
 Google sign-in creates a separate player account; it does not link existing
-accounts or transfer guest progress.
+accounts or transfer guest progress. New Google accounts receive a random
+display name instead of a generic Google player name.
 
 ## Guest play and accounts
 
@@ -24,6 +25,9 @@ server. Signing in with a local account or Google uses that account's separate
 progress, without replacing the guest's data. LOG OUT on the main menu returns
 to the guest identity. Local account sessions continue to use browser local
 storage and must be renewed after a server restart.
+Use CHANGE NAME on the main menu to rename the active account. Names contain
+3–24 English letters, digits or underscores and must be unique. For a local
+password account, the new name is also the username for future sign-ins.
 
 ## Rooms
 
@@ -117,12 +121,21 @@ help removing it from history; do not overwrite a working save when restoring.
 
 Press T or click CHAT to send messages to all rooms. Messages and join/leave
 notices are temporary and are not replayed after reconnecting. Other players'
-names appear above their avatars. Open FRIENDS to send a request by username or
-the friend's code shown in their panel,
-accept or reject incoming requests, see online status, or remove a friend.
-Friend data is saved on the server. Use the friend code for accounts with
-non-unique displayed names, such as Google accounts. Departures are announced
-after a short delay to avoid spurious notices during quick reconnects.
+names appear above their avatars. Open FRIENDS to search for players, send or
+accept requests, see online status, invite an online friend to your room, or
+block and unblock players. Invitations expire after two minutes. Blocking
+prevents messages, invitations and requests in either direction and hides
+public chat between the two players. Departures are announced after a short
+delay to avoid spurious notices during quick reconnects.
+
+Friends can exchange private messages even while the recipient is offline.
+The server retains their conversation history in `save-data/private-messages/`
+and unread status in `save-data/private-reads.json`; include both in server
+backups. Friendships, requests and blocks are stored in `save-data/friends.json`.
+When `PIXAME_SAVE_DIRECTORY` is configured, these files are under that
+directory instead. Unread conversations and pending requests are reported on
+reconnection. Opening a conversation loads the latest messages, with older
+messages available on demand. Public chat still has no saved history.
 
 ## Administrator
 
@@ -217,6 +230,13 @@ nearby terrain and transparent leaf pixels in a bounded voxel volume. It is
 software ray tracing in WebGL, not hardware ray tracing or global illumination;
 reflections and distant geometry are not ray traced. It can be very slow, and
 unsupported devices report an error and keep the setting off.
+
+The separate experimental **GODRAYS** setting is also off by default and can
+be enabled together with 4K SUN RAY TRACING. It uses a lower-resolution
+screen-space approximation of sunlight scattered around visible occluders,
+including cutout leaf textures; it is not hardware ray tracing or true
+volumetric lighting. The effect requires looking toward the sun and adds GPU
+cost, especially when both settings are enabled.
 
 ## Biomes
 

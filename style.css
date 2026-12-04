@@ -240,7 +240,12 @@
     overflow-y: auto;
 }
 .friend-row { display: flex; align-items: center; gap: 6px; padding: 3px 0; }
+.friend-row { flex-wrap: wrap; }
 .friend-row span { flex: 1; overflow-wrap: anywhere; }
+#private-log { max-height: 120px; overflow-y: auto; overflow-wrap: anywhere; }
+#private-log > div { padding: 3px 0; }
+#private-form { display: flex; gap: 4px; }
+#private-input { flex: 1; min-width: 0; }
 body.mobile-mode #social-panel { bottom: 250px; }
 body.mobile-mode #chat-log { max-height: 100px; }
 #friend-code { overflow-wrap: anywhere; margin-bottom: 6px; }

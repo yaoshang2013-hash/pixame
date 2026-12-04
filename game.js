@@ -118,7 +118,7 @@
         const defaultSettings = {
             cameraSensitivity: 1, mobileControlScale: 1, cameraView: 'first', mobileMode: null,
             shoulderSide: 'right', dominantHand: 'right', highRenderRadius: 8, lowRenderRadius: 128,
-            sunRaytrace: false
+            sunRaytrace: false, godrays: false
         };
         const minHighRenderRadius = 3, maxHighRenderRadius = 16;
         const minLowRenderRadius = 4, maxLowRenderRadius = 256;
@@ -232,6 +232,7 @@
                     shoulderSide: saved.shoulderSide === 'left' ? 'left' : defaultSettings.shoulderSide,
                     dominantHand: saved.dominantHand === 'left' ? 'left' : defaultSettings.dominantHand,
                     sunRaytrace: saved.sunRaytrace === true,
+                    godrays: saved.godrays === true,
                     highRenderRadius,
                     lowRenderRadius,
                     keybindings: invalidKeybindings ? createDefaultKeybindings() : keybindings
@@ -2820,6 +2821,22 @@
         }
 
         let sunRaytrace = null;
+        let godrays = null;
+        function applyGodraysSettings() {
+            if (!gameSettings.godrays) {
+                if (godrays) godrays.dispose();
+                godrays = null;
+                return '';
+            }
+            try {
+                if (!godrays) godrays = createGodrays(THREE, renderer);
+                return '';
+            } catch (error) {
+                console.error('Could not initialize godrays:', error);
+                gameSettings.godrays = false;
+                return 'Could not initialize godrays; see the console.';
+            }
+        }
         let lastSunRaytraceUpdate = -Infinity;
         function applySunRaytraceSettings() {
             let error = '';
@@ -4401,6 +4418,18 @@
         const friendsPanel = document.getElementById('friends-panel');
         const friendsList = document.getElementById('friends-list');
         const friendsMessage = document.getElementById('friends-message');
+        const privatePanel = document.getElementById('private-panel');
+        const privateLog = document.getElementById('private-log');
+        const privateInput = document.getElementById('private-input');
+        const privateOlder = document.getElementById('private-older');
+        let mySocialId = null;
+        let privateTarget = null;
+        let privateBefore = null;
+        let privateRequest = 0;
+        let privateLoading = false;
+        let privateHistoryReady = false;
+        let privatePending = [];
+        const privateSeen = new Set();
         function addChatLine(text) {
             const line = document.createElement('div');
             line.textContent = text;
@@ -4433,12 +4462,27 @@
         });
         socket.on('chatMessage', message => addChatLine(`${message.username}: ${message.text}`));
         socket.on('socialNotice', message => addChatLine(`${message.username} ${message.joined ? 'joined' : 'left'} the server.`));
-        socket.on('connect', () => { socialPanel.hidden = false; if (!friendsPanel.hidden) refreshFriends(); });
+        socket.on('socialPending', notice => {
+            if (notice.error) addChatLine(notice.error);
+            if (notice.requests) addChatLine(`You have ${notice.requests} pending friend request(s).`);
+            if (notice.unread) addChatLine(`You have unread messages from ${notice.unread} friend(s).`);
+        });
+        socket.on('connect', () => {
+            socialPanel.hidden = false;
+            if (!friendsPanel.hidden) refreshFriends();
+            if (privateTarget) openPrivateChat(privateTarget);
+        });
         socket.on('disconnect', () => {
             chatLog.replaceChildren();
             addChatLine('Disconnected from server.');
             if (!friendsPanel.hidden) friendsMessage.textContent = 'Disconnected from server.';
             for (const id of Object.keys(otherPlayers)) removeRemotePlayer(id);
+        });
+        socket.on('accountRenamed', ({username}) => {
+            if (!accountSession) return;
+            accountSession.username = username;
+            try { localStorage.setItem(accountStorageKey, JSON.stringify(accountSession)); }
+            catch (error) { console.error('Could not save updated name:', error); addChatLine('Could not save updated name locally.'); }
         });
         function friendAction(action, target) {
             if (!socket.connected) { friendsMessage.textContent = 'Disconnected from server.'; return; }
@@ -4453,10 +4497,12 @@
         function refreshFriends() {
             if (!socket.connected) { friendsMessage.textContent = 'Disconnected from server.'; return; }
             socket.timeout(5000).emit('friendsList', (error, result) => {
-                if (error || !result) { friendsMessage.textContent = 'Could not load friends.'; return; }
+                if (error || result?.error || !result?.friends) { friendsMessage.textContent = result?.error || 'Could not load friends.'; return; }
+                mySocialId = result.code;
                 document.getElementById('friend-code').textContent = `Your friend code: ${result.code}`;
                 friendsList.replaceChildren();
-                for (const [label, entries] of [['FRIENDS', result.friends], ['REQUESTS', result.incoming], ['SENT', result.outgoing]]) {
+                for (const [label, entries] of [['FRIENDS', result.friends], ['REQUESTS', result.incoming],
+                    ['SENT', result.outgoing], ['BLOCKED', result.blocked]]) {
                     const heading = document.createElement('strong');
                     heading.textContent = label;
                     friendsList.appendChild(heading);
@@ -4464,15 +4510,23 @@
                         const row = document.createElement('div');
                         row.className = 'friend-row';
                         const name = document.createElement('span');
-                        name.textContent = `${friend.username} (${friend.online ? 'online' : 'offline'})`;
+                        name.textContent = `${friend.username} (${friend.online ? 'online' : 'offline'})${friend.unread ? ' - NEW MESSAGE' : ''}`;
                         row.appendChild(name);
-                        for (const [text, action] of label === 'REQUESTS'
-                            ? [['ACCEPT', 'accept'], ['REJECT', 'reject']]
-                            : label === 'FRIENDS' ? [['REMOVE', 'remove']] : []) {
+                        const actions = label === 'REQUESTS' ? [['ACCEPT', 'accept'], ['REJECT', 'reject'], ['BLOCK', 'block']]
+                            : label === 'FRIENDS' ? [['CHAT', 'chat'], ['INVITE', 'invite'], ['REMOVE', 'remove'], ['BLOCK', 'block']]
+                            : label === 'BLOCKED' ? [['UNBLOCK', 'unblock']] : [];
+                        for (const [text, action] of actions) {
                             const button = document.createElement('button');
                             button.type = 'button';
                             button.textContent = text;
-                            button.addEventListener('click', () => friendAction(action, {id: friend.id}));
+                            button.addEventListener('click', () => {
+                                if (action === 'chat') openPrivateChat(friend);
+                                else if (action === 'invite') {
+                                    socket.timeout(5000).emit('friendInvite', friend.id, (error, result) => {
+                                        friendsMessage.textContent = error ? 'Invitation timed out.' : result?.ok ? 'Invitation sent.' : result?.error || 'Invitation failed.';
+                                    });
+                                } else friendAction(action, {id: friend.id});
+                            });
                             row.appendChild(button);
                         }
                         friendsList.appendChild(row);
@@ -4491,7 +4545,147 @@
         document.getElementById('friends-close').addEventListener('click', () => { friendsPanel.hidden = true; });
         document.getElementById('friend-form').addEventListener('submit', event => {
             event.preventDefault();
-            friendAction('request', {username: document.getElementById('friend-username').value});
+            socket.timeout(5000).emit('playerSearch', document.getElementById('friend-username').value, (error, result) => {
+                const list = document.getElementById('friend-search-results');
+                list.replaceChildren();
+                if (error || result?.error || !result?.results) {
+                    friendsMessage.textContent = result?.error || 'Search failed.';
+                    return;
+                }
+                friendsMessage.textContent = result.results.length ? '' : 'No players found.';
+                for (const player of result.results) {
+                    const row = document.createElement('div');
+                    row.className = 'friend-row';
+                    const name = document.createElement('span');
+                    name.textContent = player.username;
+                    row.appendChild(name);
+                    for (const [label, action] of [['ADD', 'request'], ['BLOCK', 'block']]) {
+                        const button = document.createElement('button');
+                        button.type = 'button';
+                        button.textContent = label;
+                        button.addEventListener('click', () => friendAction(action, action === 'request'
+                            ? {username: player.id} : {id: player.id}));
+                        row.appendChild(button);
+                    }
+                    list.appendChild(row);
+                }
+            });
+        });
+        function appendPrivateMessage(message, prepend = false) {
+            if (privateSeen.has(message.id)) return;
+            privateSeen.add(message.id);
+            const line = document.createElement('div');
+            line.textContent = `${message.from === mySocialId ? 'You' : privateTarget.username}: ${message.text}`;
+            if (prepend) privateLog.prepend(line);
+            else { privateLog.appendChild(line); privateLog.scrollTop = privateLog.scrollHeight; }
+        }
+        function markPrivateMessageRead(message) {
+            if (!privateHistoryReady || !privateTarget || message.from !== privateTarget.id || !Number.isSafeInteger(message.end)) return;
+            socket.timeout(5000).emit('privateRead', {id: privateTarget.id, through: message.end}, (error, result) => {
+                if (error || !result?.ok) friendsMessage.textContent = result?.error || 'Could not save private message read status.';
+            });
+        }
+        function loadPrivateHistory(older = false) {
+            if (!privateTarget || !socket.connected) return;
+            const target = privateTarget;
+            const request = ++privateRequest;
+            if (!older) privateLoading = true;
+            socket.timeout(5000).emit('privateHistory', {id: target.id, ...(older ? {before: privateBefore} : {})}, (error, result) => {
+                if (request !== privateRequest || privateTarget?.id !== target.id) return;
+                if (error || result?.error || !result?.messages) {
+                    friendsMessage.textContent = result?.error || 'Could not load private messages.';
+                } else {
+                    privateBefore = result.before;
+                    privateOlder.hidden = privateBefore === null;
+                    if (older) {
+                        for (const message of [...result.messages].reverse()) appendPrivateMessage(message, true);
+                    } else {
+                        for (const message of result.messages) appendPrivateMessage(message);
+                        privateHistoryReady = true;
+                        if (!friendsPanel.hidden) refreshFriends();
+                    }
+                }
+                if (!older) {
+                    privateLoading = false;
+                    for (const message of privatePending) {
+                        appendPrivateMessage(message);
+                        markPrivateMessageRead(message);
+                    }
+                    privatePending = [];
+                }
+            });
+        }
+        function openPrivateChat(friend) {
+            privateTarget = friend;
+            privateSeen.clear();
+            privateLog.replaceChildren();
+            privateBefore = null;
+            privateLoading = false;
+            privateHistoryReady = false;
+            privatePending = [];
+            privateOlder.hidden = true;
+            document.getElementById('private-title').textContent = `PRIVATE: ${friend.username}`;
+            privatePanel.hidden = false;
+            loadPrivateHistory();
+            privateInput.focus();
+        }
+        document.getElementById('private-close').addEventListener('click', () => {
+            privateTarget = null;
+            privateRequest++;
+            privateLoading = false;
+            privateHistoryReady = false;
+            privatePending = [];
+            privatePanel.hidden = true;
+        });
+        privateOlder.addEventListener('click', () => loadPrivateHistory(true));
+        document.getElementById('private-form').addEventListener('submit', event => {
+            event.preventDefault();
+            if (!privateTarget || !socket.connected) { friendsMessage.textContent = 'Disconnected from server.'; return; }
+            const text = privateInput.value.trim();
+            if (!text) return;
+            socket.timeout(5000).emit('privateMessage', {id: privateTarget.id, text}, (error, result) => {
+                if (error || !result?.ok) friendsMessage.textContent = result?.error || 'Could not send private message.';
+                else {
+                    if (result.warning) friendsMessage.textContent = result.warning;
+                    if (privateInput.value.trim() === text) privateInput.value = '';
+                }
+            });
+        });
+        socket.on('privateMessage', message => {
+            if (privateTarget && (message.from === privateTarget.id || message.to === privateTarget.id)) {
+                if (privateLoading) privatePending.push(message);
+                else {
+                    appendPrivateMessage(message);
+                    markPrivateMessageRead(message);
+                }
+            } else if (message.from !== mySocialId) {
+                addChatLine('New private message. Open FRIENDS to read it.');
+            }
+        });
+        socket.on('friendRequest', ({username}) => addChatLine(`Friend request from ${username}.`));
+        socket.on('friendPresence', ({username, online}) => addChatLine(`${username} is ${online ? 'online' : 'offline'}.`));
+        socket.on('friendInvite', invite => {
+            addChatLine(`${invite.username} invited you to ${invite.room}. Open FRIENDS to respond.`);
+            const row = document.createElement('div');
+            row.className = 'friend-row';
+            const label = document.createElement('span');
+            label.textContent = `${invite.username}: ${invite.room}`;
+            const accept = document.createElement('button');
+            accept.type = 'button';
+            accept.textContent = 'JOIN';
+            accept.addEventListener('click', () => {
+                socket.timeout(5000).emit('acceptInvite', invite.id, (error, result) => {
+                    if (error || !result?.room) { friendsMessage.textContent = result?.error || 'Invitation failed.'; return; }
+                    if (result.room === roomId) { row.remove(); friendsMessage.textContent = 'Already in that room.'; return; }
+                    leaveRoomAndGo(result.room);
+                });
+            });
+            const dismiss = document.createElement('button');
+            dismiss.type = 'button';
+            dismiss.textContent = 'DISMISS';
+            dismiss.addEventListener('click', () => row.remove());
+            row.append(label, accept, dismiss);
+            document.getElementById('friend-invites').appendChild(row);
         });
         socket.on('moderationAction', ({message}) => {
             accountReady = false;
@@ -4669,6 +4863,7 @@
         const shoulderSideSelect = document.getElementById('shoulder-side');
         const dominantHandSelect = document.getElementById('dominant-hand');
         const sunRaytraceSelect = document.getElementById('sun-raytrace');
+        const godraysSelect = document.getElementById('godrays');
         const keybindingsList = document.getElementById('keybindings-list');
         const mobileJoystick = document.getElementById('mobile-joystick');
         const mobileKnob = document.getElementById('mobile-joystick-knob');
@@ -4797,6 +4992,7 @@
             shoulderSideSelect.value = gameSettings.shoulderSide;
             dominantHandSelect.value = gameSettings.dominantHand;
             sunRaytraceSelect.value = gameSettings.sunRaytrace ? 'on' : 'off';
+            godraysSelect.value = gameSettings.godrays ? 'on' : 'off';
             shoulderSideRow.hidden = perspectiveModes[perspectiveModeIndex] !== 'thirdBack';
             updateShoulderToggleButton();
             renderKeybindings();
@@ -4806,11 +5002,18 @@
             settingsLoadError = sunRaytraceLoadError;
             saveGameSettings();
         }
+        const godraysLoadError = applyGodraysSettings();
+        if (godraysLoadError) {
+            settingsLoadError = godraysLoadError;
+            saveGameSettings();
+        }
         renderer.domElement.addEventListener('webglcontextlost', event => {
             event.preventDefault();
-            if (!gameSettings.sunRaytrace) return;
+            if (!gameSettings.sunRaytrace && !gameSettings.godrays) return;
             gameSettings.sunRaytrace = false;
-            settingsLoadError = 'Graphics context lost; 4K sun ray tracing was disabled.';
+            gameSettings.godrays = false;
+            applyGodraysSettings();
+            settingsLoadError = 'Graphics context lost; experimental lighting was disabled.';
             settingsMessage.textContent = settingsLoadError;
             renderSettings();
             saveGameSettings();
@@ -4858,6 +5061,13 @@
         sunRaytraceSelect.addEventListener('change', () => {
             gameSettings.sunRaytrace = sunRaytraceSelect.value === 'on';
             const error = applySunRaytraceSettings();
+            renderSettings();
+            saveGameSettings();
+            if (error) settingsMessage.textContent = error;
+        });
+        godraysSelect.addEventListener('change', () => {
+            gameSettings.godrays = godraysSelect.value === 'on';
+            const error = applyGodraysSettings();
             renderSettings();
             saveGameSettings();
             if (error) settingsMessage.textContent = error;
@@ -5658,6 +5868,19 @@
             updateTerrainVisibility(renderCamera);
             updateSunRaytrace();
             renderer.render(scene, renderCamera);
+            if (gameSettings.godrays && godrays) {
+                try {
+                    godrays.render(scene, renderCamera, sun);
+                } catch (error) {
+                    console.error('Godrays rendering failed:', error);
+                    gameSettings.godrays = false;
+                    applyGodraysSettings();
+                    renderSettings();
+                    saveGameSettings();
+                    settingsLoadError = 'Godrays rendering failed; see the console.';
+                    settingsMessage.textContent = settingsLoadError;
+                }
+            }
             if ((heldItemArm && heldItemArm.visible) || (heldItemModel.visible && heldItemModel.children.length)) {
                 renderer.autoClear = false;
                 renderer.clearDepth();
@@ -5750,7 +5973,7 @@
         document.getElementById('admin-refresh').addEventListener('click', () => runAdminAction(() => Promise.resolve()));
         document.getElementById('admin-room-create').addEventListener('click', () => runAdminAction(() =>
             adminRequest('/api/admin/rooms', {id: document.getElementById('admin-room-name').value})));
-        leaveRoom.addEventListener('click', async () => {
+        async function leaveRoomAndGo(nextRoom = null) {
             if (accountInitializing || authSubmit.disabled || furnacePending || furnaceSaveUncertain) {
                 roomMessage.textContent = 'Wait for the current operation to finish before switching rooms.';
                 return;
@@ -5784,7 +6007,8 @@
                     if (!accountReady) throw new Error('Sign in before switching rooms.');
                 }
                 const url = new URL(location.href);
-                url.searchParams.delete('play');
+                if (nextRoom) url.searchParams.set('room', nextRoom);
+                else url.searchParams.delete('play');
                 location.assign(url.href);
             } catch (error) {
                 console.error('Failed to switch rooms:', error);
@@ -5792,7 +6016,8 @@
                 roomSwitching = false;
                 roomSwitchScreen.hidden = true;
             }
-        });
+        }
+        leaveRoom.addEventListener('click', () => leaveRoomAndGo());
         document.getElementById('menu-back').addEventListener('click', () => {
             const url = new URL(location.href);
             url.searchParams.delete('play');

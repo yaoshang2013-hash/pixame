@@ -9,9 +9,32 @@ const { OAuth2Client } = require('google-auth-library');
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
+const saveDirectory = path.resolve(process.env.PIXAME_SAVE_DIRECTORY || path.join(__dirname, 'save-data'));
+if (saveDirectory === path.resolve(__dirname)) throw new Error('The save directory must not be the project root.');
 
 app.use(express.json({ limit: '64kb' }));
 app.use('/save-data', (request, response) => response.sendStatus(404));
+app.use((request, response, next) => {
+  let pathname;
+  try {
+    pathname = decodeURIComponent(request.path);
+  } catch {
+    return response.sendStatus(400);
+  }
+  const requestedPath = path.resolve(__dirname, `.${pathname.replace(/\\/g, '/')}`);
+  try {
+    const saved = fs.existsSync(saveDirectory) ? fs.realpathSync(saveDirectory) : saveDirectory;
+    const requested = fs.existsSync(requestedPath) ? fs.realpathSync(requestedPath) : requestedPath;
+    const relative = path.relative(saved, requested);
+    if (!relative || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))) {
+      return response.sendStatus(404);
+    }
+  } catch (error) {
+    console.error('Failed to check the private save path:', error);
+    return response.sendStatus(500);
+  }
+  next();
+});
 const sparkBlockDirectory = path.join(__dirname, 'spark', 'block');
 const sparkBlockDefinitions = new Map();
 const sparkBlockModelDirectory = path.join(__dirname, 'models', 'blocks');
@@ -106,13 +129,14 @@ const blockTypes = new Set(['grass', 'short_grass', 'dirt', 'sand', 'snow', 'sto
   'moss_block', 'packed_ice', 'glow_mushroom', 'mushroom_stem',
   ...treeSpecies.flatMap(species => [`${species}_wood`, `${species}_leaves`]), ...sparkBlockDefinitions.keys()]);
 const itemTypes = new Set([...blockTypes, 'iron_ingot', 'sticks', 'wooden_pickaxe', 'stone_pickaxe', 'wooden_axe', 'stone_axe', 'wooden_sword', 'stone_sword', 'torch']);
-const saveDirectory = process.env.PIXAME_SAVE_DIRECTORY || path.join(__dirname, 'save-data');
 const accountSavePath = path.join(saveDirectory, 'accounts.json');
 const playerSavePath = path.join(saveDirectory, 'players.json');
 const furnaceSavePath = path.join(saveDirectory, 'furnace-state.json');
 const roomRegistryPath = path.join(saveDirectory, 'rooms.json');
 const bansPath = path.join(saveDirectory, 'bans.json');
 const friendsPath = path.join(saveDirectory, 'friends.json');
+const privateMessagesDirectory = path.join(saveDirectory, 'private-messages');
+const privateReadsPath = path.join(saveDirectory, 'private-reads.json');
 const sessions = new Map();
 const adminGoogleEmail = (process.env.PIXAME_ADMIN_GOOGLE_EMAIL || '').trim().toLowerCase();
 const googleClientId = process.env.GOOGLE_CLIENT_ID || '751302852382-vn0e9d0qb6sp8v5h52i9cr37ctt20197.apps.googleusercontent.com';
@@ -152,9 +176,16 @@ function saveJson(filePath, value) {
 }
 
 const accounts = loadJson(accountSavePath, {});
+const privateReads = fs.existsSync(privateReadsPath) ? JSON.parse(fs.readFileSync(privateReadsPath, 'utf8')) : {};
+if (!privateReads || typeof privateReads !== 'object' || Array.isArray(privateReads) ||
+    !Object.entries(privateReads).every(([key, value]) => /^[a-f0-9-]{36}:[a-f0-9-]{36}$/i.test(key) &&
+      Number.isSafeInteger(value) && value >= 0)) {
+  throw new Error('Invalid private message read state; refusing to overwrite it.');
+}
 const friends = fs.existsSync(friendsPath) ? JSON.parse(fs.readFileSync(friendsPath, 'utf8')) : { friendships: [], requests: [] };
+if (friends && friends.blocks === undefined) friends.blocks = [];
 if (!friends || !Array.isArray(friends.friendships) || !Array.isArray(friends.requests) ||
-    ![...friends.friendships, ...friends.requests].every(pair =>
+    !Array.isArray(friends.blocks) || ![...friends.friendships, ...friends.requests, ...friends.blocks].every(pair =>
       Array.isArray(pair) && pair.length === 2 && pair.every(id => typeof id === 'string') && pair[0] !== pair[1])) {
   throw new Error('Invalid friend data; refusing to overwrite it.');
 }
@@ -217,6 +248,16 @@ function validPlayerProfile(profile) {
     profile.position && ['x', 'y', 'z'].every(axis => Number.isFinite(profile.position[axis]) && Math.abs(profile.position[axis]) < 100000);
 }
 
+function randomPlayerName() {
+  const adjectives = ['Extreme', 'Swift', 'Brave', 'Bright', 'Lucky', 'Quiet', 'Wild', 'Happy', 'Clever', 'Cosmic', 'Golden', 'Flying'];
+  const nouns = ['Mango', 'Panda', 'Fox', 'Tiger', 'Wolf', 'Dragon', 'Apple', 'Cloud', 'Penguin', 'Falcon', 'Dolphin', 'Otter'];
+  let username;
+  do {
+    username = adjectives[crypto.randomInt(adjectives.length)] + nouns[crypto.randomInt(nouns.length)] + crypto.randomInt(10000, 100000);
+  } while (Object.values(accounts).some(entry => entry.username.toLowerCase() === username.toLowerCase()));
+  return username;
+}
+
 app.post('/api/auth/guest', (request, response) => {
   const { playerProfiles, profileRevisions } = request.room;
   const cookie = (request.get('cookie') || '').match(/(?:^|;\s*)pixame_guest=([a-f0-9]{64})(?:;|$)/);
@@ -225,13 +266,7 @@ app.post('/api/auth/guest', (request, response) => {
   let account = accounts[key];
   if (account && isBanned(account.id)) return response.status(403).json({ error: 'This guest is banned.' });
   if (!account) {
-    const adjectives = ['Extreme', 'Swift', 'Brave', 'Bright', 'Lucky', 'Quiet', 'Wild', 'Happy', 'Clever', 'Cosmic', 'Golden', 'Flying'];
-    const nouns = ['Mango', 'Panda', 'Fox', 'Tiger', 'Wolf', 'Dragon', 'Apple', 'Cloud', 'Penguin', 'Falcon', 'Dolphin', 'Otter'];
-    let username;
-    do {
-      username = adjectives[crypto.randomInt(adjectives.length)] + nouns[crypto.randomInt(nouns.length)] + crypto.randomInt(10000, 100000);
-    } while (Object.values(accounts).some(entry => entry.username.toLowerCase() === username.toLowerCase()));
-    account = { id: crypto.randomUUID(), username, guest: true };
+    account = { id: crypto.randomUUID(), username: randomPlayerName(), guest: true };
     try {
       saveJson(accountSavePath, { ...accounts, [key]: account });
     } catch (error) {
@@ -259,7 +294,9 @@ app.post('/api/auth/signup', (request, response) => {
   const accountKey = username.toLowerCase();
   if (!/^[A-Za-z0-9_]{3,24}$/.test(username)) return response.status(400).json({ error: 'Username must be 3-24 letters, numbers, or underscores.' });
   if (password.length < 8 || password.length > 128) return response.status(400).json({ error: 'Password must be 8-128 characters.' });
-  if (accounts[accountKey]) return response.status(409).json({ error: 'That username is already in use.' });
+  if (accounts[accountKey] || Object.values(accounts).some(entry => entry.username.toLowerCase() === accountKey)) {
+    return response.status(409).json({ error: 'That username is already in use.' });
+  }
 
   const salt = crypto.randomBytes(16).toString('hex');
   const account = { id: crypto.randomUUID(), username, salt, passwordHash: hashPassword(password, salt) };
@@ -309,19 +346,56 @@ app.post('/api/auth/google', async (request, response) => {
   if (account && isBanned(account.id)) return response.status(403).json({ error: 'This account is banned.' });
   const verifiedEmail = adminGoogleEmail && payload.email_verified === true && typeof payload.email === 'string' &&
     payload.email.trim().toLowerCase() === adminGoogleEmail ? adminGoogleEmail : null;
-  if (!account || account.verifiedEmail !== verifiedEmail) {
-    account = account
-      ? { ...account, verifiedEmail }
-      : { id: crypto.randomUUID(), username: 'Google player', googleSub: payload.sub, verifiedEmail };
+  if (!account || account.verifiedEmail !== verifiedEmail || account.username === 'Google player') {
+    const updated = account
+      ? { ...account, verifiedEmail, username: account.username === 'Google player' ? randomPlayerName() : account.username }
+      : { id: crypto.randomUUID(), username: randomPlayerName(), googleSub: payload.sub, verifiedEmail };
     try {
-      saveJson(accountSavePath, { ...accounts, [accountKey]: account });
+      saveJson(accountSavePath, { ...accounts, [accountKey]: updated });
     } catch (error) {
       console.error('Failed to save Google account:', error);
       return response.status(500).json({ error: 'Could not create the Google account.' });
     }
+    if (account) Object.assign(account, updated);
+    else account = updated;
     accounts[accountKey] = account;
   }
   return response.json({ token: createSession(account.id), username: account.username, isAdmin: isAdmin(account), profile: playerProfiles[account.id] || null, revision: profileRevisions[account.id] || 0 });
+});
+
+app.post('/api/auth/rename', (request, response) => {
+  const account = getAccountFromRequest(request);
+  if (!account) return response.status(401).json({ error: 'Sign in is required.' });
+  const username = typeof request.body?.username === 'string' ? request.body.username.trim() : '';
+  if (!/^[A-Za-z0-9_]{3,24}$/.test(username)) {
+    return response.status(400).json({ error: 'Username must be 3-24 letters, numbers, or underscores.' });
+  }
+  const newKey = username.toLowerCase();
+  if (Object.values(accounts).some(entry => entry.id !== account.id && entry.username.toLowerCase() === newKey)) {
+    return response.status(409).json({ error: 'That username is already in use.' });
+  }
+  const oldKey = Object.keys(accounts).find(key => accounts[key].id === account.id);
+  const passwordAccount = !account.guest && !account.googleSub;
+  if (passwordAccount && oldKey !== newKey && accounts[newKey]) {
+    return response.status(409).json({ error: 'That username is already in use.' });
+  }
+  const next = { ...accounts };
+  if (passwordAccount) delete next[oldKey];
+  next[passwordAccount ? newKey : oldKey] = { ...account, username };
+  try {
+    saveJson(accountSavePath, next);
+  } catch (error) {
+    console.error('Failed to rename account:', error);
+    return response.status(500).json({ error: 'Could not save your new name.' });
+  }
+  if (passwordAccount) delete accounts[oldKey];
+  account.username = username;
+  accounts[passwordAccount ? newKey : oldKey] = account;
+  io.emit('friendsChanged');
+  for (const socket of io.sockets.sockets.values()) {
+    if (socket.data.account.id === account.id) socket.emit('accountRenamed', { username });
+  }
+  return response.json({ username });
 });
 
 app.get('/api/auth/session', (request, response) => {
@@ -623,6 +697,52 @@ io.use((socket, next) => {
 });
 
 const pendingDepartures = new Map();
+const roomInvites = new Map();
+function blockedBetween(a, b) {
+  return friends.blocks.some(([from, to]) => (from === a && to === b) || (from === b && to === a));
+}
+function areFriends(a, b) {
+  return friends.friendships.some(pair => pair.includes(a) && pair.includes(b));
+}
+function emitToAccount(id, event, payload) {
+  for (const recipient of io.sockets.sockets.values()) {
+    if (recipient.data.account.id === id) recipient.emit(event, payload);
+  }
+}
+function emitSocialNotice(account, joined, exceptSocket = null) {
+  for (const recipient of io.sockets.sockets.values()) {
+    if (recipient.id !== exceptSocket && !blockedBetween(account.id, recipient.data.account.id)) {
+      recipient.emit('socialNotice', {username: account.username, joined});
+    }
+  }
+}
+function notifyFriends(account, online) {
+  for (const pair of friends.friendships) {
+    if (!pair.includes(account.id)) continue;
+    const id = pair[0] === account.id ? pair[1] : pair[0];
+    if (!blockedBetween(account.id, id)) {
+      emitToAccount(id, 'friendPresence', { id: account.id, username: account.username, online });
+    }
+  }
+}
+function conversationPath(a, b) {
+  if (![a, b].every(id => /^[a-f0-9-]{36}$/i.test(id))) throw new Error('Invalid account id in private messages.');
+  return path.join(privateMessagesDirectory, `${[a, b].sort().join('_')}.jsonl`);
+}
+function privateSize(a, b) {
+  const file = conversationPath(a, b);
+  return fs.existsSync(file) ? fs.statSync(file).size : 0;
+}
+function hasUnread(a, b) {
+  return privateSize(a, b) > (privateReads[`${a}:${b}`] || 0);
+}
+function markPrivateRead(a, b, size) {
+  const key = `${a}:${b}`;
+  if ((privateReads[key] || 0) >= size) return;
+  const next = {...privateReads, [key]: size};
+  saveJson(privateReadsPath, next);
+  privateReads[key] = size;
+}
 io.on('connection', socket => {
   const room = socket.data.room;
   const { players, worldEdits, furnaces, worldSavePath } = room;
@@ -635,10 +755,22 @@ io.on('connection', socket => {
     clearTimeout(pendingDeparture);
     pendingDepartures.delete(account.id);
   } else if (!otherConnections().length) {
-    socket.broadcast.emit('socialNotice', { username: account.username, joined: true });
+    emitSocialNotice(account, true, socket.id);
+    notifyFriends(account, true);
   }
   io.emit('friendsChanged');
   console.log('player connected', socket.id);
+  try {
+    const requests = friends.requests.filter(pair => pair[1] === account.id).length;
+    const unread = friends.friendships.filter(pair => pair.includes(account.id)).reduce((count, pair) => {
+      const id = pair[0] === account.id ? pair[1] : pair[0];
+      return count + (!blockedBetween(account.id, id) && hasUnread(account.id, id) ? 1 : 0);
+    }, 0);
+    if (requests || unread) socket.emit('socialPending', {requests, unread});
+  } catch (error) {
+    console.error('Failed to check social notifications:', error);
+    socket.emit('socialPending', {error: 'Could not load social notifications.'});
+  }
 
   // send current players to the new client
   socket.emit('state', players);
@@ -658,7 +790,11 @@ io.on('connection', socket => {
     }
     if (Date.now() - lastChatAt < 500) return reply({error: 'Please wait before sending another message.'});
     lastChatAt = Date.now();
-    io.emit('chatMessage', {username: account.username, text: text.trim()});
+    for (const recipient of io.sockets.sockets.values()) {
+      if (!blockedBetween(account.id, recipient.data.account.id)) {
+        recipient.emit('chatMessage', {username: account.username, text: text.trim()});
+      }
+    }
     reply({ok: true});
   });
 
@@ -666,22 +802,30 @@ io.on('connection', socket => {
     if (typeof acknowledge !== 'function') return;
     const findAccount = id => Object.values(accounts).find(item => item.id === id);
     const online = new Set(Array.from(io.sockets.sockets.values(), other => other.data.account.id));
-    const describe = id => {
-      const target = findAccount(id);
-      return target ? {id, username: target.username, online: online.has(id)} : null;
-    };
-    acknowledge({
-      code: account.id,
-      friends: friends.friendships.filter(pair => pair.includes(account.id))
-        .map(pair => describe(pair[0] === account.id ? pair[1] : pair[0])).filter(Boolean),
-      incoming: friends.requests.filter(pair => pair[1] === account.id).map(pair => describe(pair[0])).filter(Boolean),
-      outgoing: friends.requests.filter(pair => pair[0] === account.id).map(pair => describe(pair[1])).filter(Boolean)
-    });
+    try {
+      const describe = (id, includeUnread = false) => {
+        const target = findAccount(id);
+        const blocked = blockedBetween(account.id, id);
+        return target ? {id, username: target.username, online: online.has(id) && !blocked,
+          unread: includeUnread && !blocked && hasUnread(account.id, id)} : null;
+      };
+      acknowledge({
+        code: account.id,
+        friends: friends.friendships.filter(pair => pair.includes(account.id))
+          .map(pair => describe(pair[0] === account.id ? pair[1] : pair[0], true)).filter(Boolean),
+        incoming: friends.requests.filter(pair => pair[1] === account.id).map(pair => describe(pair[0])).filter(Boolean),
+        outgoing: friends.requests.filter(pair => pair[0] === account.id).map(pair => describe(pair[1])).filter(Boolean),
+        blocked: friends.blocks.filter(pair => pair[0] === account.id).map(pair => describe(pair[1])).filter(Boolean)
+      });
+    } catch (error) {
+      console.error('Failed to load friend status:', error);
+      acknowledge({error: 'Could not load friend status.'});
+    }
   });
 
   socket.on('friendAction', (payload, acknowledge) => {
     const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
-    if (!payload || !['request', 'accept', 'reject', 'remove'].includes(payload.action)) {
+    if (!payload || !['request', 'accept', 'reject', 'remove', 'block', 'unblock'].includes(payload.action)) {
       return reply({error: 'Invalid friend action.'});
     }
     let target;
@@ -696,10 +840,14 @@ io.on('connection', socket => {
     if (!target || target.id === account.id) return reply({error: 'Invalid friend account.'});
     const pair = [account.id, target.id];
     const isPair = entry => entry.includes(pair[0]) && entry.includes(pair[1]);
-    const next = {friendships: friends.friendships.map(entry => [...entry]), requests: friends.requests.map(entry => [...entry])};
+    const next = {friendships: friends.friendships.map(entry => [...entry]), requests: friends.requests.map(entry => [...entry]),
+      blocks: friends.blocks.map(entry => [...entry])};
     const existing = next.friendships.some(isPair);
     const incoming = next.requests.some(entry => entry[0] === target.id && entry[1] === account.id);
     const outgoing = next.requests.some(entry => entry[0] === account.id && entry[1] === target.id);
+    if (blockedBetween(account.id, target.id) && !['block', 'unblock', 'remove'].includes(payload.action)) {
+      return reply({error: 'This player is unavailable.'});
+    }
     if (payload.action === 'request') {
       if (existing || incoming || outgoing) return reply({error: 'A friendship or request already exists.'});
       next.requests.push(pair);
@@ -707,9 +855,20 @@ io.on('connection', socket => {
       if (!incoming) return reply({error: 'No incoming request from this player.'});
       next.requests = next.requests.filter(entry => !(entry[0] === target.id && entry[1] === account.id));
       if (payload.action === 'accept') next.friendships.push(pair);
-    } else {
+    } else if (payload.action === 'remove') {
       if (!existing) return reply({error: 'This player is not your friend.'});
       next.friendships = next.friendships.filter(entry => !isPair(entry));
+    } else if (payload.action === 'block') {
+      if (next.blocks.some(entry => entry[0] === account.id && entry[1] === target.id)) {
+        return reply({error: 'This player is already blocked.'});
+      }
+      next.blocks.push(pair);
+      next.requests = next.requests.filter(entry => !isPair(entry));
+    } else {
+      if (!next.blocks.some(entry => entry[0] === account.id && entry[1] === target.id)) {
+        return reply({error: 'This player is not blocked.'});
+      }
+      next.blocks = next.blocks.filter(entry => !(entry[0] === account.id && entry[1] === target.id));
     }
     try {
       saveJson(friendsPath, next);
@@ -719,8 +878,141 @@ io.on('connection', socket => {
     }
     friends.friendships = next.friendships;
     friends.requests = next.requests;
+    friends.blocks = next.blocks;
     io.emit('friendsChanged');
+    if (payload.action === 'request') emitToAccount(target.id, 'friendRequest', {id: account.id, username: account.username});
     reply({ok: true});
+  });
+
+  socket.on('playerSearch', (query, acknowledge) => {
+    if (typeof acknowledge !== 'function') return;
+    const term = typeof query === 'string' ? query.trim().toLowerCase() : '';
+    if (term.length < 2 || term.length > 36) return acknowledge({error: 'Search needs 2-36 characters.'});
+    const results = Object.values(accounts).filter(target => target.id !== account.id &&
+      !blockedBetween(account.id, target.id) &&
+      (target.username.toLowerCase().includes(term) || target.id.toLowerCase() === term))
+      .slice(0, 20).map(target => ({id: target.id, username: target.username}));
+    acknowledge({results});
+  });
+
+  socket.on('privateHistory', (payload, acknowledge) => {
+    if (typeof acknowledge !== 'function') return;
+    const target = Object.values(accounts).find(item => item.id === payload?.id);
+    if (!target || !areFriends(account.id, target.id)) return acknowledge({error: 'Only friends can view private messages.'});
+    const before = payload.before;
+    if (before !== undefined && (!Number.isSafeInteger(before) || before < 0)) return acknowledge({error: 'Invalid history cursor.'});
+    try {
+      const file = conversationPath(account.id, target.id);
+      const raw = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+      if (raw && !raw.endsWith('\n')) throw new Error('Incomplete private message journal.');
+      const lines = raw ? raw.slice(0, -1).split('\n') : [];
+      const end = before === undefined ? lines.length : Math.min(before, lines.length);
+      const start = Math.max(0, end - 50);
+      const messages = lines.slice(start, end).map(line => JSON.parse(line));
+      if (!messages.every(message => message && [account.id, target.id].includes(message.from) &&
+          [account.id, target.id].includes(message.to) && message.from !== message.to &&
+          typeof message.text === 'string' && Number.isFinite(message.at))) throw new Error('Invalid private message journal.');
+      if (before === undefined) markPrivateRead(account.id, target.id, Buffer.byteLength(raw));
+      acknowledge({messages, before: start > 0 ? start : null});
+    } catch (error) {
+      console.error('Failed to read private messages:', error);
+      acknowledge({error: 'Could not read private messages.'});
+    }
+  });
+
+  let lastPrivateAt = 0;
+  socket.on('privateRead', (payload, acknowledge) => {
+    const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
+    const target = Object.values(accounts).find(item => item.id === payload?.id);
+    if (!target || !areFriends(account.id, target.id)) return reply({error: 'Only friends can read private messages.'});
+    try {
+      if (!Number.isSafeInteger(payload.through) || payload.through < 0 ||
+          payload.through > privateSize(account.id, target.id)) return reply({error: 'Invalid read position.'});
+      markPrivateRead(account.id, target.id, payload.through);
+      reply({ok: true});
+      emitToAccount(account.id, 'friendsChanged');
+    } catch (error) {
+      console.error('Failed to save private read state:', error);
+      reply({error: 'Could not save private message read status.'});
+    }
+  });
+  socket.on('privateMessage', (payload, acknowledge) => {
+    const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
+    const target = Object.values(accounts).find(item => item.id === payload?.id);
+    if (!target || !areFriends(account.id, target.id) || blockedBetween(account.id, target.id)) {
+      return reply({error: 'This friend is unavailable.'});
+    }
+    const text = payload.text;
+    if (typeof text !== 'string' || !text.trim() || text.length > 500 || /[\u0000-\u001f\u007f]/.test(text)) {
+      return reply({error: 'Message must contain 1-500 characters on one line.'});
+    }
+    if (Date.now() - lastPrivateAt < 500) return reply({error: 'Please wait before sending another message.'});
+    const message = {id: crypto.randomUUID(), from: account.id, to: target.id, text: text.trim(), at: Date.now()};
+    let sizeBefore = 0;
+    const line = `${JSON.stringify(message)}\n`;
+    try {
+      const file = conversationPath(account.id, target.id);
+      fs.mkdirSync(privateMessagesDirectory, {recursive: true});
+      if (fs.existsSync(file)) {
+        const fd = fs.openSync(file, 'r');
+        try {
+          sizeBefore = fs.fstatSync(fd).size;
+          if (sizeBefore) {
+            const last = Buffer.alloc(1);
+            fs.readSync(fd, last, 0, 1, sizeBefore - 1);
+            if (last[0] !== 10) throw new Error('Incomplete private message journal.');
+          }
+        } finally {
+          fs.closeSync(fd);
+        }
+      }
+      fs.appendFileSync(file, line);
+    } catch (error) {
+      console.error('Failed to save private message:', error);
+      return reply({error: 'Could not save your private message.'});
+    }
+    let warning = '';
+    try {
+      if ((privateReads[`${account.id}:${target.id}`] || 0) >= sizeBefore) {
+        markPrivateRead(account.id, target.id, sizeBefore + Buffer.byteLength(line));
+      }
+    } catch (error) {
+      console.error('Failed to save private read state:', error);
+      warning = 'Message saved, but read status could not be saved.';
+    }
+    lastPrivateAt = Date.now();
+    const delivered = {...message, end: sizeBefore + Buffer.byteLength(line)};
+    emitToAccount(account.id, 'privateMessage', delivered);
+    emitToAccount(target.id, 'privateMessage', delivered);
+    io.emit('friendsChanged');
+    reply(warning ? {ok: true, warning} : {ok: true});
+  });
+
+  let lastInviteAt = 0;
+  socket.on('friendInvite', (targetId, acknowledge) => {
+    const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
+    const target = Object.values(accounts).find(item => item.id === targetId);
+    if (!target || !areFriends(account.id, target.id) || blockedBetween(account.id, target.id) ||
+        !Array.from(io.sockets.sockets.values()).some(other => other.data.account.id === target.id)) {
+      return reply({error: 'This friend is unavailable or offline.'});
+    }
+    if (Date.now() - lastInviteAt < 2000) return reply({error: 'Please wait before inviting again.'});
+    const id = crypto.randomUUID();
+    roomInvites.set(id, {from: account.id, to: target.id, room: room.id, expires: Date.now() + 120000});
+    setTimeout(() => roomInvites.delete(id), 120000).unref();
+    lastInviteAt = Date.now();
+    emitToAccount(target.id, 'friendInvite', {id, username: account.username, room: room.id});
+    reply({ok: true});
+  });
+
+  socket.on('acceptInvite', (id, acknowledge) => {
+    const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
+    const invite = roomInvites.get(id);
+    if (!invite || invite.to !== account.id || invite.expires < Date.now() || !rooms.has(invite.room) ||
+        !areFriends(invite.from, invite.to) || blockedBetween(invite.from, invite.to)) {
+      return reply({error: 'This invitation is no longer available.'});
+    }
+    reply({room: invite.room});
   });
 
   socket.on('blockEdit', (edit, acknowledge) => {
@@ -768,7 +1060,8 @@ io.on('connection', socket => {
     if (!otherConnections().length) {
       pendingDepartures.set(account.id, setTimeout(() => {
         pendingDepartures.delete(account.id);
-        io.emit('socialNotice', { username: account.username, joined: false });
+        emitSocialNotice(account, false);
+        notifyFriends(account, false);
       }, 5000));
     }
     io.emit('friendsChanged');

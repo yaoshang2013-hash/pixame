@@ -9,6 +9,7 @@
     <script src="/pixanim.js"></script>
     <script src="/player-avatar.js"></script>
     <script src="/sun-raytrace.js"></script>
+    <script src="/godrays.js"></script>
     <script src="/socket.io/socket.io.js"></script>
 </head>
 <body class="menu-mode">
@@ -28,6 +29,10 @@
                 <div id="main-menu" hidden>
                     <h2>PLAY</h2>
                     <p id="menu-player">Connecting...</p>
+                    <form id="rename-form" class="auth-form">
+                        <label>NEW NAME<input id="rename-name" minlength="3" maxlength="24" autocomplete="off" required></label>
+                        <button type="submit">CHANGE NAME</button>
+                    </form>
                     <label for="menu-room">ROOM</label>
                     <select id="menu-room" aria-label="Room"></select>
                     <button id="menu-play" type="button" disabled>ENTER ROOM</button>
@@ -66,11 +71,23 @@
         <div id="friends-panel" hidden>
             <div id="friend-code"></div>
             <form id="friend-form">
-                <input id="friend-username" aria-label="Friend username or code" maxlength="36" autocomplete="off" placeholder="Username or friend code">
-                <button type="submit">ADD</button>
+                <input id="friend-username" aria-label="Search username or code" maxlength="36" autocomplete="off" placeholder="Search username or friend code">
+                <button type="submit">SEARCH</button>
                 <button type="button" id="friends-close">X</button>
             </form>
+            <div id="friend-search-results"></div>
+            <div id="friend-invites"></div>
             <div id="friends-list"></div>
+            <section id="private-panel" aria-label="Private messages" hidden>
+                <strong id="private-title"></strong>
+                <button id="private-close" type="button">CLOSE</button>
+                <button id="private-older" type="button" hidden>OLDER MESSAGES</button>
+                <div id="private-log" role="log" aria-live="polite"></div>
+                <form id="private-form">
+                    <input id="private-input" aria-label="Private message" maxlength="500" autocomplete="off" placeholder="Private message">
+                    <button type="submit">SEND</button>
+                </form>
+            </section>
             <div id="friends-message" role="status"></div>
         </div>
     </section>
@@ -121,6 +138,13 @@
                 <select id="sun-raytrace">
                     <option value="off">OFF</option>
                     <option value="on">ON (HIGH GPU COST)</option>
+                </select>
+            </label>
+            <label class="settings-row" for="godrays">
+                <span>EXPERIMENTAL GODRAYS</span>
+                <select id="godrays">
+                    <option value="off">OFF</option>
+                    <option value="on">ON (GPU COST)</option>
                 </select>
             </label>
             <label class="settings-row" for="camera-perspective">

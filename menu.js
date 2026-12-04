@@ -85,6 +85,28 @@ async function initialize() {
 }
 
 retry.addEventListener('click', initialize);
+document.getElementById('rename-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!session || busy) return;
+    busy = true;
+    renderSession();
+    try {
+        const result = await requestJson('/api/auth/rename', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json', Authorization: `Bearer ${session.token}`},
+            body: JSON.stringify({username: document.getElementById('rename-name').value})
+        });
+        saveSession({...session, username: result.username});
+        document.getElementById('rename-name').value = '';
+        message.textContent = session.provider === 'password' ? 'Use the new name to sign in.' : 'Name changed.';
+    } catch (error) {
+        console.error('Could not change name:', error);
+        message.textContent = error.message;
+    } finally {
+        busy = false;
+        renderSession();
+    }
+});
 login.addEventListener('click', () => {
     menu.hidden = true;
     options.hidden = false;

@@ -108,6 +108,139 @@ test('guest cookie restores its separate profile after logout and restart', {tim
   assert.ok(!fs.readFileSync(path.join(directory, 'accounts.json'), 'utf8').includes(cookie.split('=')[1]));
 });
 
+test('custom save directories inside the project are not served as static files', {timeout: 30000}, async t => {
+  const directory = fs.mkdtempSync(path.join(root, 'pixame-test-save-'));
+  const port = await unusedPort();
+  const server = await startServer(directory, port);
+  t.after(async () => {
+    await stopServer(server);
+    fs.rmSync(directory, {recursive: true, force: true});
+  });
+  const base = `http://127.0.0.1:${port}`;
+  assert.equal((await fetch(base + '/api/auth/guest', {method: 'POST'})).status, 200);
+  const directoryName = path.basename(directory);
+  assert.equal((await fetch(`${base}/${directoryName}/accounts.json`)).status, 404);
+  assert.equal((await fetch(`${base}/%70${directoryName.slice(1)}/accounts.json`)).status, 404);
+  assert.equal((await fetch(`${base}/index.html`)).status, 200);
+});
+
+test('renaming preserves identity and changes local account login', {timeout: 30000}, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-rename-test-'));
+  const port = await unusedPort();
+  const legacyId = 'c75b76ac-dede-4bb1-bc41-52a938b0e292';
+  fs.writeFileSync(path.join(directory, 'accounts.json'), JSON.stringify({
+    'google:test-google-subject': {id: legacyId, username: 'Google player', googleSub: 'test-google-subject', verifiedEmail: null}
+  }));
+  let server = await startServer(directory, port);
+  t.after(async () => { await stopServer(server); fs.rmSync(directory, {recursive: true, force: true}); });
+  const base = `http://127.0.0.1:${port}`;
+  const post = (url, body, token) => fetch(base + url, {
+    method: 'POST', headers: {'Content-Type': 'application/json', ...(token ? {Authorization: `Bearer ${token}`} : {})},
+    body: JSON.stringify(body)
+  });
+  const google = await (await post('/api/auth/google', {credential: 'valid-test-token'})).json();
+  assert.match(google.username, /^[A-Z][a-z]+[A-Z][a-z]+\d{5}$/);
+  const stored = JSON.parse(fs.readFileSync(path.join(directory, 'accounts.json'), 'utf8'));
+  assert.equal(stored['google:test-google-subject'].id, legacyId);
+  const local = await (await post('/api/auth/signup', {username: 'OldName', password: 'password123'})).json();
+  assert.equal((await post('/api/auth/rename', {username: google.username}, local.token)).status, 409);
+  assert.equal((await post('/api/auth/rename', {username: 'not valid!'}, local.token)).status, 400);
+  assert.equal((await post('/api/auth/rename', {username: 'NewName'}, local.token)).status, 200);
+  assert.equal((await post('/api/auth/login', {username: 'OldName', password: 'password123'})).status, 401);
+  assert.equal((await post('/api/auth/login', {username: 'NewName', password: 'password123'})).status, 200);
+  await stopServer(server);
+  server = await startServer(directory, port);
+  assert.equal((await (await post('/api/auth/google', {credential: 'valid-test-token'})).json()).username, google.username);
+  assert.equal((await post('/api/auth/login', {username: 'NewName', password: 'password123'})).status, 200);
+});
+
+test('friends can search, invite, block and retain private messages across restarts', {timeout: 30000}, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-private-test-'));
+  const port = await unusedPort();
+  let server = await startServer(directory, port);
+  const sockets = [];
+  t.after(async () => {
+    sockets.forEach(socket => socket.disconnect());
+    await stopServer(server);
+    fs.rmSync(directory, {recursive: true, force: true});
+  });
+  const base = `http://127.0.0.1:${port}`;
+  const post = (url, body) => fetch(base + url, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+  });
+  const signup = async username => (await (await post('/api/auth/signup', {username, password: 'password123'})).json());
+  const alice = await signup('SocialAlice');
+  const bob = await signup('SocialBob');
+  const outsider = await signup('Outsider');
+  async function connect(token, room) {
+    const socket = io(base, {autoConnect: false, reconnection: false, transports: ['websocket'], query: {room}, auth: {token}, timeout: 3000});
+    socket.pendingNotices = [];
+    socket.on('socialPending', notice => socket.pendingNotices.push(notice));
+    sockets.push(socket);
+    socket.connect();
+    await once(socket, 'connect');
+    return socket;
+  }
+  const a = await connect(alice.token, 'lobby1');
+  const b = await connect(bob.token, 'lobby2');
+  const c = await connect(outsider.token, 'lobby3');
+  const aId = (await a.timeout(3000).emitWithAck('friendsList')).code;
+  const bId = (await b.timeout(3000).emitWithAck('friendsList')).code;
+  const cId = (await c.timeout(3000).emitWithAck('friendsList')).code;
+  assert.equal((await a.timeout(3000).emitWithAck('playerSearch', 'cialBo')).results[0].id, bId);
+  assert.match((await c.timeout(3000).emitWithAck('privateHistory', {id: aId})).error, /friends/i);
+  const request = once(b, 'friendRequest');
+  assert.deepEqual(await a.timeout(3000).emitWithAck('friendAction', {action: 'request', username: bId}), {ok: true});
+  assert.equal((await request)[0].username, 'SocialAlice');
+  assert.deepEqual(await b.timeout(3000).emitWithAck('friendAction', {action: 'accept', id: aId}), {ok: true});
+  const incoming = once(b, 'privateMessage');
+  assert.deepEqual(await a.timeout(3000).emitWithAck('privateMessage', {id: bId, text: 'permanent hello'}), {ok: true});
+  const firstMessage = (await incoming)[0];
+  assert.equal(firstMessage.text, 'permanent hello');
+  assert.equal((await a.timeout(3000).emitWithAck('friendsList')).friends[0].unread, false);
+  assert.equal((await b.timeout(3000).emitWithAck('friendsList')).friends[0].unread, true);
+  await new Promise(resolve => setTimeout(resolve, 510));
+  assert.deepEqual(await a.timeout(3000).emitWithAck('privateMessage', {id: bId, text: 'second message'}), {ok: true});
+  assert.deepEqual(await b.timeout(3000).emitWithAck('privateRead', {id: aId, through: firstMessage.end}), {ok: true});
+  assert.equal((await b.timeout(3000).emitWithAck('friendsList')).friends[0].unread, true);
+  assert.match((await b.timeout(3000).emitWithAck('privateRead', {id: aId, through: Number.MAX_SAFE_INTEGER})).error, /position/i);
+  const invited = once(b, 'friendInvite');
+  assert.deepEqual(await a.timeout(3000).emitWithAck('friendInvite', bId), {ok: true});
+  const invitation = (await invited)[0];
+  assert.match((await c.timeout(3000).emitWithAck('acceptInvite', invitation.id)).error, /no longer available/);
+  assert.equal((await b.timeout(3000).emitWithAck('acceptInvite', invitation.id)).room, 'lobby1');
+  assert.deepEqual(await b.timeout(3000).emitWithAck('friendAction', {action: 'block', id: aId}), {ok: true});
+  assert.match((await a.timeout(3000).emitWithAck('privateMessage', {id: bId, text: 'blocked'})).error, /unavailable/);
+  assert.equal((await a.timeout(3000).emitWithAck('playerSearch', 'SocialBob')).results.length, 0);
+  assert.match((await a.timeout(3000).emitWithAck('friendInvite', bId)).error, /unavailable/);
+  const delivered = [];
+  b.on('chatMessage', message => delivered.push(message));
+  await a.timeout(3000).emitWithAck('chatMessage', 'blocked public chat');
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.deepEqual(delivered, []);
+  assert.deepEqual(await b.timeout(3000).emitWithAck('friendAction', {action: 'unblock', id: aId}), {ok: true});
+  assert.match((await c.timeout(3000).emitWithAck('privateMessage', {id: aId, text: 'no'})).error, /unavailable/);
+  assert.notEqual(cId, aId);
+  sockets.forEach(socket => socket.disconnect());
+  await stopServer(server);
+  server = await startServer(directory, port);
+  const login = await (await post('/api/auth/login', {username: 'SocialBob', password: 'password123'})).json();
+  const restored = await connect(login.token, 'lobby2');
+  assert.equal((await restored.timeout(3000).emitWithAck('friendsList')).friends[0].unread, true);
+  assert.equal(restored.pendingNotices[0].unread, 1);
+  const history = await restored.timeout(3000).emitWithAck('privateHistory', {id: aId});
+  assert.equal(history.messages.length, 2);
+  assert.equal(history.messages[0].text, 'permanent hello');
+  assert.equal((await restored.timeout(3000).emitWithAck('friendsList')).friends[0].unread, false);
+  restored.disconnect();
+  await stopServer(server);
+  server = await startServer(directory, port);
+  const loginAgain = await (await post('/api/auth/login', {username: 'SocialBob', password: 'password123'})).json();
+  const readRestored = await connect(loginAgain.token, 'lobby2');
+  assert.equal((await readRestored.timeout(3000).emitWithAck('friendsList')).friends[0].unread, false);
+  assert.deepEqual(readRestored.pendingNotices, []);
+});
+
 test('social chat and friendships work across rooms and persist without chat history', {timeout: 60000}, async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-social-test-'));
   const port = await unusedPort();
@@ -160,10 +293,11 @@ test('social chat and friendships work across rooms and persist without chat his
   const bList = await b.timeout(3000).emitWithAck('friendsList');
   assert.match(aList.code, /^[\da-f-]{36}$/i);
   const googleOne = await (await post('/api/auth/google', {credential: 'valid-test-token'})).json();
-  await post('/api/auth/google', {credential: 'unverified-token'});
+  const googleTwo = await (await post('/api/auth/google', {credential: 'unverified-token'})).json();
   const googleSocket = await connect(googleOne.token, 'lobby3');
   const googleCode = (await googleSocket.timeout(3000).emitWithAck('friendsList')).code;
-  assert.match((await a.timeout(3000).emitWithAck('friendAction', {action: 'request', username: 'Google player'})).error, /ambiguous/);
+  assert.notEqual(googleOne.username, googleTwo.username);
+  assert.match(googleOne.username, /^[A-Z][a-z]+[A-Z][a-z]+\d{5}$/);
   assert.deepEqual(await a.timeout(3000).emitWithAck('friendAction', {action: 'request', username: googleCode}), {ok: true});
   assert.deepEqual(await googleSocket.timeout(3000).emitWithAck('friendAction', {action: 'reject', id: aList.code}), {ok: true});
   assert.deepEqual(await a.timeout(3000).emitWithAck('friendAction', {action: 'request', username: bList.code}), {ok: true});
@@ -319,7 +453,7 @@ test('admin moderation and room archive are authorized and preserve saves', asyn
   const status = await (await fetch(base + '/api/admin/status', { headers: { Authorization: `Bearer ${admin.token}` } })).json();
   assert.equal(status.online.length, 3);
   const accountId = status.online.find(player => player.username === 'ordinary').accountId;
-  const adminId = status.online.find(player => player.username === 'Google player').accountId;
+  const adminId = status.online.find(player => player.username === admin.username).accountId;
   assert.equal((await post('/api/admin/moderation', { action: 'ban', accountId: adminId, hours: null }, admin.token)).status, 400);
   const edit = { x: 4, y: 5, z: 6, removed: false, placedType: 'wood' };
   assert.deepEqual(await first.timeout(3000).emitWithAck('blockEdit', edit), { ok: true });
