@@ -163,6 +163,34 @@ test('Safari gesture suppression is limited to active gameplay surfaces', () => 
   assert.equal(prevented, false);
 });
 
+test('floating joystick scales movement with displacement and resets on release', () => {
+  const start = source.indexOf('        function updateMobileJoystick(event)');
+  const end = source.indexOf('        function jump()', start);
+  assert.ok(start !== -1 && end !== -1);
+  const context = vm.createContext({
+    joystick: {x: 0, y: 0, centerX: 0, centerY: 0, radius: 1},
+    joystickPointer: null, mobileKnob: {style: {}},
+    mobileJoystick: {style: {}, hidden: true, getBoundingClientRect: () => ({width: 100})},
+    move: {sprint: false}, sprintBrake: {}, wasSprintingOnGround: true
+  });
+  vm.runInContext(source.slice(start, end), context);
+  context.startMobileJoystick({pointerId: 7, clientX: 100, clientY: 200});
+  assert.equal(context.mobileJoystick.hidden, false);
+  context.updateMobileJoystick({clientX: 116, clientY: 200});
+  assert.equal(context.joystick.x, 0.5);
+  assert.equal(context.joystick.y, 0);
+  assert.equal(context.move.sprint, false);
+  context.updateMobileJoystick({clientX: 164, clientY: 200});
+  assert.equal(context.joystick.x, 1);
+  assert.equal(context.move.sprint, true);
+  context.releaseJoystick({pointerId: 8});
+  assert.equal(context.joystick.x, 1);
+  context.releaseJoystick({pointerId: 7});
+  assert.equal(context.joystick.x, 0);
+  assert.equal(context.mobileJoystick.hidden, true);
+  assert.equal(context.wasSprintingOnGround, false);
+});
+
 function firstPersonAnimationContext() {
   const start = source.indexOf('        const heldItemSwingDuration =');
   const end = source.indexOf('        function updateCameraRotation()', start);
@@ -184,102 +212,58 @@ function assertHandAttached(context, side = 1) {
   assert.ok(hand.distanceTo(target) < 1e-10);
 }
 
-test('game selects custom actions for mining tools, crouching and torches', () => {
-  const context = firstPersonAnimationContext();
-  context.miningActive = true;
-  assert.equal(context.getCustomAnimationAction('wooden_pickaxe'), 'pickaxe_mining');
-  assert.equal(context.getCustomAnimationAction('stone_axe'), 'axe_chopping');
-  assert.equal(context.getCustomAnimationAction(null), 'fist_mine');
-  const clips = {axe_mining_left: {}, mine_left: {}};
-  assert.equal(context.getCustomAnimationAction('stone_axe', 'left', clips), 'axe_mining_left');
-  assert.equal(context.getCustomAnimationAction('stone_pickaxe', 'left', clips), 'mine_left');
-  const defaultClips = require('../pixanim.js').decode(
-    fs.readFileSync(path.join(__dirname, '..', 'player_handed_v3.pixanim'), 'utf8')
-  );
-  assert.equal(context.getCustomAnimationAction(null, 'left', defaultClips), 'mine_left');
-  assert.equal(context.getCustomAnimationAction(null, 'right', defaultClips), 'mine_right');
-  context.miningActive = false;
-  context.crouching = true;
-  assert.equal(context.getCustomAnimationAction('torch'), 'sneaking');
-  context.crouching = false;
-  assert.equal(context.getCustomAnimationAction('torch'), 'hold_torch_right');
-});
-
 test('first-person mining repeats and placement uses a distinct attached-hand motion', () => {
   const context = firstPersonAnimationContext();
-  context.updateHeldItemAnimation(0.016, 0, true, false, false);
+  context.updateHeldItemAnimation(0.016, 0, true);
   const rest = context.heldItemModel.rotation.x;
+  const restDepth = context.heldItemModel.position.z;
   context.miningActive = true;
   context.startHeldItemSwing();
   const peaks = [];
+  let extended = false;
   for (let i = 0; i < 60; i++) {
-    context.updateHeldItemAnimation(0.016, 0, true, false, false);
+    context.updateHeldItemAnimation(0.016, 0, true);
     if (context.heldItemModel.rotation.x < rest - 0.4) peaks.push(i);
+    if (context.heldItemModel.position.z < restDepth - 0.1) extended = true;
     assertHandAttached(context);
   }
   assert.ok(peaks.some(i => i < 20) && peaks.some(i => i > 40));
+  assert.ok(extended);
   context.miningActive = false;
   context.startHeldItemSwing('place');
-  context.updateHeldItemAnimation(0.12, 0, true, false, false);
-  context.updateHeldItemAnimation(0.016, 0, true, false, false);
+  context.updateHeldItemAnimation(0.12, 0, true);
+  context.updateHeldItemAnimation(0.016, 0, true);
   assert.ok(context.heldItemModel.rotation.x > rest + 0.1);
   assert.ok(context.heldItemModel.position.z < -0.86);
   assertHandAttached(context);
-  context.updateHeldItemAnimation(0.3, 0, false, false, false);
-  context.updateHeldItemAnimation(0.016, 0, true, false, false);
+  context.updateHeldItemAnimation(0.3, 0, false);
+  context.updateHeldItemAnimation(0.016, 0, true);
   assert.ok(Math.abs(context.heldItemModel.rotation.x - rest) < 1e-10);
 });
 
-test('first-person arm follows a custom rotation while the held item stays attached', () => {
+test('first-person walking gently bobs and stops when movement stops', () => {
   const context = firstPersonAnimationContext();
-  const customRotation = new THREE.Euler(0.7, -0.35, -1.1);
-  context.updateHeldItemAnimation(0.016, 0, true, false, false);
-  const rest = context.heldItemArm.rotation.clone();
-  context.updateHeldItemAnimation(0.016, 0, true, false, false, customRotation);
-  assert.ok(Math.abs(context.heldItemArm.rotation.x - rest.x - customRotation.x) < 1e-10);
-  assert.ok(Math.abs(context.heldItemArm.rotation.z - rest.z - customRotation.z) < 1e-10);
-  assertHandAttached(context);
+  const positions = [];
+  for (let i = 0; i < 120; i++) {
+    context.updateHeldItemAnimation(1 / 60, 0.05, true);
+    positions.push(context.heldItemModel.position.x);
+    assertHandAttached(context);
+  }
+  assert.ok(Math.max(...positions) - Math.min(...positions) > 0.01);
+  for (let i = 0; i < 60; i++) context.updateHeldItemAnimation(1 / 60, 0, true);
+  const atRest = context.heldItemModel.position.x;
+  context.updateHeldItemAnimation(1 / 60, 0, true);
+  assert.ok(Math.abs(context.heldItemModel.position.x - atRest) < 0.00001);
 });
 
 test('left-handed first-person view mirrors the held item and keeps the hand attached', () => {
   const right = firstPersonAnimationContext(), left = firstPersonAnimationContext();
-  right.updateHeldItemAnimation(0.016, 0, true, false, false, null, 'right');
-  left.updateHeldItemAnimation(0.016, 0, true, false, false, null, 'left');
+  right.updateHeldItemAnimation(0.016, 0, true, 'right');
+  left.updateHeldItemAnimation(0.016, 0, true, 'left');
   assert.equal(left.heldItemModel.position.x, -right.heldItemModel.position.x);
   assert.equal(left.heldItemModel.rotation.z, -right.heldItemModel.rotation.z);
   assertHandAttached(left, -1);
 });
-test('first-person walking, jumping, landing and swimming have distinct motion', () => {
-  const context = firstPersonAnimationContext();
-  context.updateHeldItemAnimation(0.016, 0, true, false, false);
-  const restY = context.heldItemModel.position.y;
-  const walkX = [];
-  for (let i = 0; i < 60; i++) {
-    context.updateHeldItemAnimation(0.016, 0.05, true, false, false);
-    walkX.push(context.heldItemModel.position.x);
-    assertHandAttached(context);
-  }
-  assert.ok(Math.max(...walkX) - Math.min(...walkX) > 0.01);
-  context.grounded = false;
-  context.velocityY = 7;
-  for (let i = 0; i < 12; i++) context.updateHeldItemAnimation(0.016, 0, true, false, false);
-  assert.ok(context.heldItemModel.position.y > restY + 0.02);
-  context.velocityY = -7;
-  context.updateHeldItemAnimation(0.016, 0, true, false, false);
-  context.grounded = true;
-  context.velocityY = 0;
-  context.updateHeldItemAnimation(0.016, 0, true, false, false);
-  assert.ok(context.heldItemModel.position.y < restY);
-  context.grounded = false;
-  const swimY = [];
-  for (let i = 0; i < 100; i++) {
-    context.updateHeldItemAnimation(0.016, 0, true, true, false);
-    if (i > 30) swimY.push(context.heldItemModel.position.y);
-    assertHandAttached(context);
-  }
-  assert.ok(Math.max(...swimY) - Math.min(...swimY) > 0.04);
-});
-
 test('first-person hand cadence remains independent of faster third-person legs', () => {
   const first = firstPersonAnimationContext();
   const second = firstPersonAnimationContext();
@@ -289,8 +273,8 @@ test('first-person hand cadence remains independent of faster third-person legs'
   for (let i = 0; i < 120; i++) {
     first.playerAvatar.phase += 12.5 / 60;
     second.playerAvatar.phase += 18 / 60;
-    first.updateHeldItemAnimation(1 / 60, 0.1, true, false, false);
-    second.updateHeldItemAnimation(1 / 60, 0.1, true, false, false);
+    first.updateHeldItemAnimation(1 / 60, 0.1, true);
+    second.updateHeldItemAnimation(1 / 60, 0.1, true);
     assert.ok(first.heldItemModel.position.distanceTo(second.heldItemModel.position) < 1e-10);
   }
 });
@@ -369,7 +353,7 @@ test('player collision box blocks trees while fitting through a one-block passag
   assert.ok(Math.abs(context.createBodyProbe(centered).max.x - 0.98) < 1e-10);
 });
 
-test('remote players receive sprint braking state', () => {
+test('remote players receive movement and selected mining hand', () => {
   const start = source.indexOf('        function updateRemotePlayer(');
   const end = source.indexOf("        socket.on('state'", start);
   assert.ok(start !== -1 && end !== -1);
@@ -377,12 +361,14 @@ test('remote players receive sprint braking state', () => {
     THREE, standingPlayerEyeHeight: 1.8, crouchedPlayerEyeHeight: 1.5, avatarFactory: {setFacingYaw() {}}
   });
   vm.runInContext(source.slice(start, end), context);
-  const remote = {avatar: {root: new THREE.Group()}, lastPosition: new THREE.Vector3()};
-  context.updateRemotePlayer(remote, {x: 0.2, y: 1.8, z: 0, braking: true});
+  const remote = {avatar: {root: new THREE.Group()}, lastPosition: new THREE.Vector3(), username: 'Player'};
+  context.updateRemotePlayer(remote, {x: 0.2, y: 1.8, z: 0, braking: true, hand: 'left'});
   assert.equal(remote.animation.moving, true);
   assert.equal(remote.animation.braking, true);
+  assert.equal(remote.animation.hand, 'left');
   context.updateRemotePlayer(remote, {x: 0.2, y: 1.8, z: 0, braking: false});
   assert.equal(remote.animation.braking, false);
+  assert.equal(remote.animation.hand, 'right');
   context.updateRemotePlayer(remote, {x: 0.2, y: 1.5, z: 0, crouching: true});
   assert.equal(remote.animation.crouching, true);
   assert.equal(remote.avatar.root.position.y, 0);

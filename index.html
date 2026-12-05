@@ -6,7 +6,6 @@
     <title>pixame</title>
     <link rel="stylesheet" href="/style.css">
     <script src="/node_modules/three/build/three.min.js"></script>
-    <script src="/pixanim.js"></script>
     <script src="/player-avatar.js"></script>
     <script src="/sun-raytrace.js"></script>
     <script src="/godrays.js"></script>
@@ -107,6 +106,7 @@
         <div class="social-controls">
             <button id="chat-normal" type="button">GENERAL</button>
             <button id="chat-friends" type="button">FRIENDS</button>
+            <button id="chat-tribe" type="button" hidden>TRIBE</button>
             <button id="chat-close" type="button">X</button>
         </div>
         <form id="chat-form" hidden>
@@ -135,13 +135,18 @@
             </section>
             <div id="friends-message" role="status"></div>
         </div>
+        <section id="tribe-panel" aria-label="Tribe" hidden>
+            <p>Tribes are unique to this room. Territory protection is not available yet.</p>
+            <div id="tribe-details"></div>
+            <div id="tribe-invitations"></div>
+            <div id="tribe-message" role="status"></div>
+        </section>
         </div>
     </section>
     <button id="settings-button" type="button" aria-expanded="false" aria-controls="settings-screen">SETTINGS</button>
     <div id="mobile-controls" hidden>
-        <div id="mobile-joystick" aria-label="Move"><div id="mobile-joystick-knob"></div></div>
+        <div id="mobile-joystick" aria-label="Move" hidden><div id="mobile-joystick-knob"></div></div>
         <div id="mobile-actions">
-            <button type="button" id="mobile-sprint" aria-pressed="false">SPRINT</button>
             <button type="button" id="mobile-jump">JUMP</button>
             <button type="button" id="mobile-mine">MINE</button>
             <button type="button" id="mobile-place">PLACE</button>

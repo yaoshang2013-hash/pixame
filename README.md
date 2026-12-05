@@ -59,6 +59,22 @@ protect storage. Rooms are loaded on demand, while archived rooms and their
 existing saves are retained. The save directory still needs persistent storage
 or backups; creating rooms does not make an ephemeral host's data permanent.
 
+### Railway storage
+
+Git is not reliable storage for live game saves, and a deployment's writable
+filesystem may be replaced on redeploy. Before changing storage or redeploying, back up
+the **online** save directory, including accounts, room registry, worlds,
+inventories, furnaces and social data. A backup from a different local server
+is not necessarily the online save.
+
+For future persistence, attach a Railway volume to the game service, for
+example at `/data`, and configure `PIXAME_SAVE_DIRECTORY` as `/data/save-data`.
+Copy the backed-up online save into that directory before using it, and verify
+the files and a subsequent restart. Mounting a volume does not automatically
+copy existing container files; mounting over the old path can hide them.
+Keep separate backups as well. If the previous deployment used ephemeral
+storage and its files are no longer available, a new volume cannot recover them.
+
 ## Controls and pages
 
 The room options are separate main-menu pages. Settings, inventory, crafting,
@@ -91,72 +107,6 @@ The changed generation also applies to previously visited rooms: unedited
 natural underground blocks may change type, but saved placements and removals
 still take precedence.
 
-## Custom player animations
-
-The optional `.pixanim` format stores obfuscated animation data, not secure
-encryption: anyone who can run the game can recover it. Do not use it to store
-passwords, secrets, or content you do not have permission to use.
-
-1. In Blockbench open `player-animation-template.geo.json` as a **Bedrock
-   Model** and import `player_texture.png` as its texture for the preview.
-   The template has the six supported bones: `head`, `body`, `right_arm`,
-   `left_arm`, `right_leg` and `left_leg`. Animation on `root` and `waist` is
-   also supported. The game keeps its own model and skin; model geometry and
-   bone pivots are not imported.
-2. In Animate mode create an animation named, for example,
-   `animation.player.walk` or `animation.player.fist_mine`; set its length,
-   enable looping if needed, and add rotation keyframes. Export using **Export
-   Animations** to a Bedrock animation JSON. Save the editable Blockbench
-   project separately.
-3. From the Pixame directory run, substituting your actual paths:
-
-   ```powershell
-   node .\tools\convert-animation.js "C:\your-work\walk.animation.json" .\walk.pixanim
-   ```
-
-   The output filename can use letters, numbers, underscores and hyphens,
-   followed by lowercase `.pixanim`. The converter does not overwrite existing
-   output. It maps `jumping` to `jump` and `free_fall` to `fall`, skips
-   `falling`, and reports
-   animations, bones, or channels it cannot use. Keep the source JSON and
-   project outside the served Pixame folder if you do not want them publicly
-   accessible through the server.
-   Add `--rotate-180` to rotate animation movement coordinates and exchange
-   opposite limb and directional tracks without turning the skin; the default
-   package was converted with this option.
-4. The server loads `player_handed_v3.pixanim` by default. To choose another
-   file, open your server with `?animation=walk.pixanim`, for example
-   `http://localhost:3000/?room=lobby3&animation=walk.pixanim`, then enter the
-   room from the main menu. The file must
-   exist in the server's Pixame directory. Use `?animation=none` to use only
-   built-in animations. Each viewer chooses their own animation file; it is
-   not sent to other players.
-
-The last part of each animation name selects a locomotion state (`idle`, `walk`,
-`sprint`, `jump`, `fall`, `air`, `brake`, `swim`, `float`, or `flight`) or an
-action. The settings menu's MAIN HAND controls the first-person hand and
-selects `axe_mining_left/right` or `mine_left/right` when available. Otherwise,
-mining uses the older `fist_mine`, `pickaxe_mining`, or `axe_chopping` clips.
-Crouching can use `sneaking`, holding a torch can use
-`hold_torch_left/right`, and landings can use `jump-landing` or `fall_on_ground`.
-Turning in place uses `step_left/right`, while sideways movement uses
-`sidestep_left/right`. Jump remains active through descent, followed by
-`jump-landing` on reaching the ground.
-Other action clips are accepted but only play when the game has a matching
-action. The visible first-person arm uses the selected arm's rotation keys as
-an offset from its view pose, and the held item remains attached to the hand.
-
-Numeric rotation, position and scale keyframes with linear or Catmull-Rom
-interpolation are supported. Expressions and other interpolation modes fail
-conversion. Unsupported bones, including `right_item` and `left_item`, are
-skipped with converter warnings. The in-game hierarchy and pivots are an
-approximation; the original model geometry is not included in animation JSON.
-Angles are in degrees and positions are in sixteenths of a block.
-Missing states and bones use built-in poses. Head impacts still use built-in
-animations; active head aiming also takes precedence.
-If loading fails, a message is shown and the built-in animations remain
-available.
-
 ## Updating and backups
 
 On Windows, `update.bat` backs up the default `save-data` directory to a
@@ -171,6 +121,8 @@ Node.js is required for these checks.
 Existing tracked saves and previously published history are not removed by this
 script. If account data was already published, treat it as exposed and seek
 help removing it from history; do not overwrite a working save when restoring.
+The ignore rules also exclude new dependency and environment files, but do not
+automatically stop tracking files already committed.
 
 ## Chat and friends
 
@@ -198,6 +150,21 @@ directory instead. Unread conversations and pending requests are reported on
 reconnection. Opening a conversation loads the latest messages, with older
 messages available on demand. Public chat still has no saved history.
 
+### Tribes
+
+In a room, open CHAT → TRIBE to create a tribe, invite a player by username,
+accept or decline an invitation, or leave. Each player can belong to one tribe
+per room. Only its leader can invite or remove members, or disband it; a
+leader cannot leave without disbanding. Invitations remain until accepted,
+declined or the tribe is disbanded; joining or creating a tribe clears the
+player's other invitations in that room. Blocked players cannot be invited or
+accept an invitation. Tribe names may use letters, numbers, underscores and
+hyphens. Tribes and invitations are stored in the room's `tribes.json`;
+include it in server backups.
+
+**Territory protection and protector items are not implemented yet.** Tribe
+membership does not prevent other players from building or using containers.
+
 ## Administrator
 
 Set `PIXAME_ADMIN_GOOGLE_EMAIL` in the server's environment to the Google
@@ -224,9 +191,10 @@ hosting server before they are available there.
 ## Mobile controls
 
 Touch devices enable MOBILE mode automatically; the button at the top also
-switches it manually. Use the left joystick to move and drag the game view to
-look around. Hold MINE to break a block, tap PLACE to place or interact, and
-use JUMP and SPRINT for movement. Hold CROUCH / DOWN to crouch or dive;
+switches it manually. Touch the left half of the game view to bring up the
+floating joystick; movement speed increases with the distance pushed. Drag
+the right half to look around. Hold MINE to break a block, tap PLACE to place
+or interact, and use JUMP to jump. Hold CROUCH / DOWN to crouch or dive;
 administrators can also use it to descend while flying.
 In inventory, tap a stack and then a destination to move, swap or stack it.
 Tap a filled crafting slot to return its item.
@@ -260,34 +228,16 @@ These bindings can be changed in SETTINGS.
 
 ## Player model
 
-The local and multiplayer avatars use `player.json` and the matching 64×64
-`player_texture.png`. Pixame's animation controller blends original poses for
-idle, walking, crouching, sprinting, jumping, falling, admin flight, mining, underwater
-swimming and surface floating, including directional backward and strafe gaits
-with counter-swinging limbs for remote players. Landings use a squash, rebound
-and recovery sequence without retaining the falling spread, while jumps use a
-brief anticipation and takeoff extension. Wall impacts brace the arms, while
-nearby side walls and sliding use the nearer arm with a smooth release. Wall
-contacts distinguish upper-body, lower-body and full-height obstacles, including
-when standing still facing a nearby block; when a
-reachable low block has a clear top, the nearer hand can rest on it, or both
-hands if it is in front. Hitting a
-ceiling triggers a separate stylized reaction. The wider player collision box
-still fits a one-block passage, and arm poses retract around solid blocks without
-narrowing the entire model. The first-person
-body stays invisible but still casts a shadow. The visible hand and held item
-move together for walking, mining, placing, jumping, landing and swimming.
-Sprinting leans forward with the leading leg upright and the trailing leg raised.
-Its third-person stride speeds up with actual horizontal movement, and stops
-cycling against a wall. Mining keeps a consistent arm rhythm while moving.
-Releasing movement after a ground sprint plays a braking pose and slides up to
-half a block, stopping at walls or when movement resumes.
-Minecraft-specific
-transitions such as standing-to-walking, walking-to-sprinting, falling-to-landing,
-and entering or leaving water have dedicated original transition clips.
-Minecraft-specific animation expressions in model or resource-pack files are not
-evaluated directly. Optional cape and ear parts are not rendered because the skin
-does not contain their separate textures.
+The local and multiplayer avatars use `player.json` and the matching 64?64
+`player_texture.png`. They use simple alternating arm and leg swings for
+movement, a crouching pose, a swimming pose, and a repeated mining swing on the
+selected hand. In first person, the hand and held item bob gently while walking
+and move forward when mining. The invisible first-person body still casts a
+shadow, and arms retract around solid blocks. Sprint braking still affects
+movement but no longer has a separate animation.
+
+Custom animation playback and the `animation` URL parameter are disabled; the
+original animation assets and conversion tool remain available as source files.
 
 ## Distant terrain
 

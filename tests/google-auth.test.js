@@ -13,11 +13,12 @@ const root = path.resolve(__dirname, '..');
 const clientId = 'test-client.apps.googleusercontent.com';
 const stub = `
   const { OAuth2Client } = require('google-auth-library');
-  if (process.env.PIXAME_TEST_FAIL_WORLD) {
+  if (process.env.PIXAME_TEST_FAIL_WORLD || process.env.PIXAME_TEST_FAIL_TRIBE) {
     const fs = require('node:fs');
     const rename = fs.renameSync;
     fs.renameSync = (from, to) => {
-      if (to.endsWith('world.json')) throw new Error('Simulated world save failure');
+      if (process.env.PIXAME_TEST_FAIL_WORLD && to.endsWith('world.json')) throw new Error('Simulated world save failure');
+      if (process.env.PIXAME_TEST_FAIL_TRIBE && to.endsWith('tribes.json')) throw new Error('Simulated tribe save failure');
       return rename(from, to);
     };
   }
@@ -124,6 +125,94 @@ async function stopServer(child) {
   child.kill();
   await exited;
 }
+
+test('tribes are room-scoped, leader-managed and survive restart', {timeout: 30000}, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-tribe-test-'));
+  const port = await unusedPort();
+  let server = await startServer(directory, port);
+  t.after(async () => {
+    await stopServer(server);
+    fs.rmSync(directory, {recursive: true, force: true});
+  });
+  const base = `http://127.0.0.1:${port}`;
+  const request = (url, body, token, room = 'lobby1') => fetch(base + url, {
+    method: body ? 'POST' : 'GET',
+    headers: {'Content-Type': 'application/json', 'X-Pixame-Room': room, ...(token ? {Authorization: `Bearer ${token}`} : {})},
+    ...(body ? {body: JSON.stringify(body)} : {})
+  });
+  const sign = async (endpoint, username) => {
+    const response = await request(`/api/auth/${endpoint}`, {username, password: 'password123'});
+    assert.equal(response.status, endpoint === 'signup' ? 201 : 200);
+    return (await response.json()).token;
+  };
+  let alice = await sign('signup', 'TribeAlice');
+  let bob = await sign('signup', 'TribeBob');
+  const post = (token, body, room) => request('/api/tribe', body, token, room);
+  assert.equal((await request('/api/tribe')).status, 401);
+  assert.equal((await post(alice, {action: 'create', name: 'Builders'})).status, 200);
+  assert.equal((await post(alice, {action: 'create', name: 'Other'})).status, 409);
+  assert.equal((await post(bob, {action: 'create', name: 'builders'})).status, 409);
+  assert.equal((await post(bob, {action: 'disband'})).status, 403);
+  assert.equal((await post(alice, {action: 'invite', username: 'TribeBob'})).status, 200);
+  await stopServer(server);
+  server = await startServer(directory, port);
+  alice = await sign('login', 'TribeAlice');
+  bob = await sign('login', 'TribeBob');
+  let view = await (await request('/api/tribe', null, bob)).json();
+  assert.equal(view.invites.length, 1);
+  const tribeId = view.invites[0].id;
+  assert.equal((await post(bob, {action: 'accept', tribeId})).status, 200);
+  assert.equal((await post(bob, {action: 'accept', tribeId})).status, 404);
+  assert.equal((await post(bob, {action: 'invite', username: 'TribeAlice'})).status, 403);
+  assert.equal((await post(alice, {action: 'leave'})).status, 403);
+  view = await (await request('/api/tribe', null, bob, 'lobby2')).json();
+  assert.equal(view.tribe, null);
+  assert.equal((await post(bob, {action: 'create', name: 'Separate'}, 'lobby2')).status, 200);
+
+  await stopServer(server);
+  server = await startServer(directory, port);
+  alice = await sign('login', 'TribeAlice');
+  bob = await sign('login', 'TribeBob');
+  view = await (await request('/api/tribe', null, alice)).json();
+  assert.equal(view.tribe.name, 'Builders');
+  assert.equal(view.tribe.members.length, 2);
+  const member = view.tribe.members.find(entry => entry.username === 'TribeBob');
+  assert.equal((await post(alice, {action: 'remove', id: member.id})).status, 200);
+  assert.equal((await (await request('/api/tribe', null, bob)).json()).tribe, null);
+  assert.equal((await post(alice, {action: 'disband'})).status, 200);
+  assert.equal((await (await request('/api/tribe', null, alice)).json()).tribe, null);
+  assert.equal((await (await request('/api/tribe', null, bob, 'lobby2')).json()).tribe.name, 'Separate');
+});
+
+test('tribe save errors and invalid files do not silently replace data', {timeout: 30000}, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-tribe-error-test-'));
+  const port = await unusedPort();
+  let server = await startServer(directory, port, {PIXAME_TEST_FAIL_TRIBE: '1'});
+  t.after(async () => {
+    await stopServer(server);
+    fs.rmSync(directory, {recursive: true, force: true});
+  });
+  const base = `http://127.0.0.1:${port}`;
+  const request = (url, body, token, room = 'lobby1') => fetch(base + url, {
+    method: body ? 'POST' : 'GET',
+    headers: {'Content-Type': 'application/json', 'X-Pixame-Room': room, ...(token ? {Authorization: `Bearer ${token}`} : {})},
+    ...(body ? {body: JSON.stringify(body)} : {})
+  });
+  let response = await request('/api/auth/signup', {username: 'TribeTester', password: 'password123'});
+  let token = (await response.json()).token;
+  response = await request('/api/tribe', {action: 'create', name: '测试部落'}, token);
+  assert.equal(response.status, 500);
+  assert.equal((await (await request('/api/tribe', null, token)).json()).tribe, null);
+  await stopServer(server);
+  const tribeFile = path.join(directory, 'rooms', 'lobby1', 'tribes.json');
+  fs.mkdirSync(path.dirname(tribeFile), {recursive: true});
+  fs.writeFileSync(tribeFile, '{"version":1,"tribes":"invalid"}');
+  server = await startServer(directory, port);
+  response = await request('/api/auth/login', {username: 'TribeTester', password: 'password123'}, null, 'legacy');
+  token = (await response.json()).token;
+  assert.equal((await request('/api/tribe', null, token)).status, 500);
+  assert.equal(fs.readFileSync(tribeFile, 'utf8'), '{"version":1,"tribes":"invalid"}');
+});
 
 test('new ores, coal fuel and gold smelting survive a room restart', {timeout: 30000}, async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-ore-test-'));

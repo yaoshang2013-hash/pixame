@@ -45,11 +45,17 @@ test('update script backs up saves and refuses to publish staged or outgoing sav
       path.join(repo, 'tools', 'check-update-files.js'));
     fs.writeFileSync(accountPath, 'new test save');
     fs.writeFileSync(path.join(repo, 'app.txt'), 'new code');
+    fs.mkdirSync(path.join(repo, 'node_modules'));
+    fs.writeFileSync(path.join(repo, 'node_modules', 'local.txt'), 'dependency');
+    fs.writeFileSync(path.join(repo, '.env.local'), 'local configuration');
+    assert.deepEqual(gitRun('check-ignore', 'node_modules/local.txt', '.env.local').split(/\r?\n/),
+      ['node_modules/local.txt', '.env.local']);
 
     result = run(process.env.ComSpec, ['/d', '/c', 'update.bat'], repo, 'test update\r\n\r\n');
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
     assert.equal(gitRun('show', 'HEAD:save-data/accounts.json'), 'old test save');
     assert.equal(fs.readFileSync(accountPath, 'utf8'), 'new test save');
+    assert.equal(gitRun('ls-files', '--', 'node_modules', '.env.local'), '');
     const backups = fs.readdirSync(path.join(root, 'PixameBackups'));
     assert.equal(backups.length, 1);
     assert.equal(fs.readFileSync(path.join(root, 'PixameBackups', backups[0], 'accounts.json'), 'utf8'), 'new test save');

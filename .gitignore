@@ -1,3 +1,8 @@
 /save-data/*
 /参考资料/*
 /social.js/*
+/node_modules/
+.env
+.env.*
+!.env.example
+npm-debug.log*

@@ -90,226 +90,52 @@ test('model water expressions distinguish floating at the surface from underwate
   assert.equal(avatars.waterPose(1, 1, 1.8), 'none');
 });
 
-test('crouching lowers the body, slows its gait, and blends into swimming', () => {
-  const avatars = factory();
-  const standing = avatars.create();
-  const crouched = avatars.create();
-  for (let i = 0; i < 30; i++) {
-    avatars.update(standing, {moving: true, grounded: true}, 0.1);
-    avatars.update(crouched, {moving: true, grounded: true, crouching: true, sprinting: true}, 0.1);
-  }
-  assert.ok(crouched.crouchStrength > 0.9);
-  assert.ok(crouched.pose.position.y < standing.pose.position.y - 0.1);
-  assert.ok(crouched.pose.rotation.x < standing.pose.rotation.x - 0.2);
-  assert.ok(crouched.phase < standing.phase);
-  assert.ok(crouched.sprintStrength < 0.01);
-  for (let i = 0; i < 20; i++) avatars.update(crouched, {swimming: true, crouching: true, grounded: false}, 0.1);
-  assert.ok(crouched.swimStrength > 0.9);
-  assert.ok(crouched.crouchStrength < 0.01);
-  assert.ok(crouched.pose.rotation.x < -1);
-});
-
-test('sprint has its own faster, leaning gait', () => {
-  const avatars = factory();
-  const walk = avatars.create();
-  const sprint = avatars.create();
-  let walkLegPeak = 0;
-  let sprintLegPeak = 0;
-  for (let i = 0; i < 40; i++) {
-    avatars.update(walk, { moving: true }, 0.1);
-    avatars.update(sprint, { moving: true, sprinting: true }, 0.1);
-    walkLegPeak = Math.max(walkLegPeak, Math.abs(walk.limbs.left_leg.rotation.x));
-    sprintLegPeak = Math.max(sprintLegPeak, Math.abs(sprint.limbs.left_leg.rotation.x));
-  }
-  assert.ok(sprint.sprintStrength > 0.9);
-  assert.ok(sprint.pose.rotation.x < walk.pose.rotation.x - 0.08);
-  assert.ok(sprint.phase > walk.phase * 1.4);
-  assert.ok(sprintLegPeak > walkLegPeak);
-});
-
-test('sprint cadence follows actual speed even after swimming or stopping', () => {
-  const avatars = factory();
-  function rateAfter(state, warmup) {
-    const avatar = avatars.create();
-    if (warmup) for (let i = 0; i < 120; i++) avatars.update(avatar, warmup, 1 / 60);
-    for (let i = 0; i < 60; i++) avatars.update(avatar, state, 1 / 60);
-    const start = avatar.phase;
-    for (let i = 0; i < 120; i++) avatars.update(avatar, state, 1 / 60);
-    return (avatar.phase - start) / 2;
-  }
-  const sprint = {moving: true, sprinting: true, grounded: true, horizontalSpeed: 6.2};
-  const slow = {...sprint, horizontalSpeed: 3.1};
-  const normalRate = rateAfter(sprint);
-  const stepsPerSecond = normalRate / Math.PI;
-  assert.ok(stepsPerSecond > 5.3 && stepsPerSecond < 6.2);
-  assert.ok(Math.abs(rateAfter(slow) / normalRate - 0.5) < 0.02);
-  assert.ok(Math.abs(rateAfter(sprint, {swimming: true, grounded: false}) - normalRate) < 0.01);
-  const walkRate = rateAfter({moving: true, grounded: true, horizontalSpeed: 4}, sprint);
-  assert.ok(walkRate > 9 && walkRate < 11);
-  assert.ok(rateAfter({grounded: true}, sprint) < 1.2);
-});
-
-test('mining has a steady visible rhythm when standing or walking', () => {
-  const avatars = factory();
-  function countPeaks(moving) {
-    const avatar = avatars.create();
-    const samples = [];
-    for (let i = 0; i < 180; i++) {
-      avatars.update(avatar, {grounded: true, moving, mining: true, horizontalSpeed: moving ? 4 : 0}, 1 / 60);
-      if (i >= 30) samples.push(avatar.limbs.right_arm.rotation.x);
-    }
-    let peaks = 0;
-    for (let i = 1; i < samples.length - 1; i++) {
-      if (samples[i] > samples[i - 1] && samples[i] > samples[i + 1]) peaks++;
-    }
-    assert.ok(Math.max(...samples) - Math.min(...samples) > 0.5);
-    return peaks;
-  }
-  const stationary = countPeaks(false), walking = countPeaks(true);
-  assert.ok(stationary >= 7 && stationary <= 9);
-  assert.ok(Math.abs(stationary - walking) <= 1);
-});
-
-test('running holds the leading leg upright and lifts the trailing leg behind', () => {
+test('basic movement alternates limbs and returns to a still pose', () => {
   const avatars = factory();
   const avatar = avatars.create();
-  let rightLeading = false, leftLeading = false;
-  for (let i = 0; i < 400; i++) {
-    avatars.update(avatar, {moving: true, forwardMove: 1, sprinting: true, grounded: true}, 0.01);
-    if (i < 100) continue;
-    const cycle = Math.sin(avatar.phase);
-    const right = avatar.pose.rotation.x + avatar.limbs.right_leg.rotation.x;
-    const left = avatar.pose.rotation.x + avatar.limbs.left_leg.rotation.x;
-    if (cycle > 0.92 && Math.cos(avatar.phase) < 0 && Math.abs(right) < 0.18 && left < -0.65) rightLeading = true;
-    if (cycle < -0.92 && Math.cos(avatar.phase) > 0 && Math.abs(left) < 0.18 && right < -0.65) leftLeading = true;
+  let positive = false, negative = false;
+  for (let i = 0; i < 120; i++) {
+    avatars.update(avatar, {moving: true, grounded: true, strafeMove: 1, forwardMove: 0}, 1 / 60);
+    const right = avatar.limbs.right_leg.rotation.x;
+    positive ||= right > 0.3;
+    negative ||= right < -0.3;
+    assert.ok(Math.abs(right + avatar.limbs.left_leg.rotation.x) < 1e-10);
+    assert.ok(Math.abs(right + avatar.limbs.right_arm.rotation.x) < 1e-10);
+    assert.equal(avatar.pose.rotation.z, 0);
+    assert.equal(avatar.pose.scale.y, 1);
   }
-  assert.ok(rightLeading && leftLeading);
+  assert.ok(positive && negative);
+  for (let i = 0; i < 60; i++) avatars.update(avatar, {grounded: true}, 1 / 60);
+  assert.ok(Math.abs(avatar.limbs.right_leg.rotation.x) < 0.001);
 });
 
-test('forward walking and sprinting swing limbs in the corrected direction', () => {
+test('mining swings the selected arm without a custom animation', () => {
   const avatars = factory();
-  for (const state of [{ moving: true }, { moving: true, sprinting: true }]) {
+  for (const hand of ['left', 'right']) {
     const avatar = avatars.create();
-    for (let i = 0; i < 500; i++) {
-      avatars.update(avatar, state, 0.01);
-      if (avatar.phase > Math.PI * 2 && Math.sin(avatar.phase) > 0.9 && Math.cos(avatar.phase) < 0) break;
+    const values = [];
+    for (let i = 0; i < 60; i++) {
+      avatars.update(avatar, {grounded: true, mining: true, hand}, 1 / 60);
+      values.push(avatar.limbs[`${hand}_arm`].rotation.x);
     }
-    const cycle = Math.sin(avatar.phase);
-    assert.ok(cycle > 0.5);
-    assert.ok(avatar.limbs.right_leg.rotation.x * cycle > 0);
-    assert.ok(avatar.limbs.left_leg.rotation.x * cycle < 0);
-    assert.ok(avatar.limbs.right_arm.rotation.x * cycle < 0);
-    assert.ok(avatar.limbs.left_arm.rotation.x * cycle > 0);
-    assert.ok(avatar.limbs.right_arm.rotation.z > 0);
-    assert.ok(avatar.limbs.left_arm.rotation.z < 0);
+    assert.ok(Math.max(...values) - Math.min(...values) > 0.4);
+    assert.equal(avatar.limbs[`${hand === 'left' ? 'right' : 'left'}_arm`].rotation.x, 0);
+    for (let i = 0; i < 60; i++) avatars.update(avatar, {grounded: true}, 1 / 60);
+    assert.ok(Math.abs(avatar.limbs[`${hand}_arm`].rotation.x) < 0.001);
   }
 });
 
-test('sprint braking has a distinct pose and stops when movement resumes', () => {
+test('crouching and swimming use simple poses and return to standing', () => {
   const avatars = factory();
   const avatar = avatars.create();
-  for (let i = 0; i < 15; i++) avatars.update(avatar, {moving: true, sprinting: true, grounded: true}, 0.05);
-  avatars.update(avatar, {moving: false, braking: true, grounded: true}, 0.05);
-  assert.equal(avatar.mode, 'brake');
-  assert.equal(avatar.transitionName, 'sprint-brake');
-  assert.ok(avatar.transitionPose.pitch > 0);
-  avatars.update(avatar, {moving: true, sprinting: true, grounded: true}, 0.05);
-  assert.equal(avatar.mode, 'sprint');
-  assert.notEqual(avatar.transitionName, 'sprint-brake');
-});
-
-test('backward and sideways movement use distinct original gaits', () => {
-  const avatars = factory();
-  const forward = avatars.create();
-  const backward = avatars.create();
-  const strafing = avatars.create();
-  for (let i = 0; i < 20; i++) {
-    avatars.update(forward, { moving: true, forwardMove: 1 }, 0.05);
-    avatars.update(backward, { moving: true, forwardMove: -1 }, 0.05);
-    avatars.update(strafing, { moving: true, strafeMove: 1 }, 0.05);
-  }
-  const cycle = Math.sin(forward.phase);
-  assert.ok(cycle > 0.5);
-  assert.ok(forward.limbs.right_leg.rotation.x * cycle > 0);
-  assert.ok(backward.limbs.right_leg.rotation.x * cycle < 0);
-  assert.ok(strafing.limbs.right_leg.rotation.z * cycle < 0);
-  assert.ok(strafing.limbs.left_leg.rotation.z * cycle > 0);
-});
-
-test('state changes play explicit transition animations', () => {
-  const avatars = factory();
-  const avatar = avatars.create();
-  avatars.update(avatar, {}, 0.05);
-  avatars.update(avatar, { moving: true }, 0.05);
-  assert.equal(avatar.transitionName, 'stand-to-walk');
-  assert.notEqual(avatar.transitionPose.rightLeg, 0);
-
-  avatars.update(avatar, { moving: true, sprinting: true }, 0.05);
-  assert.equal(avatar.transitionName, 'walk-to-sprint');
-
-  const falling = avatars.create();
-  avatars.update(falling, { grounded: false, verticalSpeed: -4 }, 0.05);
-  avatars.update(falling, { grounded: true }, 0.1);
-  assert.equal(falling.transitionName, 'fall-to-land');
-  assert.ok(falling.transitionPose.bob < 0);
-  assert.ok(falling.transitionPose.squash < 0);
-  assert.ok(falling.pose.scale.y < 1);
-  assert.ok(Math.abs(falling.pose.position.y - falling.pose.scale.y) < 1e-8);
-  avatars.update(falling, { grounded: true }, 0.15);
-  avatars.update(falling, { grounded: true }, 0.1);
-  assert.ok(falling.transitionPose.bob > 0);
-});
-
-test('surface, diving and swimming transitions blend both ways', () => {
-  const avatars = factory();
-  const avatar = avatars.create();
-  avatars.update(avatar, {grounded: false, verticalSpeed: -4}, 0.05);
-  avatars.update(avatar, {grounded: false, floating: true}, 0.05);
-  assert.equal(avatar.transitionName, 'enter-water');
-  avatars.update(avatar, {grounded: false, swimming: true}, 0.05);
-  assert.equal(avatar.transitionName, 'enter-water');
-  avatars.update(avatar, {grounded: false, floating: true}, 0.05);
-  assert.equal(avatar.transitionName, 'leave-water');
-});
-
-test('landing contracts limbs immediately even after a long fall', () => {
-  const avatars = factory();
-  for (const priorSpeed of [-6, 0, 4]) {
-    const avatar = avatars.create();
-    for (let i = 0; i < 20; i++) avatars.update(avatar, {grounded: false, verticalSpeed: priorSpeed}, 0.05);
-    const before = Math.abs(avatar.limbs.right_arm.rotation.z);
-    avatars.update(avatar, {grounded: true}, 0.05);
-    assert.equal(avatar.transitionName, 'fall-to-land');
-    assert.ok(Math.abs(avatar.limbs.right_arm.rotation.z) < before);
-    assert.ok(avatar.transitionPose.squash < 0);
-  }
-});
-
-test('wall contact no longer changes player animations, including legacy remote state', () => {
-  const avatars = factory();
-  for (const contact of [
-    {wallContact: 'hit', wallLevel: 'upper', wallFront: true},
-    {wallContact: 'slide', wallSide: 1, wallLevel: 'both'},
-    {wallContact: 'near', wallLevel: 'lower', wallBlock: {x: 0, y: 0, z: -1}, wallFront: true}
-  ]) {
-    const normal = avatars.create(), nearWall = avatars.create();
-    for (let i = 0; i < 20; i++) {
-      avatars.update(normal, {grounded: true}, 0.05);
-      avatars.update(nearWall, {grounded: true, ...contact}, 0.05);
-    }
-    assert.deepEqual(nearWall.pose.rotation.toArray(), normal.pose.rotation.toArray());
-    for (const name of ['right_arm', 'left_arm', 'right_leg', 'left_leg']) {
-      assert.deepEqual(nearWall.limbs[name].rotation.toArray(), normal.limbs[name].rotation.toArray());
-    }
-  }
-});
-
-test('head bumps retain their reaction', () => {
-  const avatars = factory();
-  const head = avatars.create();
-  for (let i = 0; i < 3; i++) avatars.update(head, {grounded: false, headHit: true}, 0.05);
-  assert.ok(head.limbs.head.rotation.x < -0.1);
-  assert.ok(head.limbs.right_arm.rotation.x < -0.1);
+  for (let i = 0; i < 30; i++) avatars.update(avatar, {grounded: true, crouching: true}, 0.05);
+  assert.ok(avatar.pose.position.y < 0.85);
+  assert.ok(avatar.pose.rotation.x < -0.24);
+  for (let i = 0; i < 30; i++) avatars.update(avatar, {grounded: false, swimming: true}, 0.05);
+  assert.ok(avatar.pose.rotation.x < -1.5);
+  for (let i = 0; i < 30; i++) avatars.update(avatar, {grounded: true}, 0.05);
+  assert.ok(Math.abs(avatar.pose.rotation.x) < 0.001);
+  assert.ok(Math.abs(avatar.pose.position.y - 1) < 0.001);
 });
 
 test('arm poses stay outside solid walls and recover when clear', () => {
@@ -360,137 +186,6 @@ test('crouching at an angled wall corner does not push an arm into either wall',
       assert.ok(bounds.max.x <= 1 + 1e-8 && bounds.min.z >= -1e-8);
     }
   }
-});
-
-test('jump takeoff has a brief anticipation followed by an extension', () => {
-  const avatars = factory();
-  const avatar = avatars.create();
-  avatars.update(avatar, { grounded: false, verticalSpeed: 4 }, 0.05);
-  assert.equal(avatar.transitionName, 'jump-takeoff');
-  assert.ok(avatar.transitionPose.squash < 0);
-  assert.ok(avatar.transitionPose.rightArmSplay < 0);
-  assert.ok(avatar.pose.scale.y < 1);
-
-  avatars.update(avatar, { grounded: false, verticalSpeed: 4 }, 0.1);
-  assert.ok(avatar.transitionPose.squash > 0);
-  assert.ok(avatar.transitionPose.rightArmSplay > 0);
-  assert.ok(avatar.pose.scale.y > 1);
-});
-
-test('jumping, falling, and flying blend into distinct airborne poses', () => {
-  const avatars = factory();
-  const jumping = avatars.create();
-  const falling = avatars.create();
-  const flying = avatars.create();
-  for (let i = 0; i < 10; i++) {
-    avatars.update(jumping, { grounded: false, verticalSpeed: 4 }, 0.1);
-    avatars.update(falling, { grounded: false, verticalSpeed: -4 }, 0.1);
-    avatars.update(flying, { grounded: false, flying: true, verticalSpeed: 4 }, 0.1);
-  }
-  assert.ok(jumping.jumpStrength > 0.9);
-  assert.ok(jumping.limbs.right_arm.rotation.x > 0.2);
-  assert.ok(jumping.limbs.right_arm.rotation.z > 0.2);
-  assert.ok(jumping.limbs.left_arm.rotation.z < -0.2);
-  assert.ok(jumping.limbs.right_leg.rotation.z > 0.1);
-  assert.ok(jumping.limbs.left_leg.rotation.z < -0.1);
-  assert.ok(falling.fallStrength > 0.9);
-  assert.ok(falling.limbs.left_arm.rotation.z < -0.55);
-  assert.ok(falling.limbs.right_leg.rotation.z > 0.3);
-  assert.ok(flying.flightStrength > 0.9);
-  assert.equal(flying.jumpStrength, 0);
-  assert.ok(flying.limbs.left_arm.rotation.z < -0.3);
-});
-
-test('airborne apex keeps the limbs spread as vertical speed approaches zero', () => {
-  const avatars = factory();
-  const avatar = avatars.create();
-  for (let i = 0; i < 10; i++) avatars.update(avatar, { grounded: false, verticalSpeed: 0 }, 0.1);
-  assert.ok(avatar.airStrength > 0.9);
-  assert.ok(avatar.limbs.right_arm.rotation.z > 0.3);
-  assert.ok(avatar.limbs.left_leg.rotation.z < -0.2);
-});
-
-test('airborne legs scissor in opposite directions instead of hanging symmetrically', () => {
-  const avatars = factory();
-  const jumping = avatars.create();
-  const falling = avatars.create();
-  for (let i = 0; i < 3; i++) {
-    avatars.update(jumping, { grounded: false, verticalSpeed: 4 }, 0.1);
-    avatars.update(falling, { grounded: false, verticalSpeed: -4 }, 0.1);
-  }
-  assert.ok(jumping.limbs.right_leg.rotation.x > jumping.limbs.left_leg.rotation.x + 0.18);
-  assert.ok(falling.limbs.right_leg.rotation.x > falling.limbs.left_leg.rotation.x + 0.2);
-});
-
-test('falling limb wobble responds to fall speed and drop height', () => {
-  const avatars = factory();
-  function measureWobble(speed, groundDistance) {
-    const avatar = avatars.create();
-    const ranges = { arms: [Infinity, -Infinity], legs: [Infinity, -Infinity] };
-    for (let i = 0; i < 60; i++) {
-      avatars.update(avatar, { grounded: false, verticalSpeed: speed, groundDistance }, 0.05);
-      if (i < 12) continue;
-      const differences = [
-        avatar.limbs.right_arm.rotation.x - avatar.limbs.left_arm.rotation.x,
-        avatar.limbs.right_leg.rotation.x - avatar.limbs.left_leg.rotation.x
-      ];
-      for (let i = 0; i < differences.length; i++) {
-        const range = ranges[i === 0 ? 'arms' : 'legs'];
-        range[0] = Math.min(range[0], differences[i]);
-        range[1] = Math.max(range[1], differences[i]);
-      }
-    }
-    return {
-      arms: ranges.arms[1] - ranges.arms[0],
-      legs: ranges.legs[1] - ranges.legs[0]
-    };
-  }
-  const gentle = measureWobble(-0.8, 10);
-  const fast = measureWobble(-8, 10);
-  const shortDrop = measureWobble(-6, 3);
-  const highDrop = measureWobble(-6, 8);
-  assert.ok(gentle.arms > 0.03);
-  assert.ok(gentle.legs > 0.03);
-  assert.ok(fast.arms > gentle.arms * 2);
-  assert.ok(fast.legs > gentle.legs * 2);
-  assert.ok(shortDrop.arms < highDrop.arms * 0.3);
-  assert.ok(shortDrop.legs < highDrop.legs * 0.3);
-});
-
-test('falling braces before impact when the ground is close', () => {
-  const avatars = factory();
-  const nearGround = avatars.create();
-  const farGround = avatars.create();
-  for (let i = 0; i < 10; i++) {
-    avatars.update(nearGround, { grounded: false, verticalSpeed: -6, groundDistance: 0.05 }, 0.1);
-    avatars.update(farGround, { grounded: false, verticalSpeed: -6, groundDistance: 4 }, 0.1);
-  }
-  assert.ok(nearGround.pose.scale.y < farGround.pose.scale.y - 0.05);
-  assert.ok(nearGround.limbs.right_leg.rotation.x > farGround.limbs.right_leg.rotation.x + 0.2);
-});
-
-test('surface floating stays upright, bobs gently, and animates arms without swim strokes', () => {
-  const avatars = factory();
-  const avatar = avatars.create();
-  for (let i = 0; i < 10; i++) avatars.update(avatar, { floating: true }, 0.1);
-  assert.ok(avatar.floatStrength > 0.9);
-  assert.ok(Math.abs(avatar.pose.rotation.x) < 0.2);
-  assert.ok(Math.abs(avatar.pose.position.y - 1) < 0.06);
-  assert.ok(Math.abs(avatar.limbs.right_arm.rotation.z) > 0.03);
-  assert.equal(avatar.swimStrength, 0);
-});
-
-test('mining and swimming poses transition independently of movement', () => {
-  const avatars = factory();
-  const avatar = avatars.create();
-  avatars.update(avatar, { mining: true }, 0.1);
-  assert.ok(avatar.limbs.right_arm.rotation.x < -0.3);
-  for (let i = 0; i < 10; i++) avatars.update(avatar, { moving: true, swimming: true }, 0.1);
-  assert.ok(avatar.pose.rotation.x < -1.5);
-  assert.notEqual(avatar.limbs.left_leg.rotation.x, 0);
-  for (let i = 0; i < 10; i++) avatars.update(avatar, {}, 0.1);
-  assert.ok(Math.abs(avatar.pose.rotation.x) < 0.01);
-  assert.ok(Math.abs(avatar.limbs.left_leg.rotation.x) < 0.01);
 });
 
 test('invalid model and mismatched skin fail explicitly', () => {

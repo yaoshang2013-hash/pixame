@@ -3,11 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const vm = require('node:vm');
 const {spawnSync} = require('node:child_process');
-const THREE = require('three');
 const format = require('../pixanim.js');
-const factory = require('../player-avatar.js');
 const model = require('../player.json');
 
 function animation() {
@@ -17,33 +14,6 @@ function animation() {
     }}
   }};
 }
-
-test('default animation loads without a query and can be overridden or disabled', async () => {
-  const game = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
-  const start = game.indexOf('        async function loadCustomPlayerAnimations()');
-  const end = game.indexOf('\n        Promise.all([', start);
-  assert.ok(start !== -1 && end !== -1);
-  const requests = [];
-  const context = vm.createContext({
-    URLSearchParams, location: {search: '?room=lobby1'},
-    fetch: async url => {
-      requests.push(url);
-      return {ok: true, text: async () => 'encoded'};
-    },
-    PixameAnimation: {decode: text => ({decoded: text})}
-  });
-  vm.runInContext(game.slice(start, end), context);
-  assert.deepEqual(await context.loadCustomPlayerAnimations(), {decoded: 'encoded'});
-  assert.equal(requests.pop(), '/player_handed_v3.pixanim');
-  context.location.search = '?animation=walk.pixanim';
-  await context.loadCustomPlayerAnimations();
-  assert.equal(requests.pop(), '/walk.pixanim');
-  context.location.search = '?animation=none';
-  assert.equal(await context.loadCustomPlayerAnimations(), null);
-  assert.equal(requests.length, 0);
-  context.location.search = '?animation=../bad.pixanim';
-  await assert.rejects(context.loadCustomPlayerAnimations(), /filename/);
-});
 
 test('default package contains the requested movement clips and skips falling', () => {
   const source = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'default_player.animation.json'), 'utf8'));
@@ -70,44 +40,6 @@ test('default package contains the requested movement clips and skips falling', 
         });
       }
     }
-  }
-});
-
-test('rotated walking moves opposite limb pivots through the rotated original trajectory', () => {
-  const source = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'default_player.animation.json'), 'utf8'));
-  const original = format.decode(format.encode(format.prepareForGame(source).source));
-  const rotated = format.decode(fs.readFileSync(path.join(__dirname, '..', 'player_handed_v3.pixanim'), 'utf8'));
-  const texture = {image: {width: 64, height: 64}};
-  const first = factory(THREE, model, texture, original);
-  const second = factory(THREE, model, texture, rotated);
-  const a = first.create(), b = second.create();
-  for (let frame = 0; frame < 8; frame++) {
-    first.update(a, {grounded: true, moving: true, forwardMove: 1}, 0.05);
-    second.update(b, {grounded: true, moving: true, forwardMove: 1}, 0.05);
-    if (frame < 3) continue;
-    a.root.updateMatrixWorld(true);
-    b.root.updateMatrixWorld(true);
-    for (const [left, right] of [['left_arm', 'right_arm'], ['left_leg', 'right_leg'],
-      ['right_arm', 'left_arm'], ['right_leg', 'left_leg']]) {
-      const originalPosition = a.limbs[left].getWorldPosition(new THREE.Vector3());
-      const rotatedPosition = b.limbs[right].getWorldPosition(new THREE.Vector3());
-      originalPosition.set(-originalPosition.x, originalPosition.y, -originalPosition.z);
-      assert.ok(rotatedPosition.distanceTo(originalPosition) < 1e-8, `${left} frame ${frame}`);
-    }
-  }
-});
-
-test('default hand mining plays the selected mine clip for either hand', () => {
-  const clips = format.decode(fs.readFileSync(path.join(__dirname, '..', 'player_handed_v3.pixanim'), 'utf8'));
-  const avatars = factory(THREE, model, {image: {width: 64, height: 64}}, clips);
-  for (const hand of ['left', 'right']) {
-    const avatar = avatars.create();
-    for (let i = 0; i < 4; i++) {
-      avatars.update(avatar, {grounded: true, mining: true, animationAction: `mine_${hand}`}, 0.1);
-    }
-    assert.equal(avatar.customAnimationAction, `mine_${hand}`);
-    const expected = format.sample(clips[`mine_${hand}`].channels[`${hand}_arm`], 0.3)[0] * Math.PI / 180;
-    assert.ok(Math.abs(avatar.limbs[`${hand}_arm`].rotation.x - expected) < 1e-8);
   }
 });
 
@@ -179,26 +111,6 @@ test('game preparation maps action aliases and reports discarded Blockbench chan
   assert.deepEqual(format.sample(clips.jump.positions.root, 0), [0, 1, 0]);
 });
 
-test('translation and scale tracks use model units and reset after an animation ends', () => {
-  const source = animation();
-  source.animations['animation.player.walk'].bones.right_arm.position = [0, -2, 4];
-  source.animations['animation.player.walk'].bones.right_arm.scale = [1, 1.2, 1];
-  source.animations['animation.player.walk'].bones.waist = {position: [0, 1, 0]};
-  const avatars = factory(THREE, model, {image: {width: 64, height: 64}}, format.decode(format.encode(source)));
-  const avatar = avatars.create();
-  const rest = avatar.animationRest.right_arm.position;
-  for (let i = 0; i < 3; i++) avatars.update(avatar, {moving: true, grounded: true}, 0.1);
-  assert.ok(Math.abs(avatar.limbs.right_arm.position.y - rest[1] + 2 / 16) < 1e-10);
-  assert.ok(Math.abs(avatar.limbs.right_arm.position.z - rest[2] - 4 / 16) < 1e-10);
-  assert.equal(avatar.limbs.right_arm.scale.y, 1.2);
-  assert.equal(avatar.limbs.right_arm.parent, avatar.limbs.body);
-  assert.equal(avatar.limbs.body.parent, avatar.animationWaist);
-  assert.equal(avatar.limbs.right_leg.parent, avatar.animationRoot);
-  avatars.update(avatar, {grounded: true}, 0.1);
-  assert.deepEqual(avatar.limbs.right_arm.position.toArray(), rest);
-  assert.equal(avatar.limbs.right_arm.scale.y, 1);
-});
-
 test('Catmull-Rom tracks interpolate smoothly between authored keyframes', () => {
   const source = animation();
   source.animations['animation.player.walk'].bones.right_arm.rotation = {
@@ -239,138 +151,4 @@ test('converter creates a usable file and refuses to overwrite an existing one',
   const invalid = spawnSync(process.execPath, [command, input, path.join(directory, 'bad name.pixanim')], {encoding: 'utf8'});
   assert.equal(invalid.status, 1);
   assert.match(invalid.stderr, /filename/i);
-});
-
-test('custom clips play for their mode while mining retains built-in actions', () => {
-  const clips = format.decode(format.encode(animation()));
-  const avatars = factory(THREE, model, {image: {width: 64, height: 64}}, clips);
-  const avatar = avatars.create();
-  const walking = {moving: true, forwardMove: 1, grounded: true};
-  for (let i = 0; i < 6; i++) avatars.update(avatar, walking, 0.1);
-  assert.ok(Math.abs(avatar.limbs.right_arm.rotation.x - Math.PI / 2) < 0.001);
-  for (let i = 0; i < 6; i++) avatars.update(avatar, {...walking, mining: true}, 0.1);
-  assert.equal(avatar.customAnimationMode, null);
-  assert.notEqual(avatar.limbs.right_arm.rotation.x, Math.PI / 2);
-  for (let i = 0; i < 6; i++) avatars.update(avatar, {...walking, wallContact: 'near', wallLevel: 'upper', wallFront: true}, 0.1);
-  assert.equal(avatar.customAnimationMode, 'walk');
-  assert.ok(Math.abs(avatar.limbs.right_arm.rotation.x - Math.PI / 2) < 0.001);
-  avatars.update(avatar, {grounded: true}, 0.1);
-  assert.equal(avatar.mode, 'idle');
-  assert.equal(avatar.customAnimationMode, null);
-});
-
-test('mining action clips animate the third-person arm and crouching can use sneaking', () => {
-  const source = animation();
-  source.animations['animation.player.fist_mine'] = {
-    loop: true, animation_length: 1, bones: {
-      right_arm: {rotation: {'0.0': [0, 0, 0], '0.5': [60, 0, 0], '1.0': [0, 0, 0]}}
-    }
-  };
-  source.animations['animation.player.sneaking'] = {
-    animation_length: 1, bones: {right_arm: {rotation: [35, 0, 0]}}
-  };
-  const clips = format.decode(format.encode(source));
-  const avatars = factory(THREE, model, {image: {width: 64, height: 64}}, clips);
-  const mining = avatars.create();
-  for (let i = 0; i < 6; i++) {
-    avatars.update(mining, {
-      moving: true, forwardMove: 1, grounded: true, mining: true, animationAction: 'fist_mine'
-    }, 0.1);
-  }
-  assert.equal(mining.customAnimationMode, null);
-  assert.equal(mining.customAnimationAction, 'fist_mine');
-  assert.equal(mining.customAnimationRightArm, true);
-  assert.ok(Math.abs(mining.limbs.right_arm.rotation.x - Math.PI / 3) < 0.001);
-
-  const crouching = avatars.create();
-  avatars.update(crouching, {grounded: true, crouching: true, animationAction: 'sneaking'}, 0.1);
-  assert.equal(crouching.customAnimationAction, 'sneaking');
-  assert.equal(crouching.customAnimationRightArm, true);
-});
-
-test('landing actions play once when the avatar returns to the ground', () => {
-  const source = animation();
-  source.animations['animation.player.fall_on_ground'] = {
-    animation_length: 0.3, bones: {right_arm: {rotation: [70, 0, 0]}}
-  };
-  const clips = format.decode(format.encode(source));
-  const avatars = factory(THREE, model, {image: {width: 64, height: 64}}, clips);
-  const avatar = avatars.create();
-  avatars.update(avatar, {grounded: false, verticalSpeed: -1}, 0.1);
-  avatars.update(avatar, {grounded: true}, 0.1);
-  assert.equal(avatar.customAnimationAction, 'fall_on_ground');
-  assert.equal(avatar.customAnimationRightArm, true);
-  for (let i = 0; i < 3; i++) avatars.update(avatar, {grounded: true}, 0.1);
-  assert.equal(avatar.pendingCustomAction, null);
-});
-
-test('jump continues through its apex and descent, then lands even while holding an item', () => {
-  const source = animation();
-  for (const name of ['jump', 'jump-landing', 'fall', 'hold_torch_right']) {
-    source.animations[`animation.player.${name}`] = {
-      animation_length: 0.3, bones: {right_arm: {rotation: [30, 0, 0]}}
-    };
-  }
-  const avatars = factory(THREE, model, {image: {width: 64, height: 64}}, format.decode(format.encode(source)));
-  const avatar = avatars.create();
-  avatars.update(avatar, {grounded: true}, 0.1);
-  for (const speed of [3, 0, -3]) {
-    avatars.update(avatar, {grounded: false, verticalSpeed: speed}, 0.1);
-    assert.equal(avatar.customAnimationMode, 'jump');
-  }
-  assert.ok(Math.abs(avatar.customAnimationTime - 0.3) < 1e-8);
-  avatars.update(avatar, {grounded: true, animationAction: 'hold_torch_right'}, 0.1);
-  assert.equal(avatar.customAnimationAction, 'jump-landing');
-  for (let i = 0; i < 3; i++) avatars.update(avatar, {grounded: true, animationAction: 'hold_torch_right'}, 0.1);
-  assert.equal(avatar.customAnimationAction, 'hold_torch_right');
-
-  const ledge = avatars.create();
-  avatars.update(ledge, {grounded: false, verticalSpeed: -2}, 0.1);
-  assert.equal(ledge.customAnimationMode, null);
-  avatars.update(ledge, {grounded: true, animationAction: 'missing_action'}, 0.1);
-  assert.equal(ledge.customAnimationAction, 'jump-landing');
-});
-
-test('turning uses step clips and lateral movement uses sidestep clips', () => {
-  const source = animation();
-  for (const name of ['step_left', 'step_right', 'sidestep_left', 'sidestep_right']) {
-    source.animations[`animation.player.${name}`] = {
-      animation_length: 0.3, bones: {right_leg: {rotation: [30, 0, 0]}}
-    };
-  }
-  const avatars = factory(THREE, model, {image: {width: 64, height: 64}}, format.decode(format.encode(source)));
-  const avatar = avatars.create();
-  avatars.update(avatar, {grounded: true, facingYaw: 0}, 0.1);
-  avatars.update(avatar, {grounded: true, facingYaw: -0.1}, 0.1);
-  assert.equal(avatar.customAnimationMode, 'step_right');
-  avatars.update(avatar, {grounded: true, facingYaw: -0.1}, 0.1);
-  assert.equal(avatar.customAnimationMode, 'step_right');
-  avatars.update(avatar, {grounded: true, facingYaw: 0}, 0.1);
-  assert.equal(avatar.customAnimationMode, 'step_left');
-  for (let i = 0; i < 3; i++) avatars.update(avatar, {grounded: true, facingYaw: 0}, 0.1);
-  assert.equal(avatar.customAnimationMode, null);
-  for (const [strafe, name] of [[-1, 'sidestep_left'], [1, 'sidestep_right']]) {
-    avatars.update(avatar, {grounded: true, moving: true, forwardMove: 0, strafeMove: strafe}, 0.1);
-    assert.equal(avatar.customAnimationMode, name);
-  }
-  avatars.update(avatar, {grounded: true, moving: true, forwardMove: 1, strafeMove: 1}, 0.1);
-  assert.equal(avatar.customAnimationMode, 'walk');
-  avatars.update(avatar, {grounded: false, moving: true, strafeMove: 1, verticalSpeed: -1}, 0.1);
-  assert.equal(avatar.customAnimationMode, null);
-});
-
-test('custom model keeps its skin orientation and head aims in world space', () => {
-  const avatars = factory(THREE, model, {image: {width: 64, height: 64}}, format.decode(format.encode(animation())));
-  const avatar = avatars.create();
-  const skin = avatar.limbs.head.children[0].material.map;
-  assert.equal(avatar.animationRoot.parent, avatar.pose);
-  avatars.setFacingYaw(avatar, 0.4);
-  const aim = new THREE.Vector3(-0.2, 0.3, -1).normalize();
-  avatars.update(avatar, {grounded: true, aimDirection: aim}, 0.1);
-  avatar.root.updateMatrixWorld(true);
-  const direction = new THREE.Vector3(0, 0, -1).applyQuaternion(
-    avatar.limbs.head.getWorldQuaternion(new THREE.Quaternion())
-  );
-  assert.ok(direction.dot(aim) > 0.999);
-  assert.equal(avatar.limbs.head.children[0].material.map, skin);
 });

@@ -473,6 +473,33 @@ function loadWorldEdits(worldSavePath, strict = false) {
   }
 }
 
+function loadTribes(filePath) {
+  if (!fs.existsSync(filePath)) return [];
+  const saved = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  const uuid = /^[a-f0-9-]{36}$/i;
+  const members = new Set();
+  const ids = new Set();
+  const names = new Set();
+  if (!saved || saved.version !== 1 || !Array.isArray(saved.tribes) ||
+      !saved.tribes.every(tribe => {
+        if (!tribe || typeof tribe.id !== 'string' || !uuid.test(tribe.id) || ids.has(tribe.id) ||
+            typeof tribe.name !== 'string' || !/^[\p{L}\p{N}_-]{1,24}$/u.test(tribe.name) ||
+            names.has(tribe.name.toLowerCase()) || typeof tribe.owner !== 'string' || !uuid.test(tribe.owner) ||
+            !Array.isArray(tribe.members) || !Array.isArray(tribe.invited) ||
+            !tribe.members.includes(tribe.owner) ||
+            !tribe.members.every(id => typeof id === 'string' && uuid.test(id) && !members.has(id) && !!members.add(id)) ||
+            !tribe.invited.every(id => typeof id === 'string' && uuid.test(id)) ||
+            new Set(tribe.invited).size !== tribe.invited.length ||
+            tribe.invited.some(id => tribe.members.includes(id))) return false;
+        ids.add(tribe.id);
+        names.add(tribe.name.toLowerCase());
+        return true;
+      })) {
+    throw new Error(`Invalid tribe data at ${filePath}; refusing to overwrite it.`);
+  }
+  return saved.tribes;
+}
+
 function createRoom(id) {
   const legacy = id === 'legacy';
   const directory = legacy ? saveDirectory : path.join(saveDirectory, 'rooms', id);
@@ -489,6 +516,8 @@ function createRoom(id) {
     id,
     worldSavePath: worldPath,
     furnaceSavePath: furnacePath,
+    tribeSavePath: path.join(directory, 'tribes.json'),
+    tribes: loadTribes(path.join(directory, 'tribes.json')),
     worldEdits: loadWorldEdits(worldPath, !legacy),
     playerProfiles: state ? state.profiles : legacy ? loadJson(playerSavePath, {}) : {},
     furnaces: state ? state.furnaces : {},
@@ -759,6 +788,89 @@ app.post('/api/admin/moderation', requireAdmin, (request, response) => {
     }
   }
   response.json({ ok: true });
+});
+
+function tribeView(room, accountId) {
+  const accountName = id => Object.values(accounts).find(account => account.id === id)?.username || 'Unknown player';
+  const tribe = room.tribes.find(entry => entry.members.includes(accountId));
+  return {
+    tribe: tribe ? {
+      id: tribe.id, name: tribe.name, isLeader: tribe.owner === accountId,
+      members: tribe.members.map(id => ({id, username: accountName(id), isLeader: id === tribe.owner}))
+    } : null,
+    invites: room.tribes.filter(entry => entry.invited.includes(accountId))
+      .map(entry => ({id: entry.id, name: entry.name, leader: accountName(entry.owner)}))
+  };
+}
+
+app.get('/api/tribe', requireAccount, (request, response) => {
+  response.json(tribeView(request.room, request.account.id));
+});
+
+app.post('/api/tribe', requireAccount, (request, response) => {
+  const room = request.room;
+  const accountId = request.account.id;
+  const action = request.body?.action;
+  const tribes = structuredClone(room.tribes);
+  const own = tribes.find(entry => entry.members.includes(accountId));
+  const leaderOnly = () => own && own.owner === accountId;
+  if (action === 'create') {
+    const name = typeof request.body.name === 'string' ? request.body.name.trim() : '';
+    if (own) return response.status(409).json({error: 'You already belong to a tribe in this room.'});
+    if (!/^[\p{L}\p{N}_-]{1,24}$/u.test(name)) {
+      return response.status(400).json({error: 'Tribe names must be 1-24 letters, numbers, underscores or hyphens.'});
+    }
+    if (tribes.some(entry => entry.name.toLowerCase() === name.toLowerCase())) {
+      return response.status(409).json({error: 'That tribe name is already in use.'});
+    }
+    for (const entry of tribes) entry.invited = entry.invited.filter(id => id !== accountId);
+    tribes.push({id: crypto.randomUUID(), name, owner: accountId, members: [accountId], invited: []});
+  } else if (action === 'invite' || action === 'remove') {
+    if (!leaderOnly()) return response.status(403).json({error: 'Only the tribe leader can manage members.'});
+    const name = typeof request.body.username === 'string' ? request.body.username.trim().toLowerCase() : '';
+    const target = action === 'remove'
+      ? Object.values(accounts).find(entry => entry.id === request.body.id)
+      : Object.values(accounts).find(entry => entry.username.toLowerCase() === name);
+    if (!target || target.id === accountId) return response.status(400).json({error: 'Choose another existing player.'});
+    if (action === 'invite') {
+      if (blockedBetween(accountId, target.id)) return response.status(403).json({error: 'That player cannot be invited.'});
+      if (tribes.some(entry => entry.members.includes(target.id))) {
+        return response.status(409).json({error: 'That player already belongs to a tribe in this room.'});
+      }
+      if (own.invited.includes(target.id)) return response.status(409).json({error: 'That player is already invited.'});
+      own.invited.push(target.id);
+    } else {
+      if (!own.members.includes(target.id)) return response.status(404).json({error: 'That player is not a tribe member.'});
+      own.members = own.members.filter(id => id !== target.id);
+    }
+  } else if (action === 'accept' || action === 'decline') {
+    const invited = tribes.find(entry => entry.id === request.body.tribeId && entry.invited.includes(accountId));
+    if (!invited) return response.status(404).json({error: 'Invitation not found.'});
+    if (action === 'accept') {
+      if (own) return response.status(409).json({error: 'You already belong to a tribe in this room.'});
+      if (blockedBetween(invited.owner, accountId)) return response.status(403).json({error: 'This invitation is no longer available.'});
+      invited.members.push(accountId);
+      for (const entry of tribes) entry.invited = entry.invited.filter(id => id !== accountId);
+    } else invited.invited = invited.invited.filter(id => id !== accountId);
+  } else if (action === 'leave') {
+    if (!own) return response.status(404).json({error: 'You are not in a tribe.'});
+    if (leaderOnly()) return response.status(403).json({error: 'The leader must disband the tribe instead.'});
+    own.members = own.members.filter(id => id !== accountId);
+  } else if (action === 'disband') {
+    if (!leaderOnly()) return response.status(403).json({error: 'Only the tribe leader can disband the tribe.'});
+    tribes.splice(tribes.indexOf(own), 1);
+  } else {
+    return response.status(400).json({error: 'Invalid tribe action.'});
+  }
+  try {
+    saveJson(room.tribeSavePath, {version: 1, tribes});
+  } catch (error) {
+    console.error('Failed to save tribe data:', error);
+    return response.status(500).json({error: 'Could not save tribe data.'});
+  }
+  room.tribes = tribes;
+  io.to(room.id).emit('tribeChanged');
+  response.json(tribeView(room, accountId));
 });
 
 const smeltDuration = 10000;

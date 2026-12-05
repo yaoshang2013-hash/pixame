@@ -3335,7 +3335,6 @@
 
         let playerAvatar = null;
         let avatarFactory = null;
-        let loadedCustomAnimations = null;
 
         updateTerrainChunks();
         updateSunForPlayer();
@@ -3354,32 +3353,14 @@
         grassOverlayImage.onerror = error => console.error('Failed to load grass side overlay:', error);
         grassOverlayImage.src = '/assets/textures/block/grass_block_side_overlay.png';
 
-        async function loadCustomPlayerAnimations() {
-            const requested = new URLSearchParams(location.search).get('animation');
-            if (requested === 'none') return null;
-            const name = requested === null ? 'player_handed_v3.pixanim' : requested;
-            if (!/^[a-zA-Z0-9_-]+\.pixanim$/.test(name)) {
-                throw new Error('Animation name must be a .pixanim filename');
-            }
-            const response = await fetch(`/${name}`);
-            if (!response.ok) throw new Error(`Animation request failed: ${response.status}`);
-            return PixameAnimation.decode(await response.text());
-        }
-
         Promise.all([
             fetch('/player.json').then(response => {
                 if (!response.ok) throw new Error(`Player model request failed: ${response.status}`);
                 return response.json();
             }),
-            new Promise((resolve, reject) => new THREE.TextureLoader().load('/player_texture.png', resolve, undefined, reject)),
-            loadCustomPlayerAnimations().catch(error => {
-                console.error('Failed to load custom animations:', error);
-                roomMessage.textContent = `Custom animation failed: ${error.message}. Using built-in animations.`;
-                return null;
-            })
-        ]).then(([model, texture, customAnimations]) => {
-            loadedCustomAnimations = customAnimations;
-            avatarFactory = createPlayerAvatarFactory(THREE, model, texture, customAnimations);
+            new Promise((resolve, reject) => new THREE.TextureLoader().load('/player_texture.png', resolve, undefined, reject))
+        ]).then(([model, texture]) => {
+            avatarFactory = createPlayerAvatarFactory(THREE, model, texture);
             playerAvatar = avatarFactory.create();
             scene.add(playerAvatar.root);
             for (const hand of ['right', 'left']) {
@@ -4697,7 +4678,7 @@
                 horizontalSpeed: Number.isFinite(playerData.horizontalSpeed) ? playerData.horizontalSpeed : null,
                 sprinting: !!playerData.sprinting,
                 mining: !!playerData.mining,
-                animationAction: typeof playerData.animationAction === 'string' ? playerData.animationAction : null,
+                hand: playerData.hand === 'left' ? 'left' : 'right',
                 crouching: !!playerData.crouching,
                 swimming: !!playerData.swimming,
                 floating: !!playerData.floating,
@@ -4821,9 +4802,9 @@
         const keybindingsList = document.getElementById('keybindings-list');
         const mobileJoystick = document.getElementById('mobile-joystick');
         const mobileKnob = document.getElementById('mobile-joystick-knob');
-        const mobileSprint = document.getElementById('mobile-sprint');
         const mobileShoulderToggle = document.getElementById('mobile-shoulder-toggle');
         let joystickPointer = null;
+        const joystick = {x: 0, y: 0, centerX: 0, centerY: 0, radius: 1};
         let lookPointer = null;
         let pendingKeybinding = null;
 
@@ -4875,6 +4856,8 @@
 
         function resetMobileInput() {
             joystickPointer = null;
+            joystick.x = joystick.y = 0;
+            mobileJoystick.hidden = true;
             lookPointer = null;
             move.forward = move.back = move.left = move.right = false;
             move.sprint = move.crouch = move.jump = move.flyUp = move.flyDown = false;
@@ -4882,7 +4865,6 @@
             lastSprintDirection = null;
             wasSprintingOnGround = false;
             mobileKnob.style.transform = '';
-            mobileSprint.setAttribute('aria-pressed', 'false');
             miningActive = false;
             miningElapsed = 0;
             miningTargetKey = null;
@@ -5153,41 +5135,37 @@
         document.addEventListener('gesturechange', suppressGameplayZoom, {passive: false});
 
         function updateMobileJoystick(event) {
-            const rect = mobileJoystick.getBoundingClientRect();
-            const dx = event.clientX - (rect.left + rect.width / 2);
-            const dy = event.clientY - (rect.top + rect.height / 2);
-            const radius = rect.width * 0.32;
+            const dx = event.clientX - joystick.centerX;
+            const dy = event.clientY - joystick.centerY;
+            const radius = joystick.radius;
             const distance = Math.hypot(dx, dy);
             const scale = distance > radius ? radius / distance : 1;
             mobileKnob.style.transform = `translate(${dx * scale}px, ${dy * scale}px)`;
-            move.left = dx < -radius * 0.25;
-            move.right = dx > radius * 0.25;
-            move.forward = dy < -radius * 0.25;
-            move.back = dy > radius * 0.25;
+            joystick.x = dx * scale / radius;
+            joystick.y = dy * scale / radius;
+            if (distance < radius * 0.05) joystick.x = joystick.y = 0;
+            move.sprint = Math.hypot(joystick.x, joystick.y) >= 0.8;
         }
-        mobileJoystick.addEventListener('pointerdown', event => {
-            if (!canUseMobileControls() || joystickPointer !== null) return;
-            event.preventDefault();
+        function startMobileJoystick(event) {
             joystickPointer = event.pointerId;
-            mobileJoystick.setPointerCapture(event.pointerId);
+            joystick.centerX = event.clientX;
+            joystick.centerY = event.clientY;
+            mobileJoystick.style.left = `${event.clientX}px`;
+            mobileJoystick.style.top = `${event.clientY}px`;
+            mobileJoystick.hidden = false;
+            joystick.radius = mobileJoystick.getBoundingClientRect().width * 0.32;
             updateMobileJoystick(event);
-        });
-        mobileJoystick.addEventListener('pointermove', event => {
-            if (event.pointerId === joystickPointer) updateMobileJoystick(event);
-        });
+        }
         function releaseJoystick(event) {
             if (event.pointerId !== joystickPointer) return;
             joystickPointer = null;
+            joystick.x = joystick.y = 0;
+            mobileJoystick.hidden = true;
             mobileKnob.style.transform = '';
-            move.forward = move.back = move.left = move.right = false;
+            move.sprint = false;
+            sprintBrake = null;
+            wasSprintingOnGround = false;
         }
-        mobileJoystick.addEventListener('pointerup', releaseJoystick);
-        mobileJoystick.addEventListener('pointercancel', releaseJoystick);
-        mobileSprint.addEventListener('click', () => {
-            if (!canUseMobileControls()) return;
-            move.sprint = !move.sprint;
-            mobileSprint.setAttribute('aria-pressed', String(move.sprint));
-        });
 
         function jump() {
             move.jump = true;
@@ -5261,12 +5239,6 @@
         let heldItemAction = 'mine';
         let heldItemWalkPhase = 0;
         let heldItemWalkAmount = 0;
-        let heldItemSwimPhase = 0;
-        let heldItemSwimAmount = 0;
-        let heldItemAirAmount = 0;
-        let heldItemLanding = 0;
-        let heldItemWasGrounded = true;
-        let heldItemPreviousVerticalSpeed = 0;
 
         function startHeldItemSwing(action = 'mine') {
             const duration = heldItemAction === 'place' ? heldItemPlaceDuration : heldItemSwingDuration;
@@ -5276,41 +5248,13 @@
             }
         }
 
-        function getCustomAnimationAction(selectedType, hand = 'right', clips = null) {
-            if (miningActive) {
-                const isAxe = selectedType === 'wooden_axe' || selectedType === 'stone_axe';
-                const namedAction = `${isAxe ? 'axe_mining' : 'mine'}_${hand}`;
-                if (clips && clips[namedAction]) return namedAction;
-                if (isAxe) return 'axe_chopping';
-                if (selectedType === 'wooden_pickaxe' || selectedType === 'stone_pickaxe') return 'pickaxe_mining';
-                return 'fist_mine';
-            }
-            if (crouching) return 'sneaking';
-            if (selectedType === 'torch') return `hold_torch_${hand}`;
-            return null;
-        }
-
-        function updateHeldItemAnimation(dt, horizontalDistance, canAnimate, swimming, floating, customArmRotation = null, hand = 'right') {
+        function updateHeldItemAnimation(dt, horizontalDistance, canAnimate, hand = 'right') {
             const side = hand === 'left' ? -1 : 1;
             const walking = canAnimate && grounded && horizontalDistance > 0.00001;
             if (walking) {
                 heldItemWalkPhase += dt * (crouching ? 5 : move.sprint ? 12.5 : 8.5);
             }
             heldItemWalkAmount += ((walking ? 1 : 0) - heldItemWalkAmount) * (1 - Math.exp(-12 * dt));
-            const inWater = canAnimate && (swimming || floating);
-            if (inWater) {
-                heldItemSwimPhase += dt * (swimming ? 6.5 : horizontalDistance > 0.00001 ? 4.5 : 1.4);
-            }
-            heldItemSwimAmount += ((inWater ? 1 : 0) - heldItemSwimAmount) * (1 - Math.exp(-8 * dt));
-            const airTarget = canAnimate && !grounded && !inWater && !flying
-                ? Math.max(-1, Math.min(1, velocityY / jumpSpeed)) : 0;
-            heldItemAirAmount += (airTarget - heldItemAirAmount) * (1 - Math.exp(-10 * dt));
-            if (canAnimate && grounded && !heldItemWasGrounded && !inWater && !flying) {
-                heldItemLanding = Math.min(1, Math.abs(heldItemPreviousVerticalSpeed) / jumpSpeed);
-            }
-            heldItemLanding *= Math.exp(-12 * dt);
-            heldItemWasGrounded = canAnimate ? grounded || inWater || flying : true;
-            heldItemPreviousVerticalSpeed = canAnimate ? velocityY : 0;
             let duration = heldItemAction === 'place' ? heldItemPlaceDuration : heldItemSwingDuration;
             if (!canAnimate) heldItemSwingElapsed = duration;
             else if (miningActive && heldItemSwingElapsed >= duration) {
@@ -5324,34 +5268,26 @@
             const place = heldItemAction === 'place' ? action : 0;
             heldItemSwingElapsed = Math.min(duration, heldItemSwingElapsed + dt);
             const bob = Math.sin(heldItemWalkPhase) * heldItemWalkAmount * 0.7;
-            const stroke = Math.sin(heldItemSwimPhase) * heldItemSwimAmount;
             const fovScale = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-            const itemDepth = 0.82 + swing * 0.035 + place * 0.06 + stroke * 0.025;
+            const itemDepth = 0.82 + swing * 0.12 + place * 0.06;
             const itemHalfWidth = itemDepth * fovScale * camera.aspect;
             const baseX = Math.max(0, Math.min(0.36, itemHalfWidth - 0.155));
             heldItemModel.position.set(
-                side * (baseX + bob * 0.012 - swing * 0.075 - place * 0.025 + stroke * 0.025),
-                -0.3 + Math.abs(bob) * 0.012 - swing * 0.045 - place * 0.025 +
-                    stroke * 0.025 + heldItemAirAmount * 0.035 - heldItemLanding * 0.05,
+                side * (baseX + bob * 0.012 - swing * 0.075 - place * 0.025),
+                -0.3 + Math.abs(bob) * 0.012 - swing * 0.045 - place * 0.025,
                 -itemDepth
             );
             heldItemModel.rotation.set(
-                -0.2 - swing * 0.55 + place * 0.18 + stroke * 0.12 - heldItemAirAmount * 0.15 + heldItemLanding * 0.2,
-                side * (-0.7 + bob * 0.035 + swing * 0.16 + place * 0.06 + stroke * 0.07),
-                side * (1.35 + bob * 0.04 - swing * 0.35 + place * 0.12 + stroke * 0.08)
+                -0.2 - swing * 0.55 + place * 0.18,
+                side * (-0.7 + bob * 0.035 + swing * 0.16 + place * 0.06),
+                side * (1.35 + bob * 0.04 - swing * 0.35 + place * 0.12)
             );
             if (heldItemArm) {
-                const armSwing = customArmRotation ? 0 : swing;
                 heldItemArm.rotation.set(
-                    0.12 - armSwing * 0.15 + place * 0.08 + stroke * 0.08 - heldItemAirAmount * 0.08 + heldItemLanding * 0.1,
-                    side * (-0.08 + bob * 0.02 + armSwing * 0.12 + stroke * 0.04),
-                    side * (-1.85 - Math.PI / 6 - armSwing * 0.25 + place * 0.08 + stroke * 0.05)
+                    0.12 - swing * 0.15 + place * 0.08,
+                    side * (-0.08 + bob * 0.02 + swing * 0.12),
+                    side * (-1.85 - Math.PI / 6 - swing * 0.25 + place * 0.08)
                 );
-                if (customArmRotation) {
-                    heldItemArm.rotation.x += customArmRotation.x;
-                    heldItemArm.rotation.y += customArmRotation.y;
-                    heldItemArm.rotation.z += customArmRotation.z;
-                }
                 firstPersonHandOffset.set(0, -10 / 16, 0)
                     .applyEuler(heldItemArm.rotation)
                     .multiplyScalar(firstPersonArmScale);
@@ -5639,7 +5575,16 @@
         });
 
         renderer.domElement.addEventListener('pointerdown', event => {
-            if (event.pointerType !== 'touch' || !canUseMobileControls() || lookPointer !== null) return;
+            if (event.pointerType !== 'touch' || !canUseMobileControls()) return;
+            const rect = renderer.domElement.getBoundingClientRect();
+            if (event.clientX < rect.left + rect.width / 2) {
+                if (joystickPointer !== null) return;
+                event.preventDefault();
+                startMobileJoystick(event);
+                renderer.domElement.setPointerCapture(event.pointerId);
+                return;
+            }
+            if (lookPointer !== null) return;
             event.preventDefault();
             lookPointer = event.pointerId;
             look.lastX = event.clientX;
@@ -5647,18 +5592,28 @@
             renderer.domElement.setPointerCapture(event.pointerId);
         });
         renderer.domElement.addEventListener('pointermove', event => {
+            if (event.pointerId === joystickPointer) {
+                updateMobileJoystick(event);
+                return;
+            }
             if (event.pointerId !== lookPointer) return;
-            look.yaw -= (event.clientX - look.lastX) * 0.004 * gameSettings.cameraSensitivity;
-            look.pitch -= (event.clientY - look.lastY) * 0.004 * gameSettings.cameraSensitivity;
+            look.yaw -= (event.clientX - look.lastX) * 0.006 * gameSettings.cameraSensitivity;
+            look.pitch -= (event.clientY - look.lastY) * 0.006 * gameSettings.cameraSensitivity;
             look.lastX = event.clientX;
             look.lastY = event.clientY;
             updateCameraRotation();
         });
         renderer.domElement.addEventListener('pointerup', event => {
             if (event.pointerId === lookPointer) lookPointer = null;
+            releaseJoystick(event);
         });
         renderer.domElement.addEventListener('pointercancel', event => {
             if (event.pointerId === lookPointer) lookPointer = null;
+            releaseJoystick(event);
+        });
+        renderer.domElement.addEventListener('lostpointercapture', event => {
+            if (event.pointerId === lookPointer) lookPointer = null;
+            releaseJoystick(event);
         });
 
         document.addEventListener('pointerlockchange', () => {
@@ -5771,13 +5726,12 @@
             const moveDir = new THREE.Vector3();
             const previousX = camera.position.x;
             const previousZ = camera.position.z;
-            if (move.forward) moveDir.add(forward);
-            if (move.back) moveDir.sub(forward);
-            if (move.left) moveDir.sub(right);
-            if (move.right) moveDir.add(right);
+            let forwardMove = Number(move.forward) - Number(move.back) - joystick.y;
+            let strafeMove = Number(move.right) - Number(move.left) + joystick.x;
+            const inputMagnitude = Math.min(1, Math.hypot(forwardMove, strafeMove));
+            moveDir.addScaledVector(forward, forwardMove);
+            moveDir.addScaledVector(right, strafeMove);
             const isMoving = moveDir.lengthSq() > 0;
-            let forwardMove = Number(move.forward) - Number(move.back);
-            let strafeMove = Number(move.right) - Number(move.left);
             const avatarYaw = updateAvatarFacing(dt, moveDir);
             if (usesMovementFacing() && isMoving) {
                 const direction = moveDir.clone().normalize();
@@ -5811,8 +5765,8 @@
                 sprintBrake = {x: lastSprintDirection.x, z: lastSprintDirection.z, elapsed: 0};
             }
             if (isMoving) {
-                const movementSpeed = speed * (crouching && !inWater ? 0.45 : move.sprint ? 1.55 : 1);
-                moveDir.normalize().multiplyScalar(movementSpeed * (1 - waterImmersion * 0.5) * dt);
+                const movementSpeed = speed * (crouching && !inWater ? 0.45 : joystickPointer !== null ? 1.55 : move.sprint ? 1.55 : 1);
+                moveDir.normalize().multiplyScalar(movementSpeed * inputMagnitude * (1 - waterImmersion * 0.5) * dt);
             } else if (sprintBrake) {
                 const slideDistance = advanceSprintBrake(sprintBrake, dt);
                 moveDir.set(sprintBrake.x * slideDistance, 0, sprintBrake.z * slideDistance);
@@ -5874,26 +5828,17 @@
             lastSprintDirection = wasSprintingOnGround
                 ? {x: (camera.position.x - previousX) / horizontalDistance, z: (camera.position.z - previousZ) / horizontalDistance}
                 : null;
-            const supportEyeY = worldGroundEyeY(camera.position.x, camera.position.z, camera.position.y - playerEyeHeight);
-            const animationAction = getCustomAnimationAction(hotbarItems[selectedHotbarIndex]?.type,
-                gameSettings.dominantHand, loadedCustomAnimations);
             if (playerAvatar) avatarFactory.update(playerAvatar, {
                 moving: animationMoving, horizontalSpeed, forwardMove, strafeMove, mining: miningActive,
-                animationAction, sprinting: move.sprint && !crouching,
+                hand: gameSettings.dominantHand, sprinting: move.sprint && !crouching,
                 crouching,
                 swimming, floating, flying: flying && isPlayerAdmin, grounded, verticalSpeed: velocityY,
                 facingYaw: avatarYaw,
-                groundDistance: Number.isFinite(supportEyeY) ? Math.max(0, camera.position.y - supportEyeY) : null,
                 headHit: headHitTimer > 0, braking, aimDirection: localAimDirection
             }, dt);
             const canAnimateHeldItem = perspectiveModes[perspectiveModeIndex] === 'first' &&
                 authScreen.hidden && !playerInventoryOpen && !workbenchOpen && !furnaceOpen && blockPalette.hidden;
-            const activeArm = gameSettings.dominantHand === 'left' ? 'left_arm' : 'right_arm';
-            const hasCustomArm = playerAvatar && (activeArm === 'left_arm'
-                ? playerAvatar.customAnimationLeftArm : playerAvatar.customAnimationRightArm);
-            const customArmRotation = hasCustomArm ? playerAvatar.limbs[activeArm].rotation : null;
-            updateHeldItemAnimation(dt, horizontalDistance, canAnimateHeldItem, swimming, floating,
-                customArmRotation, gameSettings.dominantHand);
+            updateHeldItemAnimation(dt, horizontalDistance, canAnimateHeldItem, gameSettings.dominantHand);
 
             if (socket.connected) socket.emit('move', {
                 x: camera.position.x,
@@ -5907,7 +5852,7 @@
                 sprinting: move.sprint && !crouching,
                 crouching,
                 mining: miningActive,
-                animationAction,
+                hand: gameSettings.dominantHand,
                 swimming,
                 floating,
                 flying: flying && isPlayerAdmin,

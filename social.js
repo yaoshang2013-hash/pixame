@@ -9,6 +9,10 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
     const friendsPanel = document.getElementById('friends-panel');
     const friendsList = document.getElementById('friends-list');
     const friendsMessage = document.getElementById('friends-message');
+    const tribePanel = document.getElementById('tribe-panel');
+    const tribeMessage = document.getElementById('tribe-message');
+    const tribeButton = document.getElementById('chat-tribe');
+    tribeButton.hidden = !currentRoom;
     const privatePanel = document.getElementById('private-panel');
     const privateLog = document.getElementById('private-log');
     const privateInput = document.getElementById('private-input');
@@ -22,6 +26,7 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
     let privatePending = [];
     let socialGeneration = 0;
     let friendsRequest = 0;
+    let tribeRequest = 0;
     const privateSeen = new Set();
     function addChatLine(text) {
         const line = document.createElement('div');
@@ -53,6 +58,7 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
         chatLog.hidden = false;
         chatForm.hidden = false;
         friendsPanel.hidden = true;
+        tribePanel.hidden = true;
         chatInput.focus();
     }
     function closeChat() {
@@ -61,6 +67,7 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
         socialPanel.classList.remove('social-page-open');
         chatForm.hidden = true;
         friendsPanel.hidden = true;
+        tribePanel.hidden = true;
         chatLog.hidden = false;
     }
     document.getElementById('chat-open').addEventListener('click', openChat);
@@ -70,8 +77,17 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
         chatLog.hidden = true;
         chatForm.hidden = true;
         friendsPanel.hidden = false;
+        tribePanel.hidden = true;
         refreshFriends();
         document.getElementById('friend-username').focus();
+    });
+    tribeButton.addEventListener('click', () => {
+        closePrivate();
+        chatLog.hidden = true;
+        chatForm.hidden = true;
+        friendsPanel.hidden = true;
+        tribePanel.hidden = false;
+        refreshTribe();
     });
     chatForm.addEventListener('submit', event => {
         event.preventDefault();
@@ -185,6 +201,122 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
         });
     }
     socket.on('friendsChanged', () => { if (!friendsPanel.hidden) refreshFriends(); });
+    let tribeBusy = false;
+    async function tribeRequestJson(body) {
+        const response = await fetch('/api/tribe', {
+            method: body ? 'POST' : 'GET',
+            headers: {
+                Authorization: `Bearer ${socket.auth.token}`,
+                'X-Pixame-Room': currentRoom,
+                ...(body ? {'Content-Type': 'application/json'} : {})
+            },
+            ...(body ? {body: JSON.stringify(body)} : {}),
+            cache: 'no-store'
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Tribe request failed.');
+        return data;
+    }
+    async function refreshTribe() {
+        if (!currentRoom || !socket.connected) {
+            tribeMessage.textContent = 'Disconnected from server.';
+            return;
+        }
+        const request = ++tribeRequest;
+        const generation = socialGeneration;
+        try {
+            const data = await tribeRequestJson();
+            if (request === tribeRequest && generation === socialGeneration) renderTribe(data);
+        } catch (error) {
+            console.error('Could not load tribe:', error);
+            if (request === tribeRequest && generation === socialGeneration) tribeMessage.textContent = error.message;
+        }
+    }
+    async function tribeAction(body) {
+        if (tribeBusy) return;
+        if (!socket.connected) { tribeMessage.textContent = 'Disconnected from server.'; return; }
+        tribeBusy = true;
+        ++tribeRequest;
+        const generation = socialGeneration;
+        try {
+            const data = await tribeRequestJson(body);
+            if (generation === socialGeneration) {
+                tribeMessage.textContent = 'Saved.';
+                renderTribe(data);
+            }
+        } catch (error) {
+            console.error('Tribe action failed:', error);
+            if (generation === socialGeneration) {
+                tribeMessage.textContent = `${error.message} Refresh the tribe page to check its current state.`;
+            }
+        } finally {
+            tribeBusy = false;
+            if (generation === socialGeneration && !tribePanel.hidden) refreshTribe();
+        }
+    }
+    function renderTribe(data) {
+        const details = document.getElementById('tribe-details');
+        const invitations = document.getElementById('tribe-invitations');
+        details.replaceChildren();
+        invitations.replaceChildren();
+        const button = (text, action, parent) => {
+            const element = document.createElement('button');
+            element.type = 'button';
+            element.textContent = text;
+            element.addEventListener('click', action);
+            parent.appendChild(element);
+        };
+        const nameForm = (label, action) => {
+            const form = document.createElement('form');
+            const input = document.createElement('input');
+            input.placeholder = label;
+            input.setAttribute('aria-label', label);
+            input.maxLength = 24;
+            input.required = true;
+            form.appendChild(input);
+            button(action === 'create' ? 'CREATE' : 'INVITE', () => form.requestSubmit(), form);
+            form.addEventListener('submit', event => {
+                event.preventDefault();
+                tribeAction(action === 'create' ? {action, name: input.value} : {action, username: input.value});
+            });
+            details.appendChild(form);
+        };
+        if (!data.tribe) {
+            nameForm('Tribe name', 'create');
+        } else {
+            const heading = document.createElement('strong');
+            heading.textContent = `TRIBE: ${data.tribe.name}`;
+            details.appendChild(heading);
+            for (const member of data.tribe.members) {
+                const row = document.createElement('div');
+                row.className = 'friend-row';
+                const name = document.createElement('span');
+                name.textContent = `${member.username}${member.isLeader ? ' (LEADER)' : ''}`;
+                row.appendChild(name);
+                if (data.tribe.isLeader && !member.isLeader) {
+                    button('REMOVE', () => tribeAction({action: 'remove', id: member.id}), row);
+                }
+                details.appendChild(row);
+            }
+            if (data.tribe.isLeader) {
+                nameForm('Player username', 'invite');
+                button('DISBAND', () => {
+                    if (window.confirm('Disband this tribe?')) tribeAction({action: 'disband'});
+                }, details);
+            } else button('LEAVE', () => tribeAction({action: 'leave'}), details);
+        }
+        for (const invite of data.invites) {
+            const row = document.createElement('div');
+            row.className = 'friend-row';
+            const label = document.createElement('span');
+            label.textContent = `${invite.name} — ${invite.leader}`;
+            row.appendChild(label);
+            button('JOIN', () => tribeAction({action: 'accept', tribeId: invite.id}), row);
+            button('DECLINE', () => tribeAction({action: 'decline', tribeId: invite.id}), row);
+            invitations.appendChild(row);
+        }
+    }
+    socket.on('tribeChanged', () => { if (!tribePanel.hidden && !tribeBusy) refreshTribe(); });
     document.getElementById('friend-form').addEventListener('submit', event => {
         event.preventDefault();
         const generation = socialGeneration;
@@ -329,6 +461,7 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
     });
     function reset() {
         socialGeneration++;
+        tribeRequest++;
         closeChat();
         mySocialId = null;
         chatLog.replaceChildren();
@@ -336,6 +469,9 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
         document.getElementById('friend-invites').replaceChildren();
         document.getElementById('friend-search-results').replaceChildren();
         friendsMessage.textContent = '';
+        tribeMessage.textContent = '';
+        document.getElementById('tribe-details').replaceChildren();
+        document.getElementById('tribe-invitations').replaceChildren();
         socialPanel.hidden = true;
     }
     return {openChat, closeChat, isOpen: () => !chatWindow.hidden, reset};
