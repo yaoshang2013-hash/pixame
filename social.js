@@ -37,6 +37,7 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
         if (!canOpen()) return;
         openSocialInput();
         chatWindow.hidden = false;
+        socialPanel.classList.add('social-page-open');
         showNormal();
     }
     function closePrivate() {
@@ -57,6 +58,7 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
     function closeChat() {
         closePrivate();
         chatWindow.hidden = true;
+        socialPanel.classList.remove('social-page-open');
         chatForm.hidden = true;
         friendsPanel.hidden = true;
         chatLog.hidden = false;

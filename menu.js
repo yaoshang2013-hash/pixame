@@ -4,7 +4,8 @@ const storageKey = 'pixame.account-session.v1';
 const menu = document.getElementById('main-menu');
 const options = document.getElementById('account-options');
 const playerLabel = document.getElementById('menu-player');
-const roomSelect = document.getElementById('menu-room');
+const roomInput = document.getElementById('menu-room');
+const availableRooms = document.getElementById('available-rooms');
 const play = document.getElementById('menu-play');
 const login = document.getElementById('menu-login');
 const logout = document.getElementById('menu-logout');
@@ -16,7 +17,8 @@ const switchButton = document.getElementById('auth-switch');
 const username = document.getElementById('auth-username');
 const password = document.getElementById('auth-password');
 const roomPassword = document.getElementById('menu-room-password');
-const numberRoomForm = document.getElementById('number-room-form');
+const roomPasswordRow = document.getElementById('room-password-row');
+const joinRoomForm = document.getElementById('join-room-form');
 const createRoomForm = document.getElementById('create-room-form');
 let session = null;
 let signingUp = false;
@@ -51,15 +53,34 @@ socket.on('moderationAction', ({message: reason}) => {
     message.textContent = reason;
 });
 
-roomSelect.replaceChildren(...window.pixameRooms.map(room => new Option(room.id, room.id)));
 const requestedRoom = new URLSearchParams(location.search).get('room');
-if (window.pixameRooms.some(room => room.id === requestedRoom)) roomSelect.value = requestedRoom;
+if (requestedRoom) roomInput.value = requestedRoom;
 menu.hidden = false;
 options.hidden = true;
+
+function showMenuSection(name) {
+    menu.querySelectorAll('[data-menu-section]').forEach(section => {
+        section.hidden = section.dataset.menuSection !== name;
+    });
+    if (name !== 'play') clearRoomPassword();
+    message.textContent = '';
+}
+
+function clearRoomPassword() {
+    roomPassword.value = '';
+    roomPassword.required = false;
+    roomPasswordRow.hidden = true;
+}
+
+menu.addEventListener('click', event => {
+    const button = event.target.closest('button[data-menu-open]');
+    if (button) showMenuSection(button.dataset.menuOpen);
+});
 
 function showMenu() {
     options.hidden = true;
     menu.hidden = false;
+    showMenuSection('home');
     password.value = '';
     message.textContent = '';
     document.getElementById('social-panel').hidden = !socket.connected;
@@ -67,8 +88,10 @@ function showMenu() {
 
 function renderSession() {
     playerLabel.textContent = session ? `${session.username} (${session.provider === 'guest' ? 'GUEST' : 'SIGNED IN'})` : 'Not connected';
-    play.disabled = !session || busy || !roomSelect.value;
-    numberRoomForm.querySelector('button').disabled = !session || busy;
+    play.disabled = !session || busy;
+    roomInput.disabled = busy;
+    roomPassword.disabled = busy;
+    document.getElementById('create-room-id').disabled = busy;
     createRoomForm.querySelector('button').disabled = !session || busy;
     login.hidden = !!session && session.provider !== 'guest';
     logout.hidden = !session || session.provider === 'guest';
@@ -91,7 +114,11 @@ function saveSession(payload) {
 async function requestJson(url, init) {
     const response = await fetch(url, init);
     const body = await response.json();
-    if (!response.ok) throw new Error(body.error || 'Server request failed.');
+    if (!response.ok) {
+        const error = new Error(body.error || 'Server request failed.');
+        error.code = body.code;
+        throw error;
+    }
     return body;
 }
 
@@ -102,11 +129,9 @@ async function refreshRooms(token) {
             requestJson('/api/rooms/mine', {headers: {Authorization: `Bearer ${token}`}})
         ]);
         if (session?.token !== token) return;
-        const selected = roomSelect.value || requestedRoom;
         const combined = new Map([...publicRooms, ...ownRooms].map(room => [room.id, room]));
-        roomSelect.replaceChildren(...Array.from(combined.values(), room =>
+        availableRooms.replaceChildren(...Array.from(combined.values(), room =>
             new Option(`${room.id}${room.private ? ' (PRIVATE)' : room.requiresPassword ? ' (PASSWORD)' : ''}`, room.id)));
-        if (combined.has(selected)) roomSelect.value = selected;
         renderSession();
     } catch (error) {
         if (session?.token !== token) return;
@@ -124,9 +149,9 @@ async function enterRoom(id, create = false) {
         const room = await requestJson(create ? '/api/rooms/create' : '/api/rooms/join', {
             method: 'POST',
             headers: {'Content-Type': 'application/json', Authorization: `Bearer ${session.token}`},
-            body: JSON.stringify(create ? {id} : {id, password: roomPassword.value})
+            body: JSON.stringify(create ? {id} : roomPasswordRow.hidden ? {id} : {id, password: roomPassword.value})
         });
-        roomPassword.value = '';
+        clearRoomPassword();
         const url = new URL(location.href);
         url.searchParams.set('play', '1');
         url.searchParams.set('room', room.id);
@@ -134,9 +159,14 @@ async function enterRoom(id, create = false) {
     } catch (error) {
         console.error('Could not enter room:', error);
         message.textContent = error.message;
+        if (!create && (error.code === 'ROOM_PASSWORD_REQUIRED' || error.code === 'ROOM_PASSWORD_INCORRECT')) {
+            roomPasswordRow.hidden = false;
+            roomPassword.required = true;
+        }
     } finally {
         busy = false;
         renderSession();
+        if (!roomPasswordRow.hidden) roomPassword.focus();
     }
 }
 
@@ -207,12 +237,10 @@ login.addEventListener('click', () => {
     }
 });
 document.getElementById('menu-back').addEventListener('click', showMenu);
-play.addEventListener('click', () => {
-    enterRoom(roomSelect.value);
-});
-numberRoomForm.addEventListener('submit', event => {
+roomInput.addEventListener('input', clearRoomPassword);
+joinRoomForm.addEventListener('submit', event => {
     event.preventDefault();
-    enterRoom(document.getElementById('number-room-id').value);
+    enterRoom(roomInput.value.trim());
 });
 createRoomForm.addEventListener('submit', event => {
     event.preventDefault();

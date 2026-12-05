@@ -125,10 +125,10 @@ app.use(express.static(__dirname));
 
 const treeSpecies = ['spruce', 'jungle', 'acacia', 'cherry', 'birch', 'dark_oak'];
 const treeWoodTypes = new Set(['wood', ...treeSpecies.map(species => `${species}_wood`)]);
-const blockTypes = new Set(['grass', 'short_grass', 'dirt', 'sand', 'snow', 'stone', 'iron_ore', 'wood', 'leaves', 'planks', 'crafting_table', 'furnace',
+const blockTypes = new Set(['grass', 'short_grass', 'dirt', 'sand', 'snow', 'stone', 'iron_ore', 'coal_ore', 'gold_ore', 'diamond_ore', 'wood', 'leaves', 'planks', 'crafting_table', 'furnace',
   'moss_block', 'packed_ice', 'glow_mushroom', 'mushroom_stem', 'relic_stone', 'prism_tile',
   ...treeSpecies.flatMap(species => [`${species}_wood`, `${species}_leaves`]), ...sparkBlockDefinitions.keys()]);
-const itemTypes = new Set([...blockTypes, 'iron_ingot', 'sticks', 'wooden_pickaxe', 'stone_pickaxe', 'wooden_axe', 'stone_axe', 'wooden_sword', 'stone_sword', 'torch']);
+const itemTypes = new Set([...blockTypes, 'iron_ingot', 'gold_ingot', 'coal', 'diamond', 'sticks', 'wooden_pickaxe', 'stone_pickaxe', 'wooden_axe', 'stone_axe', 'wooden_sword', 'stone_sword', 'torch']);
 const accountSavePath = path.join(saveDirectory, 'accounts.json');
 const playerSavePath = path.join(saveDirectory, 'players.json');
 const furnaceSavePath = path.join(saveDirectory, 'furnace-state.json');
@@ -606,12 +606,12 @@ app.post('/api/rooms/join', requireAccount, async (request, response) => {
   if (!entry.active) return response.status(404).json({error: 'Room not found.'});
   if (!roomAccessAllowed(id, request.account, requestToken(request))) {
     if (entry.private || !entry.passwordHash) return response.status(403).json({error: 'This room requires an invitation from its owner.'});
+    const password = request.body?.password;
+    if (typeof password !== 'string' || password.length > 128) return response.status(400).json({error: 'Enter the room password.', code: 'ROOM_PASSWORD_REQUIRED'});
     if (!roomRateLimit(`password:${request.account.id}`, 10, 60000) ||
         !roomRateLimit(`password-ip:${request.ip}`, 30, 60000)) return response.status(429).json({error: 'Please wait before trying another password.'});
-    const password = request.body?.password;
-    if (typeof password !== 'string' || password.length > 128) return response.status(400).json({error: 'Enter the room password.'});
     const actual = await new Promise((resolve, reject) => crypto.scrypt(password, entry.passwordSalt, 64, (error, key) => error ? reject(error) : resolve(key)));
-    if (!crypto.timingSafeEqual(actual, Buffer.from(entry.passwordHash, 'hex'))) return response.status(403).json({error: 'Incorrect room password.'});
+    if (!crypto.timingSafeEqual(actual, Buffer.from(entry.passwordHash, 'hex'))) return response.status(403).json({error: 'Incorrect room password.', code: 'ROOM_PASSWORD_INCORRECT'});
     if (roomRegistry[id] !== entry || getAccountFromRequest(request)?.id !== request.account.id) return response.status(409).json({error: 'Room settings or session changed. Please try again.'});
     const token = requestToken(request);
     if (!roomPasswordGrants.has(token)) roomPasswordGrants.set(token, new Map());
@@ -762,12 +762,13 @@ app.post('/api/admin/moderation', requireAdmin, (request, response) => {
 });
 
 const smeltDuration = 10000;
+const smeltResults = {iron_ore: 'iron_ingot', gold_ore: 'gold_ingot'};
 
 function advanceFurnace(furnace, now) {
   let time = furnace.endAt || now;
   while (true) {
-    const canSmelt = furnace.input && furnace.input.type === 'iron_ore' &&
-      (!furnace.output || furnace.output.count < 99);
+    const result = furnace.input && smeltResults[furnace.input.type];
+    const canSmelt = result && (!furnace.output || furnace.output.type === result && furnace.output.count < 99);
     if (!canSmelt) {
       furnace.endAt = null;
       return;
@@ -781,7 +782,7 @@ function advanceFurnace(furnace, now) {
     time = furnace.endAt;
     if (--furnace.input.count === 0) furnace.input = null;
     if (furnace.output) furnace.output.count++;
-    else furnace.output = { type: 'iron_ingot', count: 1 };
+    else furnace.output = { type: result, count: 1 };
     furnace.endAt = null;
   }
 }
@@ -818,7 +819,7 @@ app.post('/api/furnace', (request, response) => {
         return response.status(400).json({ error: 'Invalid inventory selection.' });
       }
       const source = profile[request.body.container][request.body.index];
-      const allowed = source && (slot === 'input' ? source.type === 'iron_ore' : source.type === 'planks' || treeWoodTypes.has(source.type));
+      const allowed = source && (slot === 'input' ? Object.hasOwn(smeltResults, source.type) : source.type === 'coal' || source.type === 'planks' || treeWoodTypes.has(source.type));
       if (!allowed || furnace[slot] && (furnace[slot].type !== source.type || furnace[slot].count >= 99)) {
         return response.status(400).json({ error: 'Select a compatible item and an available slot.' });
       }

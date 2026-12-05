@@ -31,13 +31,16 @@ password account, the new name is also the username for future sign-ins.
 
 ## Rooms
 
-Choose a room on the main menu and use EXIT ROOM to return there. Their terrain
-seeds, world edits, furnaces, inventory and player position are independent.
+Open START GAME and type a server ID to join; the field suggests public rooms
+and your own or invited lobbies. Use EXIT ROOM to return to the menu. Room
+terrain seeds, world edits, furnaces, inventory and player position are independent.
 Return items from crafting grids before exiting. Room saves are stored under
 `save-data/rooms/`; the previous world and player saves are retained separately.
 
 Enter a positive number (up to 24 digits, without leading zeroes) to join or
-create a numbered public room. CREATE PRIVATE ROOM creates a named room owned
+automatically create a numbered public room, or type the ID of an existing
+public room. Password-protected rooms request their password when needed.
+CREATE LOBBY under START GAME creates a private named room owned
 by the current account; IDs start with a letter and use 3–24 lowercase letters,
 numbers, underscores or hyphens. The owner can change visibility in ROOM
 SETTINGS while inside the room. A public room may have an optional password of
@@ -56,6 +59,16 @@ protect storage. Rooms are loaded on demand, while archived rooms and their
 existing saves are retained. The save directory still needs persistent storage
 or backups; creating rooms does not make an ephemeral host's data permanent.
 
+## Controls and pages
+
+The room options are separate main-menu pages. Settings, inventory, crafting,
+furnaces, the creative palette and chat open over the full screen. Chat's
+general and friends/private views keep their existing messaging behavior.
+On a new default configuration, Tab or E opens the inventory, P changes
+camera, and T or Enter opens chat. Use E or Escape to close the inventory;
+Tab navigates controls while it is open. Existing saved key bindings are
+preserved and can be changed in settings.
+
 ## Relics
 
 Small relic sites generate deterministically in every room, including existing
@@ -63,6 +76,20 @@ worlds, away from spawn. They can appear near older buildings; existing placed
 or removed block coordinates take precedence. Relic Stone and Prism Tiles use
 the current stone texture as their base, with weathered or carved details.
 Mine Relic Stone and arrange four in a 2×2 square to craft four Prism Tiles for building.
+
+## Underground ores
+
+Coal, iron, gold and diamond generate as irregular veins. Gold occurs at
+Y ≤ -8 and diamond at Y ≤ -15; the bottom layer is bedrock. A wooden or stone
+pickaxe yields coal, while gold and diamond require a stone pickaxe. Gold ore
+can be smelted into gold ingots. Coal can fuel a furnace (one item per ore)
+or be combined with a stick to craft four torches. Iron retains its existing
+mining behavior. Mining coal, gold or diamond with an unsuitable tool destroys
+the ore without a drop.
+
+The changed generation also applies to previously visited rooms: unedited
+natural underground blocks may change type, but saved placements and removals
+still take precedence.
 
 ## Custom player animations
 

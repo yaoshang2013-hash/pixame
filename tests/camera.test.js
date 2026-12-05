@@ -15,6 +15,71 @@ const end = source.indexOf("        window.addEventListener('keydown'", start);
 assert.ok(aimStart !== -1 && aimEnd !== -1 && localAimStart !== -1 &&
   localAimEnd !== -1 && start !== -1 && end !== -1);
 
+test('new key defaults do not replace older saved custom bindings', () => {
+  const start = source.indexOf("        const perspectiveModes =");
+  const end = source.indexOf('        const gameSettings = loadGameSettings();', start);
+  assert.ok(start !== -1 && end !== -1);
+  function load(saved) {
+    const context = vm.createContext({
+      console, localStorage: {getItem: () => saved === null ? null : JSON.stringify(saved)}
+    });
+    vm.runInContext(source.slice(start, end), context);
+    return context.loadGameSettings();
+  }
+  const defaults = load(null).keybindings;
+  assert.deepEqual(Array.from(defaults.inventory), ['Tab', 'KeyE']);
+  assert.deepEqual(Array.from(defaults.togglePerspective), ['KeyP']);
+  const older = load({keybindings: {moveForward: ['KeyP'], sprint: ['Tab']}}).keybindings;
+  assert.deepEqual(Array.from(older.moveForward), ['KeyP']);
+  assert.deepEqual(Array.from(older.sprint), ['Tab']);
+  assert.deepEqual(Array.from(older.inventory), ['KeyE']);
+  assert.deepEqual(Array.from(older.togglePerspective), ['KeyV']);
+});
+
+test('new ores require the correct pickaxe and drop the intended item', () => {
+  const start = source.indexOf('        function minedItemType(');
+  const end = source.indexOf('        function performBlockAction(', start);
+  assert.ok(start !== -1 && end !== -1);
+  const context = vm.createContext({});
+  vm.runInContext(source.slice(start, end), context);
+  assert.equal(context.minedItemType('coal_ore', 'wooden_pickaxe'), 'coal');
+  assert.equal(context.minedItemType('coal_ore', undefined), null);
+  for (const type of ['gold_ore', 'diamond_ore']) {
+    assert.equal(context.minedItemType(type, 'wooden_pickaxe'), null);
+    assert.equal(context.minedItemType(type, 'stone_pickaxe'), type === 'gold_ore' ? type : 'diamond');
+  }
+  assert.equal(context.minedItemType('iron_ore', undefined), 'iron_ore');
+});
+
+test('mining a diamond vein respects tool and inventory capacity', () => {
+  const start = source.indexOf('        let furnaceBreakPending = false;');
+  const end = source.indexOf("        renderer.domElement.addEventListener('contextmenu'", start);
+  assert.ok(start !== -1 && end !== -1);
+  const drops = [], edits = [];
+  const context = vm.createContext({
+    hotbarItems: [{type: 'wooden_pickaxe'}], selectedHotbarIndex: 0,
+    worldBottomY: -32, placedBlocks: new Map(), placedColumns: new Map(), removedBlocks: new Set(),
+    blockKey: (x, y, z) => `${x},${y},${z}`, canStoreItem: () => context.hasSpace,
+    hasSpace: true, storeItem: item => drops.push(item), updateHotbar() {}, showItemNotification() {},
+    rebuildTerrainAroundEdit() {}, currentWorldEdit: (x, y, z) => ({x, y, z}),
+    socket: {emit: (...args) => edits.push(args)}
+  });
+  vm.runInContext(source.slice(start, end), context);
+  const ore = x => ({type: 'diamond_ore', x, y: -20, z: 0});
+  context.performBlockAction(0, ore(0));
+  assert.deepEqual(drops, []);
+  assert.ok(context.removedBlocks.has('0,-20,0'));
+  context.hotbarItems[0] = {type: 'stone_pickaxe'};
+  context.hasSpace = false;
+  context.performBlockAction(0, ore(1));
+  assert.equal(context.removedBlocks.has('1,-20,0'), false);
+  context.hasSpace = true;
+  context.performBlockAction(0, ore(1));
+  assert.deepEqual(drops, ['diamond']);
+  assert.ok(context.removedBlocks.has('1,-20,0'));
+  assert.equal(edits.length, 2);
+});
+
 function cameraContext(mode, pitch, yaw, obstructionDistance) {
   const camera = new THREE.PerspectiveCamera();
   camera.position.set(12, 8, -9);

@@ -339,3 +339,237 @@ body.menu-mode #friends-panel { max-height: min(250px, 45vh); }
 @media (max-height: 500px) and (min-width: 761px) {
     .title-screen-brand .title-screen-intro { display: none; }
 }
+
+.menu-home, .menu-subpage { display: grid; gap: 8px; }
+.menu-home[hidden], .menu-subpage[hidden] { display: none; }
+.menu-subpage { gap: 16px; }
+#main-menu .menu-page-link { text-align: left; background: transparent; }
+
+#settings-screen, #player-inventory, #workbench-screen, #furnace-screen, #admin-screen {
+    box-sizing: border-box;
+    align-items: start;
+    overflow-y: auto;
+    padding: clamp(18px, 4vw, 48px);
+    background: #14251e;
+}
+#settings-screen .settings-panel, #player-inventory .inventory-window,
+#workbench-screen .inventory-window, #furnace-screen .inventory-window,
+#admin-screen .auth-card {
+    box-sizing: border-box;
+    width: min(900px, 100%);
+    max-height: none;
+    margin: 0 auto;
+    padding: clamp(18px, 3vw, 32px);
+    background: #1c3328;
+    border: 1px solid #536e59;
+    border-radius: 8px;
+    overflow: visible;
+}
+#settings-screen .settings-header h1, .inventory-window-header { font-size: 20px; }
+#settings-screen #keybindings-list { max-height: none; }
+#block-palette, #block-palette.is-opening {
+    box-sizing: border-box;
+    inset: 0;
+    width: 100%;
+    max-height: none;
+    padding: clamp(18px, 4vw, 48px);
+    transform: none;
+    animation: none;
+    background: #14251e;
+    border: 0;
+    border-radius: 0;
+}
+#block-palette .palette-grid { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }
+#block-palette .spark-block-grid, #block-palette .recipe-list { max-height: none; }
+
+#social-panel.social-page-open {
+    box-sizing: border-box;
+    inset: 0;
+    z-index: 25;
+    display: grid;
+    grid-template-columns: minmax(0, 900px);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    justify-content: center;
+    gap: 12px;
+    width: 100%;
+    padding: clamp(16px, 4vw, 48px);
+    background: #14251e;
+}
+body.menu-mode #social-panel.social-page-open, body.mobile-mode #social-panel.social-page-open { bottom: 0; z-index: 25; }
+#social-panel.social-page-open > .social-controls { display: none; }
+#social-panel.social-page-open #chat-window { display: contents; }
+#social-panel.social-page-open #chat-window > .social-controls { grid-row: 1; }
+#social-panel.social-page-open #chat-log, #social-panel.social-page-open #friends-panel {
+    grid-row: 2;
+    max-height: none;
+    min-height: 0;
+    padding: 14px;
+    overflow-y: auto;
+    pointer-events: auto;
+    background: #1c3328;
+    border: 1px solid #536e59;
+}
+#social-panel.social-page-open #chat-form { grid-row: 3; }
+#social-panel.social-page-open input { font-size: 16px; }
+#social-panel.social-page-open button { min-height: 40px; padding: 8px 14px; }
+#social-panel.social-page-open #chat-log[hidden],
+#social-panel.social-page-open #friends-panel[hidden],
+#social-panel.social-page-open #chat-form[hidden] { display: none; }
+@media (max-width: 600px) {
+    #settings-screen, #player-inventory, #workbench-screen, #furnace-screen, #admin-screen { padding: 12px; }
+    #settings-screen .settings-panel, #player-inventory .inventory-window,
+    #workbench-screen .inventory-window, #furnace-screen .inventory-window,
+    #admin-screen .auth-card { padding: 14px; }
+    .inventory-content { grid-template-columns: 1fr; }
+}
+
+/* Original block-game UI: square panels, inset slots and raised controls. */
+#auth-screen {
+    background: linear-gradient(90deg, rgba(13, 20, 17, .36), rgba(13, 20, 17, .64)),
+        url('/assets/images/title-screen.png') center / cover no-repeat;
+}
+.title-screen-layout { grid-template-columns: minmax(0, 1fr) minmax(360px, 470px); }
+.title-screen-brand h1 { color: #f3f2e8; text-shadow: 0 4px #343b32, 0 7px 18px #101a12; }
+#auth-screen .auth-card {
+    box-sizing: border-box;
+    width: 100%;
+    background: rgba(40, 45, 39, .96);
+    border: 3px solid #141a16;
+    border-radius: 0;
+    box-shadow: inset 0 2px #899484, inset 0 -3px #202921, 0 12px 30px rgba(0,0,0,.45);
+}
+.menu-home { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.menu-home > :not(.menu-page-link) { grid-column: 1 / -1; }
+#main-menu .menu-page-link { text-align: center; background: #576253; }
+#main-menu select, #main-menu button, #menu-back, .auth-form button, .auth-switch,
+#settings-screen button, #player-inventory .palette-close, #workbench-screen .palette-close,
+#furnace-screen .palette-close, #block-palette button, #social-panel.social-page-open button,
+#admin-screen button {
+    box-sizing: border-box;
+    color: #f7f8f2;
+    background: #596456;
+    border: 2px solid #1e271e;
+    border-radius: 0;
+    box-shadow: inset 0 2px #9ca996, inset 0 -3px #343e33;
+    text-shadow: 0 1px #222a22;
+    cursor: pointer;
+}
+#main-menu button:enabled:hover, #menu-back:hover, .auth-form button:enabled:hover,
+#settings-screen button:enabled:hover, #block-palette button:enabled:hover,
+#social-panel.social-page-open button:enabled:hover { background: #70816a; color: white; }
+#main-menu #menu-play, #auth-submit {
+    color: #fff;
+    background: #578b38;
+    border-color: #203518;
+    box-shadow: inset 0 2px #a5ce7e, inset 0 -4px #355d26;
+}
+#main-menu #menu-play:enabled:hover, #auth-submit:hover { background: #6fa74b; }
+#settings-screen, #player-inventory, #workbench-screen, #furnace-screen, #admin-screen,
+#block-palette, #block-palette.is-opening, #social-panel.social-page-open {
+    color: #eef1e8;
+    background: linear-gradient(145deg, #343d33, #202a23);
+}
+#settings-screen .settings-panel, #player-inventory .inventory-window,
+#workbench-screen .inventory-window, #furnace-screen .inventory-window,
+#admin-screen .auth-card {
+    max-width: 820px;
+    color: #f2f4eb;
+    background: #4a5448;
+    border: 3px solid #1a211a;
+    border-radius: 0;
+    box-shadow: inset 0 2px #879383, inset 0 -3px #303a30, 0 12px 30px rgba(0,0,0,.32);
+}
+.inventory-slot, .craft-cell, .craft-output, #social-panel.social-page-open #chat-log,
+#social-panel.social-page-open #friends-panel {
+    background: #303a31;
+    border: 2px solid #1e281f;
+    border-radius: 0;
+    box-shadow: inset 0 2px 3px rgba(0,0,0,.45);
+}
+.inventory-slot.selected, .inventory-slot:hover { box-shadow: inset 0 0 0 2px #dce8c7; }
+#settings-screen select, #auth-screen input, #main-menu select,
+#social-panel.social-page-open input {
+    color: #f2f4eb;
+    background: #29332b;
+    border: 2px solid #192219;
+    border-radius: 0;
+}
+#social-panel.social-page-open #chat-window > .social-controls { flex-wrap: wrap; }
+@media (max-width: 760px) {
+    .title-screen-layout { grid-template-columns: minmax(0, 1fr); }
+    #auth-screen .auth-card { width: 100%; }
+}
+@media (max-width: 360px) {
+    .menu-home { grid-template-columns: 1fr; }
+    .menu-home > * { grid-column: 1; }
+}
+
+#auth-screen .auth-card,
+#settings-screen .settings-panel, #player-inventory .inventory-window,
+#workbench-screen .inventory-window, #furnace-screen .inventory-window,
+#admin-screen .auth-card {
+    color: #242a24;
+    background: #c5c9bf;
+    border-color: #30362e;
+    box-shadow: inset 0 2px #f0f2e9, inset 0 -3px #8b9187, 0 12px 30px rgba(0,0,0,.4);
+}
+#auth-screen .auth-card h2, #auth-screen .auth-card p, #main-menu .menu-eyebrow, #main-menu #menu-player,
+.menu-label, .menu-subpage p, .auth-form label, #settings-screen .settings-header h1,
+.settings-row, .keybindings-settings summary, .keybindings-settings p,
+.inventory-window-header, .craft-section-title, #furnace-status { color: #293a2b; }
+#settings-screen .settings-row output { color: #294927; }
+#main-menu select, #main-menu button, #main-menu .menu-page-link,
+#main-menu #menu-login, #main-menu #menu-logout, #main-menu #menu-retry,
+#menu-back, .auth-form button, .auth-switch, #settings-screen button,
+#player-inventory .palette-close, #workbench-screen .palette-close,
+#furnace-screen .palette-close, #block-palette button,
+#social-panel.social-page-open button, #admin-screen button {
+    color: #202820;
+    background: #b6bdb0;
+    border-color: #424a40;
+    box-shadow: inset 0 2px #edf0e7, inset 0 -3px #838c80;
+    text-shadow: none;
+}
+#main-menu button:enabled:hover, #menu-back:hover, .auth-form button:enabled:hover,
+#settings-screen button:enabled:hover, #block-palette button:enabled:hover,
+#social-panel.social-page-open button:enabled:hover { background: #d7ddce; color: #202820; }
+#main-menu #menu-play, #auth-submit { color: white; background: #578b38; border-color: #203518; box-shadow: inset 0 2px #a5ce7e, inset 0 -4px #355d26; }
+#main-menu #menu-play:enabled:hover, #auth-submit:hover { color: white; background: #6fa74b; }
+.inventory-slot, .craft-cell, .craft-output {
+    color: #242a24;
+    background: #858d81;
+    border-color: #596156;
+    box-shadow: inset 0 2px 3px rgba(0,0,0,.4), inset 0 -1px #dce1d7;
+}
+#settings-screen select, #auth-screen input, #main-menu select,
+#social-panel.social-page-open input {
+    color: #202820;
+    background: #e5e9df;
+    border-color: #667064;
+}
+#social-panel.social-page-open #chat-log, #social-panel.social-page-open #friends-panel {
+    color: #202820;
+    background: #d7ddd2;
+    border-color: #667064;
+}
+#block-palette .palette-tab[aria-selected="true"], #settings-screen button[aria-pressed="true"] {
+    color: white;
+    background: #578b38;
+    box-shadow: inset 0 2px #a5ce7e, inset 0 -3px #355d26;
+}
+#settings-message, #auth-message { color: #9c2828; }
+body.inventory-open #room-picker, body.inventory-open #settings-button,
+body.workbench-open #room-picker, body.workbench-open #settings-button,
+body.palette-open #room-picker, body.palette-open #settings-button { visibility: hidden; }
+body.inventory-open #social-panel, body.inventory-open #hotbar-container,
+body.inventory-open #mobile-controls, body.inventory-open #admin-open, body.inventory-open #admin-flight,
+body.workbench-open #social-panel, body.workbench-open #mobile-controls,
+body.workbench-open #admin-open, body.workbench-open #admin-flight,
+body.palette-open #social-panel, body.palette-open #hotbar-container,
+body.palette-open #mobile-controls, body.palette-open #admin-open, body.palette-open #admin-flight { visibility: hidden; }
+#room-password-row[hidden] { display: none; }
+#main-menu #start-game { grid-column: 1 / -1; color: white; background: #578b38; border-color: #203518; box-shadow: inset 0 2px #a5ce7e, inset 0 -4px #355d26; }
+#main-menu #start-game:hover { color: white; background: #6fa74b; }
+.menu-home .menu-page-link { grid-column: 1 / -1; }
+#main-menu .menu-extra { border-color: #8b9488; }
+#main-menu .menu-extra summary, #main-menu .menu-extra .auth-form label { color: #293a2b; }

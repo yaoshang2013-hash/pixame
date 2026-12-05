@@ -29,6 +29,67 @@ const stub = `
   require('./server.js');
 `;
 
+test('furnace smelts gold without mixing incompatible outputs', () => {
+  const source = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+  const start = source.indexOf('const smeltDuration =');
+  const end = source.indexOf('function getFurnaceKey(', start);
+  assert.ok(start !== -1 && end !== -1);
+  const context = vm.createContext({});
+  vm.runInContext(source.slice(start, end), context);
+  const furnace = {input: {type: 'gold_ore', count: 2}, fuel: {type: 'coal', count: 2}, output: null, endAt: null};
+  context.advanceFurnace(furnace, 1000);
+  context.advanceFurnace(furnace, 11000);
+  assert.equal(furnace.output.type, 'gold_ingot');
+  assert.equal(furnace.output.count, 1);
+  context.advanceFurnace(furnace, 21000);
+  assert.equal(furnace.output.count, 2);
+  assert.equal(furnace.fuel, null);
+  furnace.input = {type: 'iron_ore', count: 1};
+  furnace.fuel = {type: 'coal', count: 1};
+  context.advanceFurnace(furnace, 22000);
+  assert.equal(furnace.endAt, null);
+  assert.equal(furnace.fuel.count, 1);
+  assert.equal(furnace.output.type, 'gold_ingot');
+});
+
+test('room join asks for a password only when required and clears it when switching rooms', async () => {
+  const source = fs.readFileSync(path.join(root, 'menu.js'), 'utf8');
+  const clearStart = source.indexOf('function clearRoomPassword()');
+  const clearEnd = source.indexOf("menu.addEventListener('click'", clearStart);
+  const enterStart = source.indexOf('async function enterRoom(');
+  const enterEnd = source.indexOf('async function initialize()', enterStart);
+  assert.ok(clearStart !== -1 && clearEnd !== -1 && enterStart !== -1 && enterEnd !== -1);
+  const requests = [], destinations = [];
+  let response = 'ROOM_PASSWORD_REQUIRED';
+  const context = vm.createContext({
+    URL, session: {token: 'test-token'}, busy: false,
+    roomPassword: {value: '', required: false, focus() {}}, roomPasswordRow: {hidden: true},
+    message: {textContent: ''}, renderSession() {}, console: {error() {}},
+    location: {href: 'http://localhost/', assign: url => destinations.push(url)},
+    requestJson: async (url, init) => {
+      requests.push(JSON.parse(init.body));
+      if (response) throw Object.assign(new Error('Password needed'), {code: response});
+      return {id: 'lobby1'};
+    }
+  });
+  vm.runInContext(source.slice(clearStart, clearEnd) + source.slice(enterStart, enterEnd), context);
+  await context.enterRoom('locked');
+  assert.deepEqual(requests[0], {id: 'locked'});
+  assert.equal(context.roomPasswordRow.hidden, false);
+  assert.equal(context.roomPassword.required, true);
+  context.roomPassword.value = 'wrong';
+  response = 'ROOM_PASSWORD_INCORRECT';
+  await context.enterRoom('locked');
+  assert.deepEqual(requests[1], {id: 'locked', password: 'wrong'});
+  assert.equal(context.roomPasswordRow.hidden, false);
+  context.clearRoomPassword();
+  response = null;
+  await context.enterRoom('lobby1');
+  assert.deepEqual(requests[2], {id: 'lobby1'});
+  assert.equal(context.roomPassword.value, '');
+  assert.match(destinations[0], /room=lobby1/);
+});
+
 async function unusedPort() {
   const socket = net.createServer();
   socket.listen(0, '127.0.0.1');
@@ -63,6 +124,66 @@ async function stopServer(child) {
   child.kill();
   await exited;
 }
+
+test('new ores, coal fuel and gold smelting survive a room restart', {timeout: 30000}, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-ore-test-'));
+  const port = await unusedPort();
+  let server = await startServer(directory, port);
+  let socket;
+  t.after(async () => {
+    if (socket) socket.disconnect();
+    await stopServer(server);
+    fs.rmSync(directory, {recursive: true, force: true});
+  });
+  const base = `http://127.0.0.1:${port}`;
+  const post = (url, body, headers = {}) => fetch(base + url, {
+    method: 'POST', headers: {'Content-Type': 'application/json', 'X-Pixame-Room': 'lobby1', ...headers},
+    body: JSON.stringify(body)
+  });
+  let login = await (await post('/api/auth/google', {credential: 'valid-test-token'})).json();
+  let auth = {Authorization: `Bearer ${login.token}`};
+  const profile = {
+    hotbarItems: ['gold_ore', 'coal', 'diamond', 'coal_ore', 'diamond_ore']
+      .map(type => ({type, count: 1})).concat(Array(3).fill(null)),
+    backpackItems: Array(27).fill(null), selectedHotbarIndex: 0, position: {x: 1, y: 10, z: 2}
+  };
+  assert.equal((await post('/api/player-profile', profile, {...auth, 'X-Profile-Revision': '0'})).status, 200);
+  socket = io(base, {autoConnect: false, transports: ['websocket'], query: {room: 'lobby1'}, auth: {token: login.token}});
+  const ready = once(socket, 'worldEdits');
+  socket.connect();
+  await ready;
+  const edits = ['furnace', 'coal_ore', 'gold_ore', 'diamond_ore']
+    .map((placedType, x) => ({x, y: 2, z: 1, removed: false, placedType}));
+  for (const edit of edits) assert.deepEqual(await socket.timeout(3000).emitWithAck('blockEdit', edit), {ok: true});
+  let response = await post('/api/furnace', {...edits[0], action: 'insert', slot: 'input',
+    container: 'hotbarItems', index: 0, profile, revision: 1}, auth);
+  assert.equal(response.status, 200);
+  let state = await response.json();
+  response = await post('/api/furnace', {...edits[0], action: 'insert', slot: 'fuel',
+    container: 'hotbarItems', index: 1, profile: state.profile, revision: state.revision}, auth);
+  assert.equal(response.status, 200);
+  state = await response.json();
+  assert.ok(state.furnace.endAt);
+  socket.disconnect();
+  await stopServer(server);
+  const statePath = path.join(directory, 'rooms', 'lobby1', 'furnace-state.json');
+  const persisted = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+  persisted.furnaces['0,2,1'].endAt = Date.now() - 1;
+  fs.writeFileSync(statePath, JSON.stringify(persisted));
+  server = await startServer(directory, port);
+  login = await (await post('/api/auth/google', {credential: 'valid-test-token'})).json();
+  auth = {Authorization: `Bearer ${login.token}`};
+  assert.equal(login.profile.hotbarItems[2].type, 'diamond');
+  assert.equal(login.profile.hotbarItems[3].type, 'coal_ore');
+  assert.equal(login.profile.hotbarItems[4].type, 'diamond_ore');
+  response = await post('/api/furnace', {...edits[0], action: 'view'}, auth);
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).furnace.output, {type: 'gold_ingot', count: 1});
+  socket = io(base, {autoConnect: false, transports: ['websocket'], query: {room: 'lobby1'}, auth: {token: login.token}});
+  const restored = once(socket, 'worldEdits');
+  socket.connect();
+  assert.deepEqual((await restored)[0], edits);
+});
 
 test('guest cookie restores its separate profile after logout and restart', {timeout: 30000}, async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-guest-test-'));
@@ -631,7 +752,15 @@ test('numbered and owned rooms enforce access and preserve invitations across re
   const ownerSocket = await connect(owner.token, 'myroom');
   assert.equal((await post('/api/rooms/settings', {id: 'myroom', private: false, password: 'roompassword'}, friend.token)).status, 403);
   assert.equal((await post('/api/rooms/settings', {id: 'myroom', private: false, password: 'roompassword'}, owner.token)).status, 200);
-  assert.equal((await post('/api/rooms/join', {id: 'myroom', password: 'wrong'}, visitor.token)).status, 403);
+  const missingPassword = await post('/api/rooms/join', {id: 'myroom'}, visitor.token);
+  assert.equal(missingPassword.status, 400);
+  assert.equal((await missingPassword.json()).code, 'ROOM_PASSWORD_REQUIRED');
+  for (let attempt = 0; attempt < 10; attempt++) {
+    assert.equal((await post('/api/rooms/join', {id: 'myroom'}, visitor.token)).status, 400);
+  }
+  const wrongPassword = await post('/api/rooms/join', {id: 'myroom', password: 'wrong'}, visitor.token);
+  assert.equal(wrongPassword.status, 403);
+  assert.equal((await wrongPassword.json()).code, 'ROOM_PASSWORD_INCORRECT');
   await deniedSocket(visitor.token, 'myroom');
   assert.equal((await post('/api/rooms/join', {id: 'myroom', password: 'roompassword'}, visitor.token)).status, 200);
   const visitorSocket = await connect(visitor.token, 'myroom');

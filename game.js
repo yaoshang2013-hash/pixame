@@ -136,10 +136,10 @@
             jump: ['Space'],
             sprint: ['ShiftLeft'],
             crouch: ['KeyC'],
-            togglePerspective: ['KeyV'],
+            togglePerspective: ['KeyP'],
             toggleShoulder: ['KeyX'],
             toggleFlight: ['KeyF'],
-            inventory: ['KeyE'],
+            inventory: ['Tab', 'KeyE'],
             blockPalette: ['KeyB'],
             hotbar1: ['Digit1'],
             hotbar2: ['Digit2'],
@@ -173,6 +173,8 @@
                 const keybindings = createDefaultKeybindings();
                 let invalidKeybindings = false;
                 if (saved.keybindings && typeof saved.keybindings === 'object' && !Array.isArray(saved.keybindings)) {
+                    if (saved.keybindings.togglePerspective === undefined) keybindings.togglePerspective = ['KeyV'];
+                    if (saved.keybindings.inventory === undefined) keybindings.inventory = ['KeyE'];
                     for (const action of Object.keys(defaultKeybindings)) {
                         const codes = saved.keybindings[action];
                         if (codes === undefined) continue;
@@ -365,7 +367,9 @@
         const caveBlockTypes = ['moss_block', 'packed_ice', 'glow_mushroom', 'mushroom_stem'];
         const caveTileStart = 22 + treeSpecies.length * 3;
         const relicTileStart = caveTileStart + caveBlockTypes.length;
-        const atlasTileCount = relicTileStart + 2;
+        const oreTileStart = relicTileStart + 2;
+        const extraOreTypes = ['coal_ore', 'gold_ore', 'diamond_ore'];
+        const atlasTileCount = oreTileStart + extraOreTypes.length;
         const atlasW = tile * atlasTileCount, atlasH = tile;
         const atlas = document.createElement('canvas');
         atlas.width = atlasW;
@@ -484,6 +488,9 @@
             actx.fillRect(tile * 16, p, tile, 1);
         }
         drawTerrainTexture(17, '#656966', ['#8c684e', '#a77d5d', '#493d35', '#5c5148'], 52);
+        drawTerrainTexture(oreTileStart, '#777a79', ['#333638', '#484b4a', '#626665'], 48);
+        drawTerrainTexture(oreTileStart + 1, '#777a79', ['#c89732', '#e6bc51', '#9c742b'], 48);
+        drawTerrainTexture(oreTileStart + 2, '#777a79', ['#37b9b4', '#78e1d8', '#248a8b'], 48);
         drawTerrainTexture(18, '#333638', ['#25292b', '#414546', '#525654'], 52);
         drawTerrainTexture(19, '#777a79', ['#5e6261', '#8a8e8b', '#9b9e99'], 44);
         drawTerrainTexture(20, '#696d6c', ['#555958', '#858987', '#929591'], 36);
@@ -581,6 +588,9 @@
         });
         blockIconTiles.relic_stone = {side: relicTileStart, top: relicTileStart};
         blockIconTiles.prism_tile = {side: relicTileStart + 1, top: relicTileStart + 1};
+        extraOreTypes.forEach((type, index) => {
+            blockIconTiles[type] = {side: oreTileStart + index, top: oreTileStart + index};
+        });
 
         function drawBlockIcon(canvas, type) {
             const tiles = blockIconTiles[type];
@@ -648,7 +658,7 @@
             const color = definition.color;
             const dark = new THREE.Color(color).multiplyScalar(0.58).getStyle();
             const light = new THREE.Color(color).lerp(new THREE.Color('#ffffff'), 0.25).getStyle();
-            if (type === 'iron_ingot') {
+            if (type === 'iron_ingot' || type === 'gold_ingot') {
                 ctx.fillStyle = dark;
                 ctx.beginPath();
                 ctx.moveTo(width * 0.25, height * 0.35);
@@ -667,6 +677,22 @@
                 ctx.fill();
                 ctx.fillStyle = light;
                 ctx.fillRect(width * 0.28, height * 0.38, width * 0.4, height * 0.06);
+                return;
+            }
+            if (type === 'coal' || type === 'diamond') {
+                ctx.fillStyle = dark;
+                ctx.beginPath();
+                ctx.moveTo(width * 0.5, height * 0.1);
+                ctx.lineTo(width * 0.85, height * 0.38);
+                ctx.lineTo(width * 0.7, height * 0.85);
+                ctx.lineTo(width * 0.3, height * 0.85);
+                ctx.lineTo(width * 0.15, height * 0.38);
+                ctx.closePath();
+                ctx.fill();
+                ctx.fillStyle = color;
+                ctx.fillRect(width * 0.32, height * 0.3, width * 0.36, height * 0.32);
+                ctx.fillStyle = light;
+                ctx.fillRect(width * 0.32, height * 0.3, width * 0.28, height * 0.08);
                 return;
             }
             ctx.save();
@@ -1047,6 +1073,7 @@
                 {key:'leaves', src:'oak_leaves.png'},
                 {key:'stone', src:'stone.png'},
                 {key:'ironOre', src:'iron_ore.png'},
+                ...extraOreTypes.map(type => ({key: type, src: `${type}.png`})),
                 {key:'bedrock', src:'bedrock.png'},
                 {key:'planks', src:'oak_planks.png'},
                 {key:'craftingTableSide', src:'crafting_table_side.png'},
@@ -1124,6 +1151,7 @@
                 drawTile('craftingTableFront', tile * 15);
                 drawTile('craftingTableTop', tile * 16);
                 drawTile('ironOre', tile * 17);
+                extraOreTypes.forEach((type, index) => drawTile(type, tile * (oreTileStart + index)));
                 drawTile('bedrock', tile * 18);
                 drawTile('furnaceSide', tile * 19);
                 drawTile('furnaceFront', tile * 20);
@@ -1232,6 +1260,9 @@
             leaves: {label: 'Oak Leaves', color: '#43863b'},
             stone: {label: 'Stone', color: '#777a79'},
             iron_ore: {label: 'Iron Ore', color: '#a87d66'},
+            coal_ore: {label: 'Coal Ore', color: '#444746'},
+            gold_ore: {label: 'Gold Ore', color: '#d9ac42'},
+            diamond_ore: {label: 'Diamond Ore', color: '#55d4ce'},
             relic_stone: {label: 'Relic Stone', color: '#73766f'},
             prism_tile: {label: 'Prism Tile', color: '#858a7d'},
             planks: {label: 'Oak Planks', color: '#b7834d'},
@@ -1239,6 +1270,9 @@
             crafting_table: {label: 'Crafting Table', color: '#9c633b'},
             furnace: {label: 'Furnace', color: '#777a79'},
             iron_ingot: {label: 'Iron Ingot', color: '#d8d8d8'},
+            gold_ingot: {label: 'Gold Ingot', color: '#e7b943'},
+            coal: {label: 'Coal', color: '#424443'},
+            diamond: {label: 'Diamond', color: '#63e3df'},
             wooden_pickaxe: {label: 'Wooden Pickaxe', color: '#b77a43'},
             stone_pickaxe: {label: 'Stone Pickaxe', color: '#83898a'},
             wooden_axe: {label: 'Wooden Axe', color: '#b77a43'},
@@ -1247,7 +1281,7 @@
             stone_sword: {label: 'Stone Sword', color: '#83898a'},
             torch: {label: 'Torch', color: '#f3b44e'}
         };
-        const placeableBlockTypes = new Set(['grass', 'short_grass', 'dirt', 'sand', 'snow', 'wood', 'leaves', 'stone', 'iron_ore', 'planks', 'crafting_table', 'furnace', 'relic_stone', 'prism_tile']);
+        const placeableBlockTypes = new Set(['grass', 'short_grass', 'dirt', 'sand', 'snow', 'wood', 'leaves', 'stone', 'iron_ore', ...extraOreTypes, 'planks', 'crafting_table', 'furnace', 'relic_stone', 'prism_tile']);
         for (const type of caveBlockTypes) {
             itemDefinitions[type] = {label: type.replace(/_/g, ' ').replace(/\b\w/g, char => char.toUpperCase()), color: '#888888'};
             placeableBlockTypes.add(type);
@@ -1264,6 +1298,7 @@
         const sparkBlocksPerPage = 48;
         const itemImageFileNames = {
             short_grass: 'short_grass',
+            diamond: 'diamond',
             wooden_pickaxe: 'wooden_pickaxe',
             stone_pickaxe: 'stone_pickaxe',
             wooden_axe: 'wooden_axe',
@@ -1972,6 +2007,12 @@
         applyTextureSet(stoneGeo, 'stone');
         const ironOreGeo = blockGeo.clone();
         applyTextureSet(ironOreGeo, 'iron_ore');
+        const extraOreGeometries = Object.fromEntries(extraOreTypes.map(type => {
+            const geometry = blockGeo.clone();
+            for (let face = 0; face < 6; face++) setFaceUV(geometry, face, blockIconTiles[type].side);
+            geometry.attributes.uv.needsUpdate = true;
+            return [type, geometry];
+        }));
         const bedrockGeo = blockGeo.clone();
         applyTextureSet(bedrockGeo, 'bedrock');
         const planksGeo = blockGeo.clone();
@@ -2402,11 +2443,23 @@
 
         function undergroundBlockType(x, y, z) {
             if (y === worldBottomY) return 'bedrock';
-            const veinX = Math.floor(x / 2);
-            const veinY = Math.floor(y / 2);
-            const veinZ = Math.floor(z / 2);
-            const value = Math.sin(veinX * 127.1 + veinY * 311.7 + veinZ * 74.7) * 43758.5453;
-            return value - Math.floor(value) < 0.1 ? 'iron_ore' : 'stone';
+            const vx = Math.floor(x / 4), vy = Math.floor(y / 4), vz = Math.floor(z / 4);
+            const seed = roomSeeds[roomId];
+            const random = salt => {
+                const value = Math.sin(vx * 127.1 + vy * 311.7 + vz * 74.7 + seed * 0.017 + salt * 91.3) * 43758.5453;
+                return value - Math.floor(value);
+            };
+            if (random(0) >= 0.55) return 'stone';
+            const dx = (x - vx * 4 - (0.8 + random(1) * 2.4)) / (1.1 + random(4) * 0.7);
+            const dy = (y - vy * 4 - (0.8 + random(2) * 2.4)) / (0.8 + random(5) * 0.6);
+            const dz = (z - vz * 4 - (0.8 + random(3) * 2.4)) / (1.1 + random(6) * 0.7);
+            if (dx * dx + dy * dy + dz * dz > 0.75 + random(7) * 0.5) return 'stone';
+            const kind = random(8);
+            if (kind < 0.38) return 'coal_ore';
+            if (kind < 0.75) return 'iron_ore';
+            if (kind < 0.91 && y <= -8) return 'gold_ore';
+            if (kind >= 0.91 && y <= -15) return 'diamond_ore';
+            return 'iron_ore';
         }
 
         function addGroupedBlock(blocksByType, type, block) {
@@ -2420,6 +2473,13 @@
             const highDirt = [];
             const highStone = [];
             const highIronOre = [];
+            const highExtraOres = new Map();
+            const addUnderground = (type, block) => {
+                if (type === 'bedrock') highBedrock.push(block);
+                else if (type === 'iron_ore') highIronOre.push(block);
+                else if (extraOreTypes.includes(type)) addGroupedBlock(highExtraOres, type, block);
+                else highStone.push(block);
+            };
             const highBedrock = [];
             const highSand = [];
             const highSnow = [];
@@ -2472,7 +2532,7 @@
                         if (isWaterAt(bx + 0.5, bz + 0.5) && by >= -3) continue;
                         exposed.add(neighborKey);
                         const type = undergroundBlockType(bx, by, bz);
-                        (type === 'bedrock' ? highBedrock : type === 'iron_ore' ? highIronOre : highStone).push([bx, by, bz]);
+                        addUnderground(type, [bx, by, bz]);
                     }
                 }
                 if (caveDetail) {
@@ -2509,7 +2569,7 @@
                                     if (by === worldBottomY) highBedrock.push([bx, by, bz]);
                                     else if (cave.biome === 'fungal') {
                                         const type = undergroundBlockType(bx, by, bz);
-                                        (type === 'iron_ore' ? highIronOre : highStone).push([bx, by, bz]);
+                                        addUnderground(type, [bx, by, bz]);
                                     } else {
                                         addGroupedBlock(highCaveBlocks, cave.biome === 'ice' ? 'packed_ice' : 'moss_block', [bx, by, bz]);
                                     }
@@ -2655,9 +2715,9 @@
                                 const tint = grassBiomeColor(column);
                                 highGrass.push([x, y, z, 1, ...tint]);
                             } else if (y < height - 3) {
-                                const ore = mountainCave && y >= mountainCave.floor - 2 &&
-                                    y <= mountainCave.ceiling + 2 && undergroundBlockType(x, y, z) === 'iron_ore';
-                                (ore ? highIronOre : highStone).push([x, y, z]);
+                                const type = mountainCave && y >= mountainCave.floor - 2 &&
+                                    y <= mountainCave.ceiling + 2 ? undergroundBlockType(x, y, z) : 'stone';
+                                addUnderground(type, [x, y, z]);
                             } else {
                                 highDirt.push([x, y, z]);
                             }
@@ -2735,6 +2795,8 @@
                         } else if (caveBlockTypes.includes(type)) {
                             const grouped = lod === 'high' ? highCaveBlocks : lowPlacedBlocks;
                             addGroupedBlock(grouped, type, [x, y, z]);
+                        } else if (extraOreTypes.includes(type)) {
+                            addGroupedBlock(lod === 'high' ? highExtraOres : lowPlacedBlocks, type, [x, y, z]);
                         } else if (treeKind) {
                             const part = type === treeBlockType(treeKind, 'wood') ? 'wood' : 'leaves';
                             if (!treeBlocks.has(treeKind)) treeBlocks.set(treeKind, {wood: [], leaves: []});
@@ -2776,6 +2838,7 @@
                 addBlockInstances(chunkGroup, highDirt, dirtGeo, blockMat, 'dirt');
                 addBlockInstances(chunkGroup, highStone, stoneGeo, blockMat, 'stone');
                 addBlockInstances(chunkGroup, highIronOre, ironOreGeo, blockMat, 'iron_ore');
+                for (const [type, blocks] of highExtraOres) addBlockInstances(chunkGroup, blocks, extraOreGeometries[type], blockMat, type);
                 addBlockInstances(chunkGroup, highBedrock, bedrockGeo, blockMat, 'bedrock');
                 addBlockInstances(chunkGroup, highSand, sandGeo, blockMat, 'sand');
                 addBlockInstances(chunkGroup, highSnow, snowGeo, blockMat, 'snow');
@@ -2802,7 +2865,7 @@
                 const geometries = {
                     grass: grassGeo, dirt: dirtGeo, sand: sandGeo, snow: snowGeo, wood: woodGeo,
                     leaves: leavesGeo, stone: stoneGeo, iron_ore: ironOreGeo, bedrock: bedrockGeo,
-                    planks: planksGeo, crafting_table: craftingTableGeo, furnace: furnaceGeo, ...caveGeometries, ...relicGeometries
+                    planks: planksGeo, crafting_table: craftingTableGeo, furnace: furnaceGeo, ...caveGeometries, ...relicGeometries, ...extraOreGeometries
                 };
                 for (const blocksByType of [lowTerrainBlocks, lowPlacedBlocks]) {
                     for (const [type, blocks] of blocksByType) {
@@ -3556,7 +3619,7 @@
         const blockReach = 5;
         blockRaycaster.far = blockReach;
         const screenCenter = new THREE.Vector2(0, 0);
-        const miningDurations = {grass: 0.45, short_grass: 0.1, dirt: 0.4, sand: 0.35, snow: 0.35, stone: 1.5, iron_ore: 1.5, relic_stone: 1.5, prism_tile: 1.5, wood: 0.8, leaves: 0.2};
+        const miningDurations = {grass: 0.45, short_grass: 0.1, dirt: 0.4, sand: 0.35, snow: 0.35, stone: 1.5, iron_ore: 1.5, coal_ore: 1.5, gold_ore: 1.5, diamond_ore: 1.5, relic_stone: 1.5, prism_tile: 1.5, wood: 0.8, leaves: 0.2};
         let aimedBlock = null;
         let miningActive = false;
         let miningTargetKey = null;
@@ -3619,7 +3682,7 @@
                 treeSpecies.some(species => targetType === treeBlockType(species, 'wood') || targetType === treeBlockType(species, 'leaves'));
             const baseDuration = miningDurations[targetType] || (treePart ? targetType.endsWith('leaves') ? 0.2 : 0.8 : 0.5);
             const correctTool = treePart && isAxe
-                || ['stone', 'iron_ore', 'furnace', 'relic_stone', 'prism_tile'].includes(targetType) && isPickaxe;
+                || ['stone', 'iron_ore', ...extraOreTypes, 'furnace', 'relic_stone', 'prism_tile'].includes(targetType) && isPickaxe;
             if (!correctTool) return baseDuration;
             const multiplier = selectedType.startsWith('stone_') ? 0.3 : 0.5;
             return baseDuration * multiplier;
@@ -3649,6 +3712,7 @@
             if (isOpen) resetMobileInput();
             if (isOpen && document.pointerLockElement === renderer.domElement) document.exitPointerLock();
             blockPalette.hidden = !isOpen;
+            document.body.classList.toggle('palette-open', isOpen);
             inventoryToggle.setAttribute('aria-expanded', String(isOpen));
             if (!isOpen) {
                 blockPalette.classList.remove('is-opening');
@@ -3677,6 +3741,7 @@
             {id: 'wooden_sword', label: 'Wooden Sword', ingredients: {planks: 2, sticks: 1}, output: {type: 'wooden_sword', count: 1}, pattern: ['planks', 'planks', 'sticks']},
             {id: 'stone_sword', label: 'Stone Sword', ingredients: {stone: 2, sticks: 1}, output: {type: 'stone_sword', count: 1}, pattern: ['stone', 'stone', 'sticks']},
             {id: 'torch', label: 'Torches', ingredients: {wood: 1, sticks: 1}, output: {type: 'torch', count: 4}, pattern: ['wood', 'sticks']},
+            {id: 'coal_torch', label: 'Torches', ingredients: {coal: 1, sticks: 1}, output: {type: 'torch', count: 4}, pattern: ['coal', 'sticks']},
             ...treeSpecies.map(species => {
                 const wood = treeBlockType(species, 'wood');
                 return {id: `${species}_torch`, label: 'Torches', ingredients: {[wood]: 1, sticks: 1}, output: {type: 'torch', count: 4}, pattern: [wood, 'sticks']};
@@ -3810,6 +3875,7 @@
             {pattern: ['planks', 'planks'], output: {type: 'sticks', count: 4}},
             {pattern: ['planks', 'planks', 'planks', 'planks'], output: {type: 'crafting_table', count: 1}},
             {pattern: ['wood', 'sticks'], output: {type: 'torch', count: 4}},
+            {pattern: ['coal', 'sticks'], output: {type: 'torch', count: 4}},
             ...treeSpecies.map(species => ({pattern: [treeBlockType(species, 'wood'), 'sticks'], output: {type: 'torch', count: 4}}))
         ];
 
@@ -3879,6 +3945,7 @@
                 slot.className = `inventory-slot${selected ? ' selected' : ''}`;
                 slot.draggable = !!stack;
                 slot.title = stack ? `${itemDefinitions[stack.type].label} ×${stack.count}` : 'Empty slot';
+                slot.setAttribute('aria-label', slot.title);
                 if (stack) {
                     slot.innerHTML = '<canvas class="item-icon" width="36" height="36"></canvas><span class="item-count"></span>';
                     drawItemIcon(slot.querySelector('.item-icon'), stack.type);
@@ -3997,11 +4064,13 @@
         function setPlayerInventoryOpen(isOpen) {
             mobileInventorySource = null;
             if (isOpen) resetMobileInput();
+            if (isOpen) setBlockPaletteOpen(false);
             if (isOpen && furnaceOpen) setFurnaceOpen(false);
             if (isOpen && workbenchOpen) setWorkbenchOpen(false);
             if (isOpen && document.pointerLockElement === renderer.domElement) document.exitPointerLock();
             playerInventory.hidden = !isOpen;
             playerInventoryOpen = isOpen;
+            document.body.classList.toggle('inventory-open', isOpen);
             inventoryToggle.setAttribute('aria-expanded', String(isOpen));
             if (isOpen) refreshPlayerInventoryUI();
         }
@@ -4334,6 +4403,7 @@
         });
         window.addEventListener('keydown', event => {
             if (roomSwitching) return;
+            if (!authScreen.hidden || !settingsScreen.hidden || social.isOpen()) return;
             if (!document.getElementById('admin-screen').hidden) return;
             if (isTextInputTarget(event.target)) return;
             if (furnacePending || furnaceSaveUncertain) return;
@@ -4344,6 +4414,7 @@
                 return;
             }
             if (isKeyBound('inventory', event)) {
+                if (event.code === 'Tab' && !playerInventory.hidden) return;
                 event.preventDefault();
                 if (furnaceOpen) { setFurnaceOpen(false); return; }
                 if (workbenchOpen) { setWorkbenchOpen(false); return; }
@@ -4438,6 +4509,13 @@
         }
 
         let furnaceBreakPending = false;
+        function minedItemType(type, tool) {
+            if (type === 'coal_ore') return tool === 'wooden_pickaxe' || tool === 'stone_pickaxe' ? 'coal' : null;
+            if (type === 'diamond_ore') return tool === 'stone_pickaxe' ? 'diamond' : null;
+            if (type === 'gold_ore') return tool === 'stone_pickaxe' ? 'gold_ore' : null;
+            return type;
+        }
+
         function performBlockAction(button, targetOverride = null, furnaceApproved = false) {
             const target = targetOverride || findAimedBlock();
             if (!target) return;
@@ -4446,8 +4524,10 @@
                 const key = blockKey(target.x, target.y, target.z);
                 const placedType = placedBlocks.get(key);
                 if (removedBlocks.has(key) && !placedType) return;
-                const inventoryType = placedType || target.type;
-                if (!canStoreItem(inventoryType)) return;
+                const minedType = placedType || target.type;
+                const tool = hotbarItems[selectedHotbarIndex]?.type;
+                const inventoryType = minedItemType(minedType, tool);
+                if (inventoryType && !canStoreItem(inventoryType)) return;
                 if (placedType === 'furnace' && !furnaceApproved) {
                     if (furnaceBreakPending) return;
                     furnaceBreakPending = true;
@@ -4474,7 +4554,7 @@
                 } else {
                     removedBlocks.add(key);
                 }
-                storeItem(inventoryType);
+                if (inventoryType) storeItem(inventoryType);
                 updateHotbar();
                 showItemNotification();
                 rebuildTerrainAroundEdit(target.x, target.y, target.z);
@@ -5473,7 +5553,9 @@
                 e.preventDefault();
                 return;
             }
-            if (e.code === 'KeyT' && !e.repeat && !isTextInputTarget(e.target) &&
+            if (social.isOpen()) return;
+            if ((e.code === 'KeyT' || (e.code === 'Enter' && (e.target === document.body || e.target === renderer.domElement))) &&
+                !e.repeat && !isTextInputTarget(e.target) &&
                 settingsScreen.hidden && document.getElementById('admin-screen').hidden &&
                 !playerInventoryOpen && !workbenchOpen && !furnaceOpen && blockPalette.hidden) {
                 e.preventDefault();

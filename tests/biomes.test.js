@@ -8,6 +8,41 @@ const biomes = require('../biomes.js');
 const caves = require('../caves.js');
 const ruins = require('../ruins.js');
 
+test('underground ores form deterministic irregular veins at their allowed depths', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
+  const start = source.indexOf('        function undergroundBlockType(');
+  const end = source.indexOf('        function addGroupedBlock(', start);
+  assert.ok(start !== -1 && end !== -1);
+  const context = vm.createContext({worldBottomY: -32, roomId: 'room', roomSeeds: {room: 1}});
+  vm.runInContext(source.slice(start, end), context);
+  const counts = new Map(), veins = new Map();
+  for (let x = -32; x < 32; x++) for (let z = -32; z < 32; z++) for (let y = -31; y < 0; y++) {
+    const type = context.undergroundBlockType(x, y, z);
+    if (type === 'gold_ore') assert.ok(y <= -8);
+    if (type === 'diamond_ore') assert.ok(y <= -15);
+    if (type !== 'stone') {
+      counts.set(type, (counts.get(type) || 0) + 1);
+      const key = `${Math.floor(x / 4)},${Math.floor(y / 4)},${Math.floor(z / 4)},${type}`;
+      veins.set(key, (veins.get(key) || 0) + 1);
+    }
+    assert.equal(context.undergroundBlockType(x, y, z), type);
+  }
+  for (const type of ['iron_ore', 'coal_ore', 'gold_ore', 'diamond_ore']) assert.ok(counts.get(type) > 10, type);
+  assert.ok(new Set(veins.values()).size >= 4);
+  assert.equal(context.undergroundBlockType(-1, -32, -1), 'bedrock');
+  const firstRoom = context.undergroundBlockType(6, -20, -9);
+  context.roomSeeds.room = 2;
+  assert.ok(Array.from({length: 32}, (_, x) => context.undergroundBlockType(x, -20, -9))
+    .some((type, x) => {
+      context.roomSeeds.room = 1;
+      const original = context.undergroundBlockType(x, -20, -9);
+      context.roomSeeds.room = 2;
+      return type !== original;
+    }));
+  context.roomSeeds.room = 1;
+  assert.equal(context.undergroundBlockType(6, -20, -9), firstRoom);
+});
+
 test('ruins are deterministic, stay away from spawn and avoid unsuitable terrain', () => {
   const land = () => ({height: 12, isWater: false});
   assert.deepEqual(ruins.blocksForChunk(0, 0, 1, land), []);
@@ -571,6 +606,8 @@ test('natural trees are rendered and tracked in both near and distant chunks', (
     sparkBlockDefinitions: new Map(),
     PixameCaves: caves, PixameRuins: ruins,
     caveBlockTypes: ['moss_block', 'packed_ice', 'glow_mushroom', 'mushroom_stem'],
+    extraOreTypes: ['coal_ore', 'gold_ore', 'diamond_ore'],
+    extraOreGeometries: {coal_ore: {}, gold_ore: {}, diamond_ore: {}},
     treeSpecies: ['spruce'],
     treeBlockType: (species, part) => species === 'oak' ? part : `${species}_${part}`,
     blockKey: (x, y, z) => `${x},${y},${z}`,
@@ -601,6 +638,30 @@ test('natural trees are rendered and tracked in both near and distant chunks', (
     shortGrassGeometry: {}, shortGrassMaterial: {}, mediumShortGrassMaterial: {}
   });
   vm.runInContext(source.slice(start, end), context);
+  for (const [index, type] of context.extraOreTypes.entries()) {
+    const x = index + 10, y = 8, z = 10;
+    context.placedBlocks.set(`${x},${y},${z}`, type);
+    context.placedColumns.set(`${x},${z}`, new Map([[y, type]]));
+  }
+  for (const lod of ['high', 'medium']) {
+    const chunk = context.buildTerrainChunk(0, 0, lod);
+    for (const type of context.extraOreTypes) {
+      assert.ok(chunk.group.children.some(mesh => mesh.userData.blockType === type &&
+        mesh.geometry === context.extraOreGeometries[type]), `${lod}: ${type}`);
+    }
+  }
+  context.placedBlocks.clear();
+  context.placedColumns.clear();
+  context.isCaveAir = () => false;
+  context.isWaterAt = () => false;
+  context.removedBlocks.add('10,-10,10');
+  for (const type of context.extraOreTypes) {
+    context.undergroundBlockType = () => type;
+    const chunk = context.buildTerrainChunk(0, 0, 'high');
+    assert.ok(chunk.group.children.some(mesh => mesh.userData.blockType === type &&
+      mesh.geometry === context.extraOreGeometries[type]), `exposed: ${type}`);
+  }
+  context.removedBlocks.clear();
   for (const lod of ['high', 'surface', 'medium']) {
     const chunk = context.buildTerrainChunk(0, 0, lod);
     assert.ok(chunk.treeKeys.length > 0);

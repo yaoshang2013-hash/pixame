@@ -39,40 +39,47 @@
             </header>
             <div class="auth-card">
                 <div id="main-menu" hidden>
-                    <p class="menu-eyebrow">YOUR ADVENTURE</p>
-                    <h2>CHOOSE A WORLD</h2>
+                    <section class="menu-home" data-menu-section="home">
+                    <p class="menu-eyebrow">PIXAME</p>
+                    <h2>YOUR ADVENTURE</h2>
                     <p id="menu-player">Connecting...</p>
-                    <label class="menu-label" for="menu-room">AVAILABLE ROOMS</label>
-                    <select id="menu-room" aria-label="Room"></select>
-                    <button id="menu-play" type="button" disabled>ENTER ROOM</button>
-                    <details class="menu-extra">
-                        <summary>ROOM PASSWORD</summary>
-                        <label class="auth-form">PASSWORD (IF REQUIRED)<input id="menu-room-password" type="password" maxlength="128" autocomplete="off"></label>
-                    </details>
-                    <details class="menu-extra">
-                        <summary>JOIN OR CREATE A NUMBERED ROOM</summary>
-                        <form id="number-room-form" class="auth-form">
-                            <label>ROOM NUMBER<input id="number-room-id" inputmode="numeric" pattern="[1-9][0-9]*" maxlength="24" placeholder="Enter a positive number" required></label>
-                            <button type="submit">JOIN OR CREATE NUMBER</button>
+                    <button id="start-game" type="button" data-menu-open="play">START GAME</button>
+                    <button class="menu-page-link" type="button" data-menu-open="rename">CHANGE PLAYER NAME</button>
+                    <button id="menu-retry" type="button" hidden>RETRY CONNECTION</button>
+                    <button id="menu-login" type="button">SIGN IN / CREATE ACCOUNT</button>
+                    <button id="menu-logout" type="button" hidden>LOG OUT</button>
+                    </section>
+                    <section class="menu-subpage" data-menu-section="play" hidden>
+                        <h2>START GAME</h2>
+                        <form id="join-room-form" class="auth-form">
+                            <label>JOIN SERVER
+                                <input id="menu-room" list="available-rooms" maxlength="24" autocomplete="off" placeholder="Number or public room ID" required>
+                            </label>
+                            <datalist id="available-rooms"></datalist>
+                            <label id="room-password-row" hidden>ROOM PASSWORD
+                                <input id="menu-room-password" type="password" maxlength="128" autocomplete="off">
+                            </label>
+                            <button id="menu-play" type="submit" disabled>JOIN SERVER</button>
                         </form>
-                    </details>
-                    <details class="menu-extra">
-                        <summary>CREATE A PRIVATE ROOM</summary>
-                        <form id="create-room-form" class="auth-form">
-                            <label>ROOM ID<input id="create-room-id" maxlength="24" placeholder="Room ID" required></label>
-                            <button type="submit">CREATE AND ENTER</button>
-                        </form>
-                    </details>
-                    <details class="menu-extra">
-                        <summary>CHANGE PLAYER NAME</summary>
+                        <p>Enter a positive number to join or create a public server, or enter an existing room ID.</p>
+                        <details class="menu-extra">
+                            <summary>CREATE LOBBY</summary>
+                            <form id="create-room-form" class="auth-form">
+                                <label>LOBBY ID<input id="create-room-id" maxlength="24" placeholder="Letters, numbers, _ or -" required></label>
+                                <p>Creates a private lobby. You can make it public in room settings.</p>
+                                <button type="submit">CREATE AND ENTER</button>
+                            </form>
+                        </details>
+                        <button type="button" data-menu-open="home">BACK</button>
+                    </section>
+                    <section class="menu-subpage" data-menu-section="rename" hidden>
+                        <h2>PLAYER NAME</h2>
                         <form id="rename-form" class="auth-form">
                             <label>NEW NAME<input id="rename-name" minlength="3" maxlength="24" autocomplete="off" required></label>
                             <button type="submit">CHANGE NAME</button>
                         </form>
-                    </details>
-                    <button id="menu-retry" type="button" hidden>RETRY CONNECTION</button>
-                    <button id="menu-login" type="button">SIGN IN / CREATE ACCOUNT</button>
-                    <button id="menu-logout" type="button" hidden>LOG OUT</button>
+                        <button type="button" data-menu-open="home">BACK</button>
+                    </section>
                 </div>
                 <div id="account-options">
                 <h2 id="auth-title">SIGN IN</h2>
@@ -324,11 +331,11 @@
             <div class="inventory-window-header"><span>FURNACE</span><button class="palette-close" type="button" data-close-furnace aria-label="Close furnace">X</button></div>
             <div class="furnace-main">
                 <div class="furnace-inputs">
-                    <div><h2 class="craft-section-title">IRON ORE</h2><button id="furnace-input" class="craft-cell furnace-slot" type="button"></button></div>
+                    <div><h2 class="craft-section-title">ORE</h2><button id="furnace-input" class="craft-cell furnace-slot" type="button"></button></div>
                     <div><h2 class="craft-section-title">FUEL</h2><button id="furnace-fuel" class="craft-cell furnace-slot" type="button"></button></div>
                 </div>
                 <div><div class="workbench-arrow" aria-hidden="true">→</div><div id="furnace-status" role="status">Loading...</div></div>
-                <div><h2 class="craft-section-title">IRON INGOT</h2><button id="furnace-output" class="craft-cell furnace-slot" type="button"></button></div>
+                <div><h2 class="craft-section-title">INGOT</h2><button id="furnace-output" class="craft-cell furnace-slot" type="button"></button></div>
             </div>
             <section><h2 class="craft-section-title">BACKPACK</h2><div id="furnace-backpack-slots" class="inventory-slot-grid"></div></section>
             <section class="inventory-hotbar"><h2 class="craft-section-title">HOTBAR</h2><div id="furnace-hotbar-slots" class="inventory-slot-grid"></div></section>
@@ -336,7 +343,7 @@
     </aside>
     <div id="hotbar-container">
         <div id="hotbar" role="toolbar" aria-label="Hotbar"></div>
-        <button id="inventory-toggle" type="button" aria-label="Inventory" title="Inventory [E]" aria-expanded="false" aria-controls="player-inventory">...</button>
+        <button id="inventory-toggle" type="button" aria-label="Inventory" title="Inventory (see key bindings in settings)" aria-expanded="false" aria-controls="player-inventory">...</button>
     </div>
     <button id="admin-flight" type="button" hidden>FLIGHT [F]: OFF</button>
     <button id="admin-open" type="button" hidden>ADMIN</button>
