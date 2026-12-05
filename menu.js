@@ -15,6 +15,9 @@ const submit = document.getElementById('auth-submit');
 const switchButton = document.getElementById('auth-switch');
 const username = document.getElementById('auth-username');
 const password = document.getElementById('auth-password');
+const roomPassword = document.getElementById('menu-room-password');
+const numberRoomForm = document.getElementById('number-room-form');
+const createRoomForm = document.getElementById('create-room-form');
 let session = null;
 let signingUp = false;
 let busy = false;
@@ -64,7 +67,9 @@ function showMenu() {
 
 function renderSession() {
     playerLabel.textContent = session ? `${session.username} (${session.provider === 'guest' ? 'GUEST' : 'SIGNED IN'})` : 'Not connected';
-    play.disabled = !session || busy;
+    play.disabled = !session || busy || !roomSelect.value;
+    numberRoomForm.querySelector('button').disabled = !session || busy;
+    createRoomForm.querySelector('button').disabled = !session || busy;
     login.hidden = !!session && session.provider !== 'guest';
     logout.hidden = !session || session.provider === 'guest';
 }
@@ -80,6 +85,7 @@ function saveSession(payload) {
     }
     session = next;
     renderSession();
+    refreshRooms(next.token);
 }
 
 async function requestJson(url, init) {
@@ -87,6 +93,51 @@ async function requestJson(url, init) {
     const body = await response.json();
     if (!response.ok) throw new Error(body.error || 'Server request failed.');
     return body;
+}
+
+async function refreshRooms(token) {
+    try {
+        const [publicRooms, ownRooms] = await Promise.all([
+            requestJson('/api/rooms'),
+            requestJson('/api/rooms/mine', {headers: {Authorization: `Bearer ${token}`}})
+        ]);
+        if (session?.token !== token) return;
+        const selected = roomSelect.value || requestedRoom;
+        const combined = new Map([...publicRooms, ...ownRooms].map(room => [room.id, room]));
+        roomSelect.replaceChildren(...Array.from(combined.values(), room =>
+            new Option(`${room.id}${room.private ? ' (PRIVATE)' : room.requiresPassword ? ' (PASSWORD)' : ''}`, room.id)));
+        if (combined.has(selected)) roomSelect.value = selected;
+        renderSession();
+    } catch (error) {
+        if (session?.token !== token) return;
+        console.error('Could not refresh rooms:', error);
+        message.textContent = 'Could not refresh your room list.';
+    }
+}
+
+async function enterRoom(id, create = false) {
+    if (!session || busy) return;
+    busy = true;
+    message.textContent = '';
+    renderSession();
+    try {
+        const room = await requestJson(create ? '/api/rooms/create' : '/api/rooms/join', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json', Authorization: `Bearer ${session.token}`},
+            body: JSON.stringify(create ? {id} : {id, password: roomPassword.value})
+        });
+        roomPassword.value = '';
+        const url = new URL(location.href);
+        url.searchParams.set('play', '1');
+        url.searchParams.set('room', room.id);
+        location.assign(url.href);
+    } catch (error) {
+        console.error('Could not enter room:', error);
+        message.textContent = error.message;
+    } finally {
+        busy = false;
+        renderSession();
+    }
 }
 
 async function initialize() {
@@ -108,7 +159,8 @@ async function initialize() {
             }
         }
         if (!session) saveSession(await requestJson('/api/auth/guest', {method: 'POST'}));
-        message.textContent = '';
+        message.textContent = window.pixameRoomError || '';
+        window.pixameRoomError = '';
     } catch (error) {
         console.error('Could not initialize player:', error);
         message.textContent = error.message;
@@ -156,11 +208,15 @@ login.addEventListener('click', () => {
 });
 document.getElementById('menu-back').addEventListener('click', showMenu);
 play.addEventListener('click', () => {
-    if (!session || busy) return;
-    const url = new URL(location.href);
-    url.searchParams.set('play', '1');
-    url.searchParams.set('room', roomSelect.value);
-    location.assign(url.href);
+    enterRoom(roomSelect.value);
+});
+numberRoomForm.addEventListener('submit', event => {
+    event.preventDefault();
+    enterRoom(document.getElementById('number-room-id').value);
+});
+createRoomForm.addEventListener('submit', event => {
+    event.preventDefault();
+    enterRoom(document.getElementById('create-room-id').value, true);
 });
 logout.addEventListener('click', async () => {
     if (!session || busy) return;

@@ -188,7 +188,14 @@ test('friends can search, invite, block and retain private messages across resta
   const bId = (await b.timeout(3000).emitWithAck('friendsList')).code;
   const cId = (await c.timeout(3000).emitWithAck('friendsList')).code;
   const menu = await connect(alice.token, null, true);
-  assert.equal((await menu.timeout(3000).emitWithAck('friendsList')).code, aId);
+  const menuList = await menu.timeout(3000).emitWithAck('friendsList');
+  assert.equal(menuList.code, aId);
+  assert.equal(menuList.roomPlayers, null);
+  assert.deepEqual((await a.timeout(3000).emitWithAck('friendsList')).roomPlayers, []);
+  await connect(bob.token, 'lobby1');
+  await connect(bob.token, 'lobby1');
+  assert.deepEqual((await a.timeout(3000).emitWithAck('friendsList')).roomPlayers,
+    [{id: bId, username: 'SocialBob', canRequest: true}]);
   assert.match((await menu.timeout(3000).emitWithAck('friendInvite', bId)).error, /enter a room/i);
   assert.match((await menu.timeout(3000).emitWithAck('blockEdit', {x: 1, y: 1, z: 1, removed: true, placedType: null})).error, /enter a room/i);
   assert.match((await menu.timeout(3000).emitWithAck('roomSwitchBarrier')).error, /not in a room/i);
@@ -199,6 +206,7 @@ test('friends can search, invite, block and retain private messages across resta
   assert.match((await c.timeout(3000).emitWithAck('privateHistory', {id: aId})).error, /friends/i);
   const request = once(b, 'friendRequest');
   assert.deepEqual(await a.timeout(3000).emitWithAck('friendAction', {action: 'request', username: bId}), {ok: true});
+  assert.equal((await a.timeout(3000).emitWithAck('friendsList')).roomPlayers[0].canRequest, false);
   assert.equal((await request)[0].username, 'SocialAlice');
   assert.deepEqual(await b.timeout(3000).emitWithAck('friendAction', {action: 'accept', id: aId}), {ok: true});
   const incoming = once(b, 'privateMessage');
@@ -222,6 +230,7 @@ test('friends can search, invite, block and retain private messages across resta
   assert.match((await c.timeout(3000).emitWithAck('acceptInvite', invitation.id)).error, /no longer available/);
   assert.equal((await b.timeout(3000).emitWithAck('acceptInvite', invitation.id)).room, 'lobby1');
   assert.deepEqual(await b.timeout(3000).emitWithAck('friendAction', {action: 'block', id: aId}), {ok: true});
+  assert.deepEqual((await a.timeout(3000).emitWithAck('friendsList')).roomPlayers, []);
   assert.match((await a.timeout(3000).emitWithAck('privateMessage', {id: bId, text: 'blocked'})).error, /unavailable/);
   assert.equal((await a.timeout(3000).emitWithAck('playerSearch', 'SocialBob')).results.length, 0);
   assert.match((await a.timeout(3000).emitWithAck('friendInvite', bId)).error, /unavailable/);
@@ -497,6 +506,7 @@ test('admin moderation and room archive are authorized and preserve saves', asyn
   assert.equal((await fetch(base + '/api/auth/session', { headers: { Authorization: `Bearer ${user.token}` } })).status, 401);
   assert.equal((await post('/api/admin/rooms/archive', { id: 'testroom' }, admin.token)).status, 200);
   assert.equal((await fetch(base + '/api/rooms').then(response => response.json())).some(room => room.id === 'testroom'), false);
+  assert.equal((await post('/api/rooms/join', { id: 'testroom' }, admin.token)).status, 404);
   await stopServer(server);
   server = await startServer(directory, port, { PIXAME_ADMIN_GOOGLE_EMAIL: 'admin@example.test' });
   admin = await googleLogin('admin-token');
@@ -561,7 +571,130 @@ test('Google sign-in verifies identity and retains its separate profile after re
   assert.deepEqual((await session.json()).profile, profile);
 });
 
-test('tree species, cave blocks and short grass survive profile and world saves', async t => {
+test('numbered and owned rooms enforce access and preserve invitations across restarts', {timeout: 30000}, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-owned-room-test-'));
+  const port = await unusedPort();
+  let server = await startServer(directory, port);
+  const sockets = [];
+  t.after(async () => {
+    sockets.forEach(socket => socket.disconnect());
+    await stopServer(server);
+    fs.rmSync(directory, {recursive: true, force: true});
+  });
+  const base = `http://127.0.0.1:${port}`;
+  const post = (url, body, token, room) => fetch(base + url, {
+    method: 'POST', headers: {'Content-Type': 'application/json',
+      ...(token ? {Authorization: `Bearer ${token}`} : {}), ...(room ? {'X-Pixame-Room': room} : {})},
+    body: JSON.stringify(body)
+  });
+  const signup = async username => (await (await post('/api/auth/signup', {username, password: 'password123'})).json());
+  const owner = await signup('RoomOwner');
+  const friend = await signup('RoomFriend');
+  const visitor = await signup('RoomVisitor');
+  const login = async username => (await (await post('/api/auth/login', {username, password: 'password123'})).json());
+  async function connect(token, room) {
+    const socket = io(base, {autoConnect: false, reconnection: false, transports: ['websocket'],
+      query: room ? {room} : {scope: 'menu'}, auth: {token}, timeout: 3000});
+    sockets.push(socket);
+    socket.connect();
+    await once(socket, 'connect');
+    return socket;
+  }
+  async function deniedSocket(token, room) {
+    const socket = io(base, {autoConnect: false, reconnection: false, transports: ['websocket'],
+      query: {room}, auth: {token}, timeout: 3000});
+    sockets.push(socket);
+    const rejected = once(socket, 'connect_error');
+    socket.connect();
+    assert.match((await rejected)[0].message, /room access/i);
+  }
+  const auth = token => ({Authorization: `Bearer ${token}`});
+  const numbered = '123456789012345678901234';
+  const numberResponse = await post('/api/rooms/join', {id: numbered}, owner.token);
+  assert.equal(numberResponse.status, 200);
+  const numberSeed = (await numberResponse.json()).seed;
+  assert.equal((await (await post('/api/rooms/join', {id: numbered}, friend.token)).json()).seed, numberSeed);
+  assert.equal((await post('/api/rooms/join', {id: '0123'}, owner.token)).status, 404);
+  assert.equal((await post('/api/rooms/join', {id: '../bad'}, owner.token)).status, 400);
+  const numberSocket = await connect(owner.token, numbered);
+  const edit = {x: 2, y: 3, z: 4, removed: false, placedType: 'stone'};
+  assert.deepEqual(await numberSocket.timeout(3000).emitWithAck('blockEdit', edit), {ok: true});
+  numberSocket.disconnect();
+
+  assert.equal((await post('/api/rooms/create', {id: 'myroom'}, owner.token)).status, 201);
+  assert.equal((await post('/api/rooms/create', {id: 'myroom'}, friend.token)).status, 409);
+  assert.equal((await fetch(base + '/api/rooms').then(r => r.json())).some(room => room.id === 'myroom'), false);
+  assert.equal((await post('/api/rooms/join', {id: 'myroom'}, visitor.token)).status, 403);
+  assert.equal((await fetch(base + '/api/auth/session', {headers: {...auth(visitor.token), 'X-Pixame-Room': 'myroom'}})).status, 403);
+  await deniedSocket(visitor.token, 'myroom');
+  assert.equal((await post('/api/rooms/settings', {id: 'myroom', private: false, password: null}, owner.token)).status, 403);
+  const ownerSocket = await connect(owner.token, 'myroom');
+  assert.equal((await post('/api/rooms/settings', {id: 'myroom', private: false, password: 'roompassword'}, friend.token)).status, 403);
+  assert.equal((await post('/api/rooms/settings', {id: 'myroom', private: false, password: 'roompassword'}, owner.token)).status, 200);
+  assert.equal((await post('/api/rooms/join', {id: 'myroom', password: 'wrong'}, visitor.token)).status, 403);
+  await deniedSocket(visitor.token, 'myroom');
+  assert.equal((await post('/api/rooms/join', {id: 'myroom', password: 'roompassword'}, visitor.token)).status, 200);
+  const visitorSocket = await connect(visitor.token, 'myroom');
+  assert.equal((await post('/api/rooms/settings', {id: 'myroom', private: true, password: null}, owner.token)).status, 200);
+  assert.equal((await fetch(base + '/api/auth/session', {headers: {...auth(visitor.token), 'X-Pixame-Room': 'myroom'}})).status, 200);
+  await deniedSocket(visitor.token, 'myroom');
+  visitorSocket.disconnect();
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal((await fetch(base + '/api/auth/session', {headers: {...auth(visitor.token), 'X-Pixame-Room': 'myroom'}})).status, 403);
+
+  const friendMenu = await connect(friend.token, null);
+  const ownerId = (await ownerSocket.timeout(3000).emitWithAck('friendsList')).code;
+  const friendId = (await friendMenu.timeout(3000).emitWithAck('friendsList')).code;
+  assert.deepEqual(await ownerSocket.timeout(3000).emitWithAck('friendAction', {action: 'request', username: friendId}), {ok: true});
+  assert.deepEqual(await friendMenu.timeout(3000).emitWithAck('friendAction', {action: 'accept', id: ownerId}), {ok: true});
+  assert.equal((await post('/api/rooms/join', {id: 'myroom'}, friend.token)).status, 403);
+  const invited = once(friendMenu, 'friendInvite');
+  assert.deepEqual(await ownerSocket.timeout(3000).emitWithAck('friendInvite', friendId), {ok: true});
+  const invitation = (await invited)[0];
+  assert.equal((await friendMenu.timeout(3000).emitWithAck('acceptInvite', invitation.id)).room, 'myroom');
+  assert.equal((await post('/api/rooms/join', {id: 'myroom'}, friend.token)).status, 200);
+  assert.ok((await fetch(base + '/api/rooms/mine', {headers: auth(friend.token)}).then(r => r.json()))
+    .some(room => room.id === 'myroom'));
+  const storedRegistry = fs.readFileSync(path.join(directory, 'rooms.json'), 'utf8');
+  assert.ok(!storedRegistry.includes('roompassword'));
+  sockets.forEach(socket => socket.disconnect());
+  await stopServer(server);
+  server = await startServer(directory, port);
+  const ownerAgain = await login('RoomOwner');
+  const friendAgain = await login('RoomFriend');
+  const visitorAgain = await login('RoomVisitor');
+  assert.equal((await (await post('/api/rooms/join', {id: numbered}, ownerAgain.token)).json()).seed, numberSeed);
+  const restoredSocket = io(base, {autoConnect: false, reconnection: false, transports: ['websocket'],
+    query: {room: numbered}, auth: {token: ownerAgain.token}, timeout: 3000});
+  sockets.push(restoredSocket);
+  const edits = once(restoredSocket, 'worldEdits');
+  restoredSocket.connect();
+  await once(restoredSocket, 'connect');
+  assert.deepEqual((await edits)[0], [edit]);
+  assert.equal((await post('/api/rooms/join', {id: 'myroom'}, friendAgain.token)).status, 200);
+  assert.equal((await post('/api/rooms/join', {id: 'myroom'}, visitorAgain.token)).status, 403);
+  const ownerRoomAgain = await connect(ownerAgain.token, 'myroom');
+  const friendRoom = await connect(friendAgain.token, 'myroom');
+  const revoked = once(friendRoom, 'roomAccessRevoked');
+  assert.deepEqual(await ownerRoomAgain.timeout(3000).emitWithAck('friendAction', {action: 'remove', id: friendId}), {ok: true});
+  assert.match((await revoked)[0].message, /access ended/i);
+  assert.equal((await post('/api/rooms/join', {id: 'myroom'}, friendAgain.token)).status, 403);
+  await deniedSocket(friendAgain.token, 'myroom');
+  const friendMenuAgain = await connect(friendAgain.token, null);
+  assert.deepEqual(await ownerRoomAgain.timeout(3000).emitWithAck('friendAction', {action: 'request', username: friendId}), {ok: true});
+  assert.deepEqual(await friendMenuAgain.timeout(3000).emitWithAck('friendAction', {action: 'accept', id: ownerId}), {ok: true});
+  assert.equal((await post('/api/rooms/join', {id: 'myroom'}, friendAgain.token)).status, 403);
+  assert.equal((await post('/api/rooms/settings', {id: 'myroom', private: false, password: 'anotherpassword'}, ownerAgain.token)).status, 200);
+  sockets.forEach(socket => socket.disconnect());
+  await stopServer(server);
+  server = await startServer(directory, port);
+  const visitorAfterRestart = await login('RoomVisitor');
+  assert.equal((await post('/api/rooms/join', {id: 'myroom', password: 'wrong'}, visitorAfterRestart.token)).status, 403);
+  assert.equal((await post('/api/rooms/join', {id: 'myroom', password: 'anotherpassword'}, visitorAfterRestart.token)).status, 200);
+  assert.ok(!fs.readFileSync(path.join(directory, 'rooms.json'), 'utf8').includes('anotherpassword'));
+});
+
+test('tree species, cave blocks, relic blocks and short grass survive profile and world saves', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-species-test-'));
   const port = await unusedPort();
   let server = await startServer(directory, port);
@@ -580,7 +713,8 @@ test('tree species, cave blocks and short grass survive profile and world saves'
     .flatMap(species => [`${species}_wood`, `${species}_leaves`]);
   const profile = {
     hotbarItems: [{ type: 'spruce_wood', count: 3 }, { type: 'cherry_leaves', count: 2 },
-      { type: 'packed_ice', count: 1 }, { type: 'short_grass', count: 3 }, ...Array(4).fill(null)],
+      { type: 'packed_ice', count: 1 }, { type: 'short_grass', count: 3 },
+      { type: 'relic_stone', count: 2 }, { type: 'prism_tile', count: 1 }, ...Array(2).fill(null)],
     backpackItems: [...treeTypes.map(type => ({ type, count: 1 })), ...Array(27 - treeTypes.length).fill(null)],
     selectedHotbarIndex: 0, position: { x: 1, y: 10, z: 2 }
   };
@@ -595,7 +729,7 @@ test('tree species, cave blocks and short grass survive profile and world saves'
     return { socket, edits: (await edits)[0] };
   }
   const first = await connect(login.token);
-  const edits = [...treeTypes, 'packed_ice', 'moss_block', 'glow_mushroom', 'mushroom_stem', 'short_grass', 'furnace']
+  const edits = [...treeTypes, 'packed_ice', 'moss_block', 'glow_mushroom', 'mushroom_stem', 'short_grass', 'relic_stone', 'prism_tile', 'furnace']
     .map((placedType, x) => ({ x, y: 2, z: 1, removed: placedType === 'short_grass', placedType }));
   for (const edit of edits) assert.deepEqual(await first.socket.timeout(3000).emitWithAck('blockEdit', edit), { ok: true });
   const furnace = edits[edits.length - 1];
@@ -613,6 +747,8 @@ test('tree species, cave blocks and short grass survive profile and world saves'
   assert.equal(login.profile.hotbarItems[1].type, 'cherry_leaves');
   assert.equal(login.profile.hotbarItems[2].type, 'packed_ice');
   assert.equal(login.profile.hotbarItems[3].type, 'short_grass');
+  assert.equal(login.profile.hotbarItems[4].type, 'relic_stone');
+  assert.equal(login.profile.hotbarItems[5].type, 'prism_tile');
   assert.deepEqual(login.profile.backpackItems.slice(0, treeTypes.length).map(item => item.type), treeTypes);
   const restored = await connect(login.token);
   assert.deepEqual(restored.edits, edits);

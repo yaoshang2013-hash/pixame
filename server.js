@@ -126,7 +126,7 @@ app.use(express.static(__dirname));
 const treeSpecies = ['spruce', 'jungle', 'acacia', 'cherry', 'birch', 'dark_oak'];
 const treeWoodTypes = new Set(['wood', ...treeSpecies.map(species => `${species}_wood`)]);
 const blockTypes = new Set(['grass', 'short_grass', 'dirt', 'sand', 'snow', 'stone', 'iron_ore', 'wood', 'leaves', 'planks', 'crafting_table', 'furnace',
-  'moss_block', 'packed_ice', 'glow_mushroom', 'mushroom_stem',
+  'moss_block', 'packed_ice', 'glow_mushroom', 'mushroom_stem', 'relic_stone', 'prism_tile',
   ...treeSpecies.flatMap(species => [`${species}_wood`, `${species}_leaves`]), ...sparkBlockDefinitions.keys()]);
 const itemTypes = new Set([...blockTypes, 'iron_ingot', 'sticks', 'wooden_pickaxe', 'stone_pickaxe', 'wooden_axe', 'stone_axe', 'wooden_sword', 'stone_sword', 'torch']);
 const accountSavePath = path.join(saveDirectory, 'accounts.json');
@@ -203,7 +203,20 @@ if (fs.existsSync(furnaceSavePath)) {
 }
 app.use('/api', (request, response, next) => {
   const roomId = request.get('x-pixame-room') || 'legacy';
-  const room = rooms.get(roomId);
+  const entry = roomId === 'legacy' ? null : roomRegistry[roomId];
+  if (roomId !== 'legacy' && (!Object.hasOwn(roomRegistry, roomId) || !entry.active)) {
+    return response.status(400).json({ error: 'Invalid room.' });
+  }
+  if (entry?.owner && !roomAccessAllowed(roomId, getAccountFromRequest(request), requestToken(request), true)) {
+    return response.status(403).json({ error: 'Room access is required.' });
+  }
+  let room;
+  try {
+    room = getRoom(roomId);
+  } catch (error) {
+    console.error('Failed to load room:', error);
+    return response.status(500).json({ error: 'Could not load room data.' });
+  }
   if (!room) return response.status(400).json({ error: 'Invalid room.' });
   request.room = room;
   next();
@@ -219,9 +232,13 @@ function createSession(accountId) {
   return token;
 }
 
-function getAccountFromRequest(request) {
+function requestToken(request) {
   const header = request.get('authorization') || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+  return header.startsWith('Bearer ') ? header.slice(7) : '';
+}
+
+function getAccountFromRequest(request) {
+  const token = requestToken(request);
   const accountId = sessions.get(token);
   if (!accountId) return null;
   const account = Object.values(accounts).find(entry => entry.id === accountId);
@@ -284,7 +301,14 @@ app.post('/api/auth/guest', (request, response) => {
 
 app.post('/api/auth/logout', (request, response) => {
   const header = request.get('authorization') || '';
-  if (header.startsWith('Bearer ')) sessions.delete(header.slice(7));
+  if (header.startsWith('Bearer ')) {
+    const token = header.slice(7);
+    sessions.delete(token);
+    roomPasswordGrants.delete(token);
+    for (const socket of io.sockets.sockets.values()) {
+      if (socket.handshake.auth?.token === token) socket.disconnect(true);
+    }
+  }
   response.json({ ok: true });
 });
 
@@ -480,15 +504,173 @@ const initialRoomRegistry = {
 let roomRegistry = fs.existsSync(roomRegistryPath) ? JSON.parse(fs.readFileSync(roomRegistryPath, 'utf8')) : initialRoomRegistry;
 if (!roomRegistry || typeof roomRegistry !== 'object' || Array.isArray(roomRegistry) ||
     !Object.entries(roomRegistry).every(([id, room]) => /^[a-z0-9_-]{1,24}$/.test(id) && id !== 'legacy' &&
-      room && Number.isInteger(room.seed) && room.seed >= 1 && room.seed <= 2147483647 && typeof room.active === 'boolean') ||
+      room && Number.isInteger(room.seed) && room.seed >= 1 && room.seed <= 2147483647 && typeof room.active === 'boolean' &&
+      (room.owner === undefined ? room.private === undefined :
+        typeof room.owner === 'string' && /^[a-f0-9-]{36}$/i.test(room.owner) &&
+        typeof room.private === 'boolean' && Array.isArray(room.invited) &&
+        room.invited.every(id => typeof id === 'string' && /^[a-f0-9-]{36}$/i.test(id)) &&
+        Number.isSafeInteger(room.accessVersion) && room.accessVersion >= 0 &&
+        ((room.passwordSalt === null && room.passwordHash === null) ||
+          (!room.private && /^[a-f0-9]{32}$/.test(room.passwordSalt) && /^[a-f0-9]{128}$/.test(room.passwordHash))))) ||
     !Object.values(roomRegistry).some(room => room.active)) {
   throw new Error('Invalid room registry; refusing to overwrite room data.');
 }
 const rooms = new Map([['legacy', createRoom('legacy')]]);
-for (const [id, entry] of Object.entries(roomRegistry)) if (entry.active) rooms.set(id, createRoom(id));
+const roomPasswordGrants = new Map();
+const roomGrandfathered = new Map();
+const roomAttempts = new Map();
+function getRoom(id) {
+  if (id !== 'legacy' && (!Object.hasOwn(roomRegistry, id) || !roomRegistry[id].active)) return null;
+  if (!rooms.has(id)) rooms.set(id, createRoom(id));
+  const room = rooms.get(id);
+  room.lastUsed = Date.now();
+  return room;
+}
+function roomAccessAllowed(id, account, token, allowExisting = false) {
+  const entry = Object.hasOwn(roomRegistry, id) ? roomRegistry[id] : null;
+  if (!entry?.active) return false;
+  if (!entry.owner) return true;
+  if (!account) return false;
+  if (entry.owner === account.id) return true;
+  if (allowExisting && roomGrandfathered.get(id)?.has(account.id) &&
+      Array.from(io.sockets.sockets.values()).some(socket => socket.data.room?.id === id && socket.data.account.id === account.id)) return true;
+  if (entry.private) return entry.invited.includes(account.id) && areFriends(entry.owner, account.id) &&
+    !blockedBetween(entry.owner, account.id);
+  if (!entry.passwordHash) return true;
+  return roomPasswordGrants.get(token)?.get(id) === entry.accessVersion;
+}
+function roomDescription(id, entry) {
+  return {id, seed: entry.seed, requiresPassword: !!entry.passwordHash, private: !!entry.private};
+}
+function roomRateLimit(key, limit, interval) {
+  const now = Date.now();
+  const recent = (roomAttempts.get(key) || []).filter(time => time > now - interval);
+  if (recent.length >= limit) return false;
+  recent.push(now);
+  roomAttempts.set(key, recent);
+  return true;
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, times] of roomAttempts) if (times[times.length - 1] < now - 3600000) roomAttempts.delete(key);
+  for (const [id, room] of rooms) {
+    if (id !== 'legacy' && room.lastUsed < now - 60000 &&
+        !Array.from(io.sockets.sockets.values()).some(socket => socket.data.room === room)) rooms.delete(id);
+  }
+}, 60000).unref();
 
 app.get('/api/rooms', (request, response) => {
-  response.json(Object.entries(roomRegistry).filter(([, room]) => room.active).map(([id, room]) => ({ id, seed: room.seed })));
+  response.json(Object.entries(roomRegistry).filter(([id, room]) => room.active && !room.private && !/^[1-9]\d*$/.test(id))
+    .map(([id, room]) => roomDescription(id, room)));
+});
+
+function requireAccount(request, response, next) {
+  const account = getAccountFromRequest(request);
+  if (!account) return response.status(401).json({error: 'Sign in is required.'});
+  request.account = account;
+  next();
+}
+
+app.get('/api/rooms/mine', requireAccount, (request, response) => {
+  response.json(Object.entries(roomRegistry).filter(([id, room]) => room.active && room.owner &&
+    (room.owner === request.account.id || room.private && roomAccessAllowed(id, request.account, requestToken(request))))
+    .map(([id, room]) => roomDescription(id, room)));
+});
+
+app.get('/api/rooms/current', requireAccount, (request, response) => {
+  const id = request.query.id;
+  if (typeof id !== 'string' || !roomAccessAllowed(id, request.account, requestToken(request), true)) {
+    return response.status(403).json({error: 'Room access is required.'});
+  }
+  response.json({...roomDescription(id, roomRegistry[id]), isOwner: roomRegistry[id].owner === request.account.id});
+});
+
+app.post('/api/rooms/join', requireAccount, async (request, response) => {
+  const id = typeof request.body?.id === 'string' ? request.body.id.trim().toLowerCase() : '';
+  if (!/^[a-z0-9_-]{1,24}$/.test(id) || id === 'legacy') return response.status(400).json({error: 'Invalid room ID.'});
+  let entry = Object.hasOwn(roomRegistry, id) ? roomRegistry[id] : null;
+  if (!entry) {
+    if (!/^[1-9]\d{0,23}$/.test(id)) return response.status(404).json({error: 'Room not found.'});
+    if (!roomRateLimit(`create:${request.account.id}`, 5, 60000) ||
+        !roomRateLimit(`create-ip:${request.ip}`, 20, 60000)) return response.status(429).json({error: 'Please wait before creating more rooms.'});
+    if (Object.keys(roomRegistry).length >= 10000) return response.status(503).json({error: 'The server room limit has been reached.'});
+    entry = {seed: crypto.randomInt(1, 2147483647), active: true};
+    try {
+      saveJson(roomRegistryPath, {...roomRegistry, [id]: entry});
+      roomRegistry = {...roomRegistry, [id]: entry};
+    } catch (error) {
+      console.error('Failed to create numbered room:', error);
+      return response.status(500).json({error: 'Could not create the room.'});
+    }
+  }
+  if (!entry.active) return response.status(404).json({error: 'Room not found.'});
+  if (!roomAccessAllowed(id, request.account, requestToken(request))) {
+    if (entry.private || !entry.passwordHash) return response.status(403).json({error: 'This room requires an invitation from its owner.'});
+    if (!roomRateLimit(`password:${request.account.id}`, 10, 60000) ||
+        !roomRateLimit(`password-ip:${request.ip}`, 30, 60000)) return response.status(429).json({error: 'Please wait before trying another password.'});
+    const password = request.body?.password;
+    if (typeof password !== 'string' || password.length > 128) return response.status(400).json({error: 'Enter the room password.'});
+    const actual = await new Promise((resolve, reject) => crypto.scrypt(password, entry.passwordSalt, 64, (error, key) => error ? reject(error) : resolve(key)));
+    if (!crypto.timingSafeEqual(actual, Buffer.from(entry.passwordHash, 'hex'))) return response.status(403).json({error: 'Incorrect room password.'});
+    if (roomRegistry[id] !== entry || getAccountFromRequest(request)?.id !== request.account.id) return response.status(409).json({error: 'Room settings or session changed. Please try again.'});
+    const token = requestToken(request);
+    if (!roomPasswordGrants.has(token)) roomPasswordGrants.set(token, new Map());
+    roomPasswordGrants.get(token).set(id, entry.accessVersion);
+  }
+  response.json(roomDescription(id, entry));
+});
+
+app.post('/api/rooms/create', requireAccount, (request, response) => {
+  const id = typeof request.body?.id === 'string' ? request.body.id.trim().toLowerCase() : '';
+  if (!/^[a-z][a-z0-9_-]{2,23}$/.test(id) || id === 'legacy') return response.status(400).json({error: 'Room ID must start with a letter and contain 3-24 letters, numbers, underscores or hyphens.'});
+  if (Object.hasOwn(roomRegistry, id)) return response.status(409).json({error: 'Room ID is already in use.'});
+  if (!roomRateLimit(`create:${request.account.id}`, 5, 60000) ||
+      !roomRateLimit(`create-ip:${request.ip}`, 20, 60000)) return response.status(429).json({error: 'Please wait before creating more rooms.'});
+  if (Object.keys(roomRegistry).length >= 10000) return response.status(503).json({error: 'The server room limit has been reached.'});
+  const entry = {seed: crypto.randomInt(1, 2147483647), active: true, owner: request.account.id,
+    private: true, invited: [], passwordSalt: null, passwordHash: null, accessVersion: 0};
+  try {
+    saveJson(roomRegistryPath, {...roomRegistry, [id]: entry});
+    roomRegistry = {...roomRegistry, [id]: entry};
+  } catch (error) {
+    console.error('Failed to create player room:', error);
+    return response.status(500).json({error: 'Could not create the room.'});
+  }
+  response.status(201).json(roomDescription(id, entry));
+});
+
+app.post('/api/rooms/settings', requireAccount, async (request, response) => {
+  const {id, private: isPrivate, password} = request.body || {};
+  const entry = typeof id === 'string' && Object.hasOwn(roomRegistry, id) ? roomRegistry[id] : null;
+  if (!entry?.active || entry.owner !== request.account.id) return response.status(403).json({error: 'Only the room owner can change its settings.'});
+  if (!Array.from(io.sockets.sockets.values()).some(socket => socket.data.room?.id === id && socket.data.account.id === request.account.id)) {
+    return response.status(403).json({error: 'Enter the room to change its settings.'});
+  }
+  if (typeof isPrivate !== 'boolean' || (password !== null && (typeof password !== 'string' || password.length < 8 || password.length > 128)) ||
+      (isPrivate && password !== null)) return response.status(400).json({error: 'Use a password of 8-128 characters for a public room, or leave it empty.'});
+  if (!roomRateLimit(`settings:${request.account.id}`, 10, 60000)) return response.status(429).json({error: 'Please wait before changing settings again.'});
+  let salt = null, hash = null;
+  if (password !== null) {
+    salt = crypto.randomBytes(16).toString('hex');
+    hash = (await new Promise((resolve, reject) => crypto.scrypt(password, salt, 64, (error, key) => error ? reject(error) : resolve(key)))).toString('hex');
+  }
+  if (roomRegistry[id] !== entry || getAccountFromRequest(request)?.id !== request.account.id ||
+      !Array.from(io.sockets.sockets.values()).some(socket => socket.data.room?.id === id && socket.data.account.id === request.account.id)) {
+    return response.status(409).json({error: 'Room settings or session changed. Please try again.'});
+  }
+  const updated = {...entry, private: isPrivate, passwordSalt: salt, passwordHash: hash, accessVersion: entry.accessVersion + 1};
+  try {
+    saveJson(roomRegistryPath, {...roomRegistry, [id]: updated});
+    roomRegistry = {...roomRegistry, [id]: updated};
+  } catch (error) {
+    console.error('Failed to save room settings:', error);
+    return response.status(500).json({error: 'Could not save room settings.'});
+  }
+  if ((!entry.private && isPrivate) || (!isPrivate && hash)) {
+    roomGrandfathered.set(id, new Set(Array.from(io.sockets.sockets.values())
+      .filter(socket => socket.data.room?.id === id).map(socket => socket.data.account.id)));
+  }
+  response.json(roomDescription(id, updated));
 });
 
 function requireAdmin(request, response, next) {
@@ -504,7 +686,9 @@ app.get('/api/admin/status', requireAdmin, (request, response) => {
     accountId: socket.data.account.id, username: socket.data.account.username, room: socket.data.room?.id || null
   }));
   const activeBans = Object.entries(bans).filter(([id]) => isBanned(id)).map(([accountId, ban]) => ({ accountId, until: ban.until }));
-  response.json({ online, bans: activeBans, rooms: roomRegistry });
+  const visibleRooms = Object.fromEntries(Object.entries(roomRegistry).map(([id, room]) =>
+    [id, {seed: room.seed, active: room.active}]));
+  response.json({ online, bans: activeBans, rooms: visibleRooms });
 });
 
 app.post('/api/admin/rooms', requireAdmin, (request, response) => {
@@ -687,11 +871,20 @@ function saveWorldEdits(room) {
 io.use((socket, next) => {
   const menu = socket.handshake.query.scope === 'menu';
   const roomId = socket.handshake.query.room || 'legacy';
-  const room = menu ? null : rooms.get(roomId);
-  if (!menu && !room) return next(new Error('Invalid room.'));
   const accountId = sessions.get(socket.handshake.auth?.token);
   const account = Object.values(accounts).find(entry => entry.id === accountId);
   if (!account || isBanned(account.id)) return next(new Error('Sign in is required or your account is banned.'));
+  if (!menu && roomId !== 'legacy' && !roomAccessAllowed(roomId, account, socket.handshake.auth?.token)) {
+    return next(new Error('Room access is required.'));
+  }
+  let room;
+  try {
+    room = menu ? null : getRoom(roomId);
+  } catch (error) {
+    console.error('Failed to load socket room:', error);
+    return next(new Error('Could not load room data.'));
+  }
+  if (!menu && !room) return next(new Error('Invalid room.'));
   socket.data.room = room;
   socket.data.account = account;
   next();
@@ -813,8 +1006,19 @@ io.on('connection', socket => {
         return target ? {id, username: target.username, online: online.has(id) && !blocked,
           unread: includeUnread && !blocked && hasUnread(account.id, id)} : null;
       };
+      const roomPlayers = new Map();
+      if (room) {
+        for (const other of io.sockets.sockets.values()) {
+          const target = other.data.account;
+          if (other.data.room !== room || target.id === account.id || blockedBetween(account.id, target.id)) continue;
+          const related = friends.friendships.some(pair => pair.includes(account.id) && pair.includes(target.id)) ||
+            friends.requests.some(pair => pair.includes(account.id) && pair.includes(target.id));
+          roomPlayers.set(target.id, {id: target.id, username: target.username, canRequest: !related});
+        }
+      }
       acknowledge({
         code: account.id,
+        roomPlayers: room ? Array.from(roomPlayers.values()) : null,
         friends: friends.friendships.filter(pair => pair.includes(account.id))
           .map(pair => describe(pair[0] === account.id ? pair[1] : pair[0], true)).filter(Boolean),
         incoming: friends.requests.filter(pair => pair[1] === account.id).map(pair => describe(pair[0])).filter(Boolean),
@@ -874,6 +1078,26 @@ io.on('connection', socket => {
       }
       next.blocks = next.blocks.filter(entry => !(entry[0] === account.id && entry[1] === target.id));
     }
+    if (payload.action === 'remove' || payload.action === 'block') {
+      const updatedRooms = {...roomRegistry};
+      let changed = false;
+      for (const [id, entry] of Object.entries(roomRegistry)) {
+        if (!entry.owner || !pair.includes(entry.owner)) continue;
+        const other = entry.owner === account.id ? target.id : account.id;
+        if (!entry.invited.includes(other)) continue;
+        updatedRooms[id] = {...entry, invited: entry.invited.filter(id => id !== other)};
+        changed = true;
+      }
+      if (changed) {
+        try {
+          saveJson(roomRegistryPath, updatedRooms);
+          roomRegistry = updatedRooms;
+        } catch (error) {
+          console.error('Failed to revoke room invitations:', error);
+          return reply({error: 'Could not revoke room invitations.'});
+        }
+      }
+    }
     try {
       saveJson(friendsPath, next);
     } catch (error) {
@@ -883,6 +1107,16 @@ io.on('connection', socket => {
     friends.friendships = next.friendships;
     friends.requests = next.requests;
     friends.blocks = next.blocks;
+    if (payload.action === 'remove' || payload.action === 'block') {
+      for (const other of io.sockets.sockets.values()) {
+        const entry = roomRegistry[other.data.room?.id];
+        if (!entry?.private || !pair.includes(entry.owner) || other.data.account.id === entry.owner ||
+            !pair.includes(other.data.account.id)) continue;
+        roomGrandfathered.get(other.data.room.id)?.delete(other.data.account.id);
+        other.emit('roomAccessRevoked', {message: 'Room access ended because the friendship was removed or blocked.'});
+        other.disconnect(true);
+      }
+    }
     io.emit('friendsChanged');
     if (payload.action === 'request') emitToAccount(target.id, 'friendRequest', {id: account.id, username: account.username});
     reply({ok: true});
@@ -996,6 +1230,8 @@ io.on('connection', socket => {
   socket.on('friendInvite', (targetId, acknowledge) => {
     const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
     if (!room) return reply({error: 'Enter a room before inviting a friend.'});
+    const entry = roomRegistry[room.id];
+    if (entry?.private && entry.owner !== account.id) return reply({error: 'Only the owner can invite players to this private room.'});
     const target = Object.values(accounts).find(item => item.id === targetId);
     if (!target || !areFriends(account.id, target.id) || blockedBetween(account.id, target.id) ||
         !Array.from(io.sockets.sockets.values()).some(other => other.data.account.id === target.id)) {
@@ -1013,10 +1249,29 @@ io.on('connection', socket => {
   socket.on('acceptInvite', (id, acknowledge) => {
     const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
     const invite = roomInvites.get(id);
-    if (!invite || invite.to !== account.id || invite.expires < Date.now() || !rooms.has(invite.room) ||
+    const entry = invite?.room === 'legacy' ? {active: true} :
+      invite && Object.hasOwn(roomRegistry, invite.room) ? roomRegistry[invite.room] : null;
+    if (!invite || invite.to !== account.id || invite.expires < Date.now() || !entry?.active ||
         !areFriends(invite.from, invite.to) || blockedBetween(invite.from, invite.to)) {
       return reply({error: 'This invitation is no longer available.'});
     }
+    if (entry.private) {
+      if (entry.owner !== invite.from) return reply({error: 'Only the room owner can invite players.'});
+      if (!entry.invited.includes(account.id)) {
+        if (entry.invited.length >= 500) return reply({error: 'This room has reached its invitation limit.'});
+        const updated = {...entry, invited: [...entry.invited, account.id]};
+        try {
+          saveJson(roomRegistryPath, {...roomRegistry, [invite.room]: updated});
+          roomRegistry = {...roomRegistry, [invite.room]: updated};
+        } catch (error) {
+          console.error('Failed to save room invitation:', error);
+          return reply({error: 'Could not save your room invitation.'});
+        }
+      }
+    } else if (entry.passwordHash && !roomAccessAllowed(invite.room, account, socket.handshake.auth?.token)) {
+      return reply({error: 'This room requires its password. Join it from the main menu.'});
+    }
+    roomInvites.delete(id);
     reply({room: invite.room});
   });
 
@@ -1067,6 +1322,8 @@ io.on('connection', socket => {
     if (room) {
       delete players[socket.id];
       socket.broadcast.to(room.id).emit('playerDisconnected', socket.id);
+      if (!Array.from(io.sockets.sockets.values()).some(other => other.id !== socket.id &&
+          other.data.room === room && other.data.account.id === account.id)) roomGrandfathered.get(room.id)?.delete(account.id);
     }
     if (!otherConnections().length) {
       pendingDepartures.set(account.id, setTimeout(() => {

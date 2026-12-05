@@ -95,7 +95,7 @@
     const changed = [];
     try {
       scene.traverse(object => {
-        if (object.isSprite) {
+        if (object.isSprite || object.userData.lightingSky) {
           changed.push({object, visible: object.visible});
           object.visible = false;
         } else if (object.isMesh && object.material) {

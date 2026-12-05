@@ -125,6 +125,28 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
             if (error || result?.error || !result?.friends) { friendsMessage.textContent = result?.error || 'Could not load friends.'; return; }
             mySocialId = result.code;
             document.getElementById('friend-code').textContent = `Your friend code: ${result.code}`;
+            const roomPlayers = document.getElementById('room-player-list');
+            roomPlayers.replaceChildren();
+            if (result.roomPlayers) {
+                const heading = document.createElement('strong');
+                heading.textContent = 'PLAYERS IN THIS ROOM';
+                roomPlayers.appendChild(heading);
+                for (const player of result.roomPlayers) {
+                    const row = document.createElement('div');
+                    row.className = 'friend-row';
+                    const name = document.createElement('span');
+                    name.textContent = player.username;
+                    row.appendChild(name);
+                    if (player.canRequest) {
+                        const button = document.createElement('button');
+                        button.type = 'button';
+                        button.textContent = 'ADD';
+                        button.addEventListener('click', () => friendAction('request', {username: player.id}));
+                        row.appendChild(button);
+                    }
+                    roomPlayers.appendChild(row);
+                }
+            }
             friendsList.replaceChildren();
             for (const [label, entries] of [['FRIENDS', result.friends], ['REQUESTS', result.incoming],
                 ['SENT', result.outgoing], ['BLOCKED', result.blocked]]) {

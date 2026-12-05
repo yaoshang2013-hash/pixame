@@ -6,6 +6,24 @@ const vm = require('node:vm');
 const THREE = require('three');
 const biomes = require('../biomes.js');
 const caves = require('../caves.js');
+const ruins = require('../ruins.js');
+
+test('ruins are deterministic, stay away from spawn and avoid unsuitable terrain', () => {
+  const land = () => ({height: 12, isWater: false});
+  assert.deepEqual(ruins.blocksForChunk(0, 0, 1, land), []);
+  const sites = [];
+  for (let x = -20; x <= 20; x++) for (let z = -20; z <= 20; z++) {
+    const blocks = ruins.blocksForChunk(x, z, 1, land);
+    if (blocks.length) {
+      sites.push({x, z, blocks});
+      assert.deepEqual(blocks, ruins.blocksForChunk(x, z, 1, land));
+      assert.ok(blocks.every(([bx, , bz]) => Math.floor(bx / 32) === x && Math.floor(bz / 32) === z));
+    }
+  }
+  assert.ok(sites.length > 10);
+  const site = sites[0];
+  assert.deepEqual(ruins.blocksForChunk(site.x, site.z, 1, () => ({height: 1, isWater: true})), []);
+});
 
 test('biome regions span multiple 32-block chunks, including negative coordinates', () => {
   assert.equal(biomes.chunkSize, 32);
@@ -58,8 +76,11 @@ test('old and invalid saved render settings preserve other preferences', () => {
   const old = load({cameraSensitivity: 1.5, cameraView: 'thirdBack'});
   assert.equal(old.settings.highRenderRadius, 8);
   assert.equal(old.settings.lowRenderRadius, 128);
+  assert.equal(old.settings.renderScale, 1);
   assert.equal(old.settings.cameraSensitivity, 1.5);
   assert.equal(old.settings.cameraView, 'thirdBack');
+  assert.equal(old.settings.thirdPersonFacing, 'camera');
+  assert.equal(old.settings.thirdPersonDistance, 4.5);
   assert.equal(old.settings.sunRaytrace, false);
   assert.equal(old.settings.lightingQuality, 'off');
   assert.equal(old.error, '');
@@ -76,6 +97,11 @@ test('old and invalid saved render settings preserve other preferences', () => {
   assert.equal(valid.settings.lowRenderRadius, 20);
   assert.equal(load({sunRaytrace: true}).settings.sunRaytrace, true);
   assert.equal(load({lightingQuality: 'ultra', godrays: true}).settings.lightingQuality, 'ultra');
+  assert.equal(load({thirdPersonFacing: 'movement'}).settings.thirdPersonFacing, 'movement');
+  assert.equal(load({thirdPersonDistance: 7}).settings.thirdPersonDistance, 7);
+  assert.equal(load({thirdPersonDistance: 100}).settings.thirdPersonDistance, 8);
+  assert.equal(load({renderScale: 0.75}).settings.renderScale, 0.75);
+  assert.equal(load({renderScale: 4}).settings.renderScale, 1);
   const invalidLighting = load({lightingQuality: 'invalid'});
   assert.equal(invalidLighting.settings.lightingQuality, 'off');
   assert.match(invalidLighting.error, /lighting quality/i);
@@ -88,6 +114,38 @@ test('old and invalid saved render settings preserve other preferences', () => {
     assert.ok(result.error);
     assert.equal(result.warnings.length, 1);
   }
+});
+
+test('low-power preset reduces render cost without changing unrelated settings', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
+  const start = source.indexOf("        lowPowerPresetButton.addEventListener('click'");
+  const end = source.indexOf("        cameraPerspectiveSelect.addEventListener('change'", start);
+  assert.ok(start !== -1 && end !== -1);
+  let handler;
+  const calls = [];
+  const context = vm.createContext({
+    lowPowerPresetButton: {addEventListener: (name, callback) => { handler = callback; }},
+    gameSettings: {cameraView: 'thirdBack', highRenderRadius: 8, lowRenderRadius: 128,
+      renderScale: 1, sunRaytrace: true, godrays: true, lightingQuality: 'high'},
+    applySunRaytraceSettings: () => calls.push('sun'),
+    applyGodraysSettings: () => calls.push('godrays'),
+    applyLightingSettings: () => calls.push('lighting'),
+    applyTerrainRenderSettings: () => calls.push('terrain'),
+    renderSettings: () => calls.push('render'),
+    saveGameSettings: () => { calls.push('save'); return true; },
+    settingsMessage: {textContent: ''}
+  });
+  vm.runInContext(source.slice(start, end), context);
+  handler();
+  assert.equal(context.gameSettings.highRenderRadius, 4);
+  assert.equal(context.gameSettings.lowRenderRadius, 32);
+  assert.equal(context.gameSettings.renderScale, 0.75);
+  assert.equal(context.gameSettings.sunRaytrace, false);
+  assert.equal(context.gameSettings.godrays, false);
+  assert.equal(context.gameSettings.lightingQuality, 'off');
+  assert.equal(context.gameSettings.cameraView, 'thirdBack');
+  assert.deepEqual(calls, ['sun', 'godrays', 'lighting', 'terrain', 'render', 'save']);
+  assert.match(context.settingsMessage.textContent, /applied/);
 });
 
 test('lower render distances unload chunks and cancel obsolete far terrain generation', () => {
@@ -175,6 +233,23 @@ test('medium terrain atlas downsamples every texture tile to 4 by 4', () => {
   ]);
 });
 
+test('relic textures use the active atlas stone tile as their base', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
+  const start = source.indexOf('        function drawRelicTextures(context)');
+  const end = source.indexOf('        drawRelicTextures(actx);', start);
+  assert.ok(start !== -1 && end !== -1);
+  const context = vm.createContext({tile: 16, relicTileStart: 44});
+  vm.runInContext(source.slice(start, end), context);
+  for (const canvas of [{name: 'fallback'}, {name: 'loaded texture pack'}]) {
+    const draws = [];
+    context.drawRelicTextures({canvas, drawImage: (...args) => draws.push(args), fillRect() {}});
+    assert.deepEqual(draws, [
+      [canvas, 192, 0, 16, 16, 704, 0, 16, 16],
+      [canvas, 192, 0, 16, 16, 720, 0, 16, 16]
+    ]);
+  }
+});
+
 test('terrain builds are batched and discard superseded pending chunks', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
   const start = source.indexOf('        function removeTerrainChunk(');
@@ -210,7 +285,7 @@ test('terrain builds are batched and discard superseded pending chunks', () => {
 test('terrain visibility retains nearby shadow casters and culls off-screen chunks', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
   const start = source.indexOf('        const terrainFrustum =');
-  const end = source.indexOf('        function updateBlockShadowCasting(', start);
+  const end = source.indexOf('        let sunRaytrace = null;', start);
   assert.ok(start !== -1 && end !== -1);
   const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1000);
   camera.position.set(0, 2, 0);
@@ -220,15 +295,27 @@ test('terrain visibility retains nearby shadow casters and culls off-screen chun
   const front = chunk(0, -2, 'medium', [-1, 0, -64], [1, 5, -63]);
   const behind = chunk(0, 2, 'medium', [-1, 0, 63], [1, 5, 64]);
   const nearbyShadow = chunk(0, 0, 'high', [-1, 0, 1], [1, 5, 2]);
+  const distantShadow = chunk(0, 2, 'high', [-1, 0, 64], [1, 5, 65]);
+  const caster = {userData: {blockShadowCaster: true}};
+  distantShadow.group.traverse = callback => callback(caster);
+  for (const other of [front, behind, nearbyShadow]) other.group.traverse = () => {};
   const context = vm.createContext({
-    THREE, camera, chunkSize: 32, blockShadowRadius: 24,
-    terrainChunks: new Map([['front', front], ['behind', behind], ['nearby', nearbyShadow]])
+    THREE, camera, chunkSize: 32, blockShadowRadius: 24, gameSettings: {lightingQuality: 'off'},
+    terrainChunks: new Map([['front', front], ['behind', behind], ['nearby', nearbyShadow], ['distant', distantShadow]])
   });
   vm.runInContext(source.slice(start, end), context);
   context.updateTerrainVisibility(camera);
   assert.equal(front.group.visible, true);
   assert.equal(behind.group.visible, false);
   assert.equal(nearbyShadow.group.visible, true);
+  assert.equal(distantShadow.group.visible, false);
+  context.updateBlockShadowCasting();
+  assert.equal(caster.castShadow, false);
+  context.gameSettings.lightingQuality = 'high';
+  context.updateTerrainVisibility(camera);
+  context.updateBlockShadowCasting();
+  assert.equal(distantShadow.group.visible, true);
+  assert.equal(caster.castShadow, true);
 });
 
 test('all requested biomes appear with distinct temperatures and appropriate tree species', () => {
@@ -354,6 +441,8 @@ test('water does not replace solid riverbanks or expand from stale active water'
   const placedBlocks = new Map();
   const context = vm.createContext({
     startX: 0, startZ: 0, chunkSize: 4, waterSpreadRadius: 2, waterLevel: 1,
+    chunkX: 0, chunkZ: 0, roomSeeds: {test: 1}, roomId: 'test',
+    PixameRuins: {blocksForChunk: () => []},
     removedBlocks, placedBlocks, blockKey: (x, y, z) => `${x},${y},${z}`,
     sampleTerrainColumn: (x, z) => ({isWater: x === 0 && z === 0, height: x === 0 && z === 0 ? -1 : 1, snowWeight: 0}),
     sampleTerrainHeight: () => -1
@@ -480,7 +569,7 @@ test('natural trees are rendered and tracked in both near and distant chunks', (
     chunkSize: 32, worldBottomY: -32, waterSpreadRadius: 0,
     removedBlocks: new Set(), placedBlocks: new Map(), placedColumns: new Map(),
     sparkBlockDefinitions: new Map(),
-    PixameCaves: caves,
+    PixameCaves: caves, PixameRuins: ruins,
     caveBlockTypes: ['moss_block', 'packed_ice', 'glow_mushroom', 'mushroom_stem'],
     treeSpecies: ['spruce'],
     treeBlockType: (species, part) => species === 'oak' ? part : `${species}_${part}`,
@@ -507,7 +596,7 @@ test('natural trees are rendered and tracked in both near and distant chunks', (
     woodGeo: {}, leavesGeo: {}, leavesMaterial: {}, blockMat: {}, planksGeo: {},
     craftingTableGeo: {}, furnaceGeo: {},
     treeGeometries: { spruce: { log: {}, leaves: {} } },
-    caveGeometries: {}, mediumBlockMat: {}, mediumLeavesMaterial: {},
+    caveGeometries: {}, relicGeometries: {relic_stone: {}, prism_tile: {}}, mediumBlockMat: {}, mediumLeavesMaterial: {},
     mediumGrassMaterials: {}, mediumGrassOverlayMaterial: {},
     shortGrassGeometry: {}, shortGrassMaterial: {}, mediumShortGrassMaterial: {}
   });
@@ -522,6 +611,33 @@ test('natural trees are rendered and tracked in both near and distant chunks', (
     const records = new Set(wood.userData.blockRecords.map(([x, y, z]) => `${x},${y},${z}`));
     assert.ok(wood.userData.blockRecords.some(([x, y, z]) => y > 3 && !records.has(`${x},${y - 1},${z}`)));
   }
+  column.treeSpecies = null;
+  const ruinSite = (() => {
+    for (let x = 5; x < 20; x++) for (let z = 5; z < 20; z++) {
+      const blocks = ruins.blocksForChunk(x, z, 1, () => column);
+      if (blocks.length) return {x, z, blocks};
+    }
+  })();
+  assert.ok(ruinSite);
+  const [rx, ry, rz] = ruinSite.blocks[0];
+  for (const lod of ['high', 'medium']) {
+    const ruin = context.buildTerrainChunk(ruinSite.x, ruinSite.z, lod);
+    assert.ok(ruin.group.children.some(mesh => mesh.userData.blockType === 'relic_stone'));
+    assert.ok(ruin.treeKeys.includes(`${rx},${ry},${rz}`));
+  }
+  context.removedBlocks.add(`${rx},${ry},${rz}`);
+  const minedRuin = context.buildTerrainChunk(ruinSite.x, ruinSite.z, 'high');
+  assert.ok(!minedRuin.treeKeys.includes(`${rx},${ry},${rz}`));
+  context.removedBlocks.clear();
+  context.placedBlocks.set(`${rx},${ry},${rz}`, 'stone');
+  context.placedColumns.set(`${rx},${rz}`, new Map([[ry, 'stone']]));
+  const builtRuin = context.buildTerrainChunk(ruinSite.x, ruinSite.z, 'high');
+  assert.ok(!builtRuin.treeKeys.includes(`${rx},${ry},${rz}`));
+  assert.ok(builtRuin.group.children.some(mesh => mesh.userData.blockType === 'stone' &&
+    mesh.userData.blockRecords.some(([x, y, z]) => x === rx && y === ry && z === rz)));
+  context.placedBlocks.delete(`${rx},${ry},${rz}`);
+  context.placedColumns.delete(`${rx},${rz}`);
+  column.treeSpecies = 'spruce';
   column.treeDensity = 0.03;
   for (const species of ['oak', 'spruce', 'jungle', 'acacia', 'cherry', 'birch', 'dark_oak']) {
     column.treeSpecies = species;

@@ -26,9 +26,10 @@ function cameraContext(mode, pitch, yaw, obstructionDistance) {
     THREE, camera, viewCamera, playerAvatar: { root }, playerEyeHeight: 1.8,
     perspectiveModes: ['first', 'thirdBack', 'thirdFront'], perspectiveModeIndex: mode,
     thirdPersonYaw: yaw, previousPerspectiveMode: ['first', 'thirdBack', 'thirdFront'][mode],
+    avatarFacingYaw: yaw, wasMovementFacing: false,
     shoulderOffset: 0.85, shoulderHeightOffset: 0.35,
     thirdPersonAimHeight: 1.5, thirdPersonFaceHeight: 1.75,
-    gameSettings: { shoulderSide: 'right' },
+    gameSettings: { shoulderSide: 'right', thirdPersonDistance: 4.5 },
     avatarFactory: {
       setFacingYaw(avatar, yaw) { avatar.facingYaw = yaw; },
       setShadowOnly(avatar, value) { avatar.shadowOnly = value; }
@@ -39,6 +40,8 @@ function cameraContext(mode, pitch, yaw, obstructionDistance) {
     look: { pitch, yaw }, chunkSize: 32, terrainChunks: new Map([['0,-1', { group: {} }]]),
     viewDirection: new THREE.Vector3(), viewRight: new THREE.Vector3(), viewTarget: new THREE.Vector3(),
     viewRayDirection: new THREE.Vector3(),
+    viewCollisionOrigin: new THREE.Vector3(), viewCollisionDirection: new THREE.Vector3(),
+    viewDesiredPosition: new THREE.Vector3(),
     viewRaycaster: { set() {}, intersectObjects: () => obstructionDistance === undefined ? [] : [{ distance: obstructionDistance }] }
   });
   vm.runInContext(source.slice(start, end), context);
@@ -71,6 +74,28 @@ test('first-person view selects shadow-only avatar rendering', () => {
   thirdPerson.updatePerspectiveCamera();
   assert.equal(thirdPerson.playerAvatar.shadowOnly, false);
   assert.equal(thirdPerson.heldItemArm.visible, false);
+});
+
+test('Safari gesture suppression is limited to active gameplay surfaces', () => {
+  const start = source.indexOf('        function suppressGameplayZoom(event)');
+  const end = source.indexOf("        document.addEventListener('gesturestart'", start);
+  assert.ok(start !== -1 && end !== -1);
+  const canvas = {}, button = {}, hotbar = {}, input = {};
+  const context = vm.createContext({
+    active: true, canUseMobileControls: () => context.active,
+    renderer: {domElement: canvas}, mobileControls: {contains: target => target === button},
+    document: {getElementById: () => ({contains: target => target === hotbar})}
+  });
+  vm.runInContext(source.slice(start, end), context);
+  for (const target of [canvas, button, hotbar, input]) {
+    let prevented = false;
+    context.suppressGameplayZoom({target, preventDefault() { prevented = true; }});
+    assert.equal(prevented, target !== input);
+  }
+  context.active = false;
+  let prevented = false;
+  context.suppressGameplayZoom({target: canvas, preventDefault() { prevented = true; }});
+  assert.equal(prevented, false);
 });
 
 function firstPersonAnimationContext() {
@@ -361,6 +386,33 @@ test('third-person camera yaw smoothly follows the player while first person sta
   assert.equal(firstPerson.thirdPersonYaw, 1);
 });
 
+test('optional movement facing turns smoothly, stays put at rest and preserves first person', () => {
+  const context = cameraContext(1, 0, 0);
+  context.gameSettings.thirdPersonFacing = 'movement';
+  const right = new THREE.Vector3(1, 0, 0);
+  const yaw = context.updateAvatarFacing(0.1, right);
+  assert.ok(yaw < 0 && yaw > -Math.PI / 2);
+  context.updatePerspectiveCamera();
+  assert.equal(context.playerAvatar.facingYaw, yaw);
+  assert.equal(context.updateAvatarFacing(0.1, new THREE.Vector3()), yaw);
+  context.look.yaw = 1;
+  assert.equal(context.updateAvatarFacing(0.1, new THREE.Vector3()), yaw);
+  context.gameSettings.thirdPersonFacing = 'camera';
+  assert.equal(context.updateAvatarFacing(0.1, right), 1);
+  context.gameSettings.thirdPersonFacing = 'movement';
+  context.perspectiveModeIndex = 0;
+  assert.equal(context.updateAvatarFacing(0.1, right), 1);
+});
+
+test('movement-facing yaw follows the shortest rotation across the angle boundary', () => {
+  const context = cameraContext(1, 0, Math.PI - 0.1);
+  context.gameSettings.thirdPersonFacing = 'movement';
+  context.wasMovementFacing = true;
+  const desired = -Math.PI + 0.1;
+  const yaw = context.updateAvatarFacing(0.1, new THREE.Vector3(-Math.sin(desired), 0, -Math.cos(desired)));
+  assert.ok(yaw > Math.PI - 0.1 && yaw < Math.PI + 0.1);
+});
+
 test('camera turn blur is direction independent and increases with yaw speed', () => {
   const context = cameraContext(0, 0, 0);
   const still = context.cameraMotionBlurForYawDelta(0, 0.016);
@@ -387,6 +439,36 @@ test('shoulder selection offsets the camera target to opposite sides', () => {
   context.gameSettings.shoulderSide = 'left';
   context.updatePerspectiveCamera();
   assert.ok(Math.abs((rightShoulderX - context.viewTarget.x) - 1.7) < 1e-10);
+});
+
+test('third-person distance controls framing and collision follows the actual shoulder camera path', () => {
+  const context = cameraContext(1, 0, 0);
+  let ray;
+  context.viewRaycaster.set = (origin, direction) => { ray = new THREE.Ray(origin.clone(), direction.clone()); };
+  context.gameSettings.thirdPersonDistance = 7;
+  context.updatePerspectiveCamera();
+  assert.ok(Math.abs(context.viewCamera.position.distanceTo(context.viewTarget) -
+    Math.hypot(7, context.shoulderHeightOffset)) < 1e-10);
+  assert.ok(ray.distanceToPoint(context.viewCamera.position) < 1e-10);
+  context.viewRaycaster.intersectObjects = () => [{distance: 0.1}];
+  context.updatePerspectiveCamera();
+  assert.ok(context.viewCamera.position.distanceTo(context.viewCollisionOrigin) < 1e-10);
+  assert.equal(context.playerAvatar.shadowOnly, true);
+  context.viewRaycaster.intersectObjects = () => [];
+  context.updatePerspectiveCamera();
+  assert.equal(context.playerAvatar.shadowOnly, false);
+});
+
+test('third-person camera stays in front of a wall between the player and camera', () => {
+  const context = cameraContext(1, 0, 0);
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(10, 10, 0.2), new THREE.MeshBasicMaterial());
+  wall.position.set(12, 8, -7);
+  wall.updateMatrixWorld(true);
+  context.terrainChunks = new Map([['0,-1', {group: wall}]]);
+  context.viewRaycaster = new THREE.Raycaster();
+  context.updatePerspectiveCamera();
+  assert.ok(context.viewCamera.position.z < -7.1);
+  assert.ok(context.viewCamera.position.distanceTo(context.viewCollisionOrigin) < 3);
 });
 
 test('front third person centers the face without shoulder framing', () => {

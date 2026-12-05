@@ -36,6 +36,34 @@ seeds, world edits, furnaces, inventory and player position are independent.
 Return items from crafting grids before exiting. Room saves are stored under
 `save-data/rooms/`; the previous world and player saves are retained separately.
 
+Enter a positive number (up to 24 digits, without leading zeroes) to join or
+create a numbered public room. CREATE PRIVATE ROOM creates a named room owned
+by the current account; IDs start with a letter and use 3–24 lowercase letters,
+numbers, underscores or hyphens. The owner can change visibility in ROOM
+SETTINGS while inside the room. A public room may have an optional password of
+8–128 characters; leaving the password field blank removes the password.
+
+Private rooms are joined through the owner's friend invitations. An accepted
+invitation remains valid while the friendship remains, including after a server
+restart. Removing or blocking the friendship revokes it; adding the friend again
+requires a new invitation. When a public room becomes private, existing visitors
+may stay until they leave; they cannot rejoin without an invitation. Password
+access must be re-established after a server restart. Guest ownership depends
+on the browser cookie, so clearing it can lose access to owned rooms.
+
+Room creation is rate-limited, and the registry has a 10,000-room limit to
+protect storage. Rooms are loaded on demand, while archived rooms and their
+existing saves are retained. The save directory still needs persistent storage
+or backups; creating rooms does not make an ephemeral host's data permanent.
+
+## Relics
+
+Small relic sites generate deterministically in every room, including existing
+worlds, away from spawn. They can appear near older buildings; existing placed
+or removed block coordinates take precedence. Relic Stone and Prism Tiles use
+the current stone texture as their base, with weathered or carved details.
+Mine Relic Stone and arrange four in a 2×2 square to craft four Prism Tiles for building.
+
 ## Custom player animations
 
 The optional `.pixanim` format stores obfuscated animation data, not secure
@@ -119,6 +147,10 @@ help removing it from history; do not overwrite a working save when restoring.
 
 ## Chat and friends
 
+The friends tab shows online players in the current room, with an ADD button
+when no friendship or request exists. Players who have blocked each other are
+not listed. The room player list is not shown on the main menu.
+
 Open CHAT on the main menu or press T or click CHAT in a room. The GENERAL and
 FRIENDS tabs share the same interface in both places. General messages go to
 all rooms. Messages and join/leave
@@ -171,15 +203,30 @@ use JUMP and SPRINT for movement. Hold CROUCH / DOWN to crouch or dive;
 administrators can also use it to descend while flying.
 In inventory, tap a stack and then a destination to move, swap or stack it.
 Tap a filled crafting slot to return its item.
+Gameplay touch controls prevent accidental text selection and Safari gestures
+that zoom the game view; text fields and menus retain normal text selection
+and zoom behavior. On touch devices, text fields use a 16px font to avoid
+Safari zooming the page when they are focused.
+
+On slower devices, SETTINGS offers a LOW-POWER preset that sets high/low
+render distances to 4/32 chunks, render resolution to 75%, and turns off 4K
+sun ray tracing, godrays and lighting effects. These settings remain adjustable.
+RENDER RESOLUTION affects the normal view; the experimental 4K option still
+uses its fixed 3840×2160 buffer.
 
 ## Camera and keyboard controls
 
 Open SETTINGS to choose first-person, rear third-person or front third-person
 view, select the left or right shoulder, and customize the keyboard controls.
+THIRD-PERSON CONTROLS defaults to facing the camera direction. Choose FACE
+MOVEMENT DIRECTION to orbit independently and turn toward the direction of
+movement; movement is relative to the visible camera in either third-person view.
+THIRD-PERSON DISTANCE adjusts the camera between 2 and 8 blocks; terrain
+between the player and camera brings the camera closer.
 In rear third person, the camera trails above the selected shoulder and the
 head follows the block under the centered crosshair, which is also used for
-mining and placing. Front third person centers the player's face without
-shoulder offset or head aiming, and keeps the player facing the camera.
+mining and placing. Front third person uses a centered view without shoulder
+offset; in the default control mode, the player faces the camera.
 Touch players can switch shoulders with the on-screen button. On a keyboard,
 hold C to crouch or dive, hold Space to swim up, and press X to switch shoulders.
 These bindings can be changed in SETTINGS.
@@ -240,11 +287,22 @@ including cutout leaf textures; it is not hardware ray tracing or true
 volumetric lighting. The effect requires looking toward the sun and adds GPU
 cost, especially when both settings are enabled.
 
-The **LIGHTING EFFECTS (BLOOM)** setting is off by default and offers LOW,
-MEDIUM, HIGH and ULTRA strengths. It adds screen-space bloom, subtle color
-grading and a vignette, and can be used with either experimental sun option.
-It is a WebGL post-process, not HDR or hardware ray tracing; higher settings
-and 4K rendering can be expensive.
+The **LIGHTING EFFECTS** setting is off by default and offers LOW,
+MEDIUM, HIGH and ULTRA. Higher settings increase contact-shadow resolution and
+reach, highlight glow, contrast and depth-based distance haze. They also expand
+the sun-shadow caster radius to 32, 48, 64 or 80 blocks respectively, with
+1024, 2048, 2048 or 4096 shadow maps (subject to device limits). Only
+high-detail chunks cast these shadows, and the projected shadow-map area and
+terrain LOD also limit actual coverage. The effect includes a procedural sky
+and a layer of thick block-shaped clouds. The sky and clouds
+are a lightweight visual approximation; the clouds are solid geometry rather
+than simulated volumetric clouds. The setting can
+be used with either experimental sun option. Turning it off restores the
+original sky, shadow range, and lighting.
+Contact shadows and distance haze use visible screen depth, so off-screen
+geometry cannot cast contact shadows and they may show artifacts. The effect requires depth textures and is
+not HDR or hardware ray tracing; the larger shadow map, clouds, and especially
+4K rendering can be expensive.
 
 ## Biomes
 

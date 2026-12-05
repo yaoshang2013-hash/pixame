@@ -10,6 +10,7 @@
     <script src="/player-avatar.js"></script>
     <script src="/sun-raytrace.js"></script>
     <script src="/godrays.js"></script>
+    <script src="/atmosphere.js"></script>
     <script src="/lighting.js"></script>
     <script src="/socket.io/socket.io.js"></script>
     <script src="/social.js"></script>
@@ -17,27 +18,58 @@
 <body class="menu-mode">
     <div id="room-picker">
         <button id="leave-room" type="button">EXIT ROOM</button>
+        <details id="room-settings" hidden>
+            <summary>ROOM SETTINGS</summary>
+            <form id="room-settings-form">
+                <label>VISIBILITY <select id="room-visibility"><option value="private">PRIVATE</option><option value="public">PUBLIC</option></select></label>
+                <label>PUBLIC PASSWORD <input id="room-new-password" type="password" maxlength="128" autocomplete="new-password" placeholder="Blank = no password"></label>
+                <button type="submit">SAVE SETTINGS</button>
+            </form>
+        </details>
         <span id="room-message" role="status"></span>
     </div>
 <div id="room-switching" hidden>Saving room...</div>
     <aside id="auth-screen" aria-label="Pixame main menu">
         <div class="title-screen-layout">
             <header class="title-screen-brand">
-                <p class="title-screen-kicker">WELCOME TO</p>
+                <p class="title-screen-kicker">YOUR WORLD AWAITS</p>
                 <h1>PIXAME</h1>
                 <p class="title-screen-tagline">EXPLORE / BUILD / SURVIVE</p>
+                <p class="title-screen-intro">Make a world of your own.<br>Explore it together.</p>
             </header>
             <div class="auth-card">
                 <div id="main-menu" hidden>
-                    <h2>PLAY</h2>
+                    <p class="menu-eyebrow">YOUR ADVENTURE</p>
+                    <h2>CHOOSE A WORLD</h2>
                     <p id="menu-player">Connecting...</p>
-                    <form id="rename-form" class="auth-form">
-                        <label>NEW NAME<input id="rename-name" minlength="3" maxlength="24" autocomplete="off" required></label>
-                        <button type="submit">CHANGE NAME</button>
-                    </form>
-                    <label for="menu-room">ROOM</label>
+                    <label class="menu-label" for="menu-room">AVAILABLE ROOMS</label>
                     <select id="menu-room" aria-label="Room"></select>
                     <button id="menu-play" type="button" disabled>ENTER ROOM</button>
+                    <details class="menu-extra">
+                        <summary>ROOM PASSWORD</summary>
+                        <label class="auth-form">PASSWORD (IF REQUIRED)<input id="menu-room-password" type="password" maxlength="128" autocomplete="off"></label>
+                    </details>
+                    <details class="menu-extra">
+                        <summary>JOIN OR CREATE A NUMBERED ROOM</summary>
+                        <form id="number-room-form" class="auth-form">
+                            <label>ROOM NUMBER<input id="number-room-id" inputmode="numeric" pattern="[1-9][0-9]*" maxlength="24" placeholder="Enter a positive number" required></label>
+                            <button type="submit">JOIN OR CREATE NUMBER</button>
+                        </form>
+                    </details>
+                    <details class="menu-extra">
+                        <summary>CREATE A PRIVATE ROOM</summary>
+                        <form id="create-room-form" class="auth-form">
+                            <label>ROOM ID<input id="create-room-id" maxlength="24" placeholder="Room ID" required></label>
+                            <button type="submit">CREATE AND ENTER</button>
+                        </form>
+                    </details>
+                    <details class="menu-extra">
+                        <summary>CHANGE PLAYER NAME</summary>
+                        <form id="rename-form" class="auth-form">
+                            <label>NEW NAME<input id="rename-name" minlength="3" maxlength="24" autocomplete="off" required></label>
+                            <button type="submit">CHANGE NAME</button>
+                        </form>
+                    </details>
                     <button id="menu-retry" type="button" hidden>RETRY CONNECTION</button>
                     <button id="menu-login" type="button">SIGN IN / CREATE ACCOUNT</button>
                     <button id="menu-logout" type="button" hidden>LOG OUT</button>
@@ -82,6 +114,7 @@
             </form>
             <div id="friend-search-results"></div>
             <div id="friend-invites"></div>
+            <div id="room-player-list"></div>
             <div id="friends-list"></div>
             <section id="private-panel" aria-label="Private messages" hidden>
                 <strong id="private-title"></strong>
@@ -139,6 +172,18 @@
                 <output id="low-render-radius-value" for="low-render-radius">128 CHUNKS</output>
                 <input id="low-render-radius" type="range" min="4" max="256" step="1">
             </label>
+            <label class="settings-row" for="render-scale">
+                <span>RENDER RESOLUTION</span>
+                <select id="render-scale">
+                    <option value="1">100%</option>
+                    <option value="0.75">75%</option>
+                    <option value="0.5">50%</option>
+                </select>
+            </label>
+            <div class="settings-row">
+                <span>LOW-POWER: SHORTER DISTANCE, LOWER RESOLUTION, EFFECTS OFF</span>
+                <button id="low-power-preset" type="button">APPLY</button>
+            </div>
             <label class="settings-row" for="sun-raytrace">
                 <span>EXPERIMENTAL 4K SUN RAY TRACING</span>
                 <select id="sun-raytrace">
@@ -147,7 +192,7 @@
                 </select>
             </label>
             <label class="settings-row" for="lighting-quality">
-                <span>LIGHTING EFFECTS (BLOOM)</span>
+                <span>LIGHTING EFFECTS</span>
                 <select id="lighting-quality">
                     <option value="off">OFF</option>
                     <option value="low">LOW</option>
@@ -170,6 +215,18 @@
                     <option value="thirdBack">THIRD PERSON - REAR</option>
                     <option value="thirdFront">THIRD PERSON - FRONT</option>
                 </select>
+            </label>
+            <label class="settings-row" for="third-person-facing">
+                <span>THIRD-PERSON CONTROLS</span>
+                <select id="third-person-facing">
+                    <option value="camera">FACE CAMERA DIRECTION</option>
+                    <option value="movement">FACE MOVEMENT DIRECTION</option>
+                </select>
+            </label>
+            <label class="settings-row" for="third-person-distance">
+                <span>THIRD-PERSON DISTANCE</span>
+                <output id="third-person-distance-value" for="third-person-distance">4.5 BLOCKS</output>
+                <input id="third-person-distance" type="range" min="2" max="8" step="0.5">
             </label>
             <label id="shoulder-side-row" class="settings-row" for="shoulder-side">
                 <span>THIRD-PERSON SHOULDER</span>
@@ -302,15 +359,37 @@
     </aside>
     <script src="/biomes.js"></script>
     <script src="/caves.js"></script>
+    <script src="/ruins.js"></script>
     <script>
         fetch('/api/rooms').then(response => {
             if (!response.ok) throw new Error('Could not load rooms.');
             return response.json();
-        }).then(rooms => {
-            if (!Array.isArray(rooms) || !rooms.length) throw new Error('No rooms available.');
+        }).then(async rooms => {
+            if (!Array.isArray(rooms)) throw new Error('Could not load rooms.');
             window.pixameRooms = rooms;
             const params = new URLSearchParams(location.search);
-            const playing = params.get('play') === '1' && rooms.some(room => room.id === params.get('room'));
+            let playing = false;
+            if (params.get('play') === '1' && params.get('room')) {
+                let session;
+                try { session = JSON.parse(localStorage.getItem('pixame.account-session.v1') || 'null'); }
+                catch (error) { console.error('Could not read the player session:', error); }
+                if (session?.token) {
+                    const response = await fetch(`/api/rooms/current?id=${encodeURIComponent(params.get('room'))}`, {
+                        headers: {Authorization: `Bearer ${session.token}`}, cache: 'no-store'
+                    });
+                    if (response.ok) {
+                        const room = await response.json();
+                        window.pixameRooms = [...rooms.filter(item => item.id !== room.id), room];
+                        playing = true;
+                    } else if (response.status !== 401 && response.status !== 403) {
+                        throw new Error('Could not check room access.');
+                    } else {
+                        window.pixameRoomError = 'Join this room from the menu, using its password or an invitation if needed.';
+                    }
+                } else {
+                    window.pixameRoomError = 'Connect your account and join the room from the menu.';
+                }
+            }
             document.body.classList.toggle('menu-mode', !playing);
             const script = document.createElement('script');
             script.src = playing ? '/game.js' : '/menu.js';

@@ -66,17 +66,21 @@ test('4K mode switches both buffers and rejects insufficient graphics limits', (
   };
   let disposed = 0;
   const context = vm.createContext({
-    THREE, gl, gameSettings: {sunRaytrace: true}, blockTexture: {}, atlasTileCount: 44, treeSpecies: [],
+    THREE, gl, blockShadowRadius: 24, gameSettings: {sunRaytrace: true, lightingQuality: 'off'}, blockTexture: {}, atlasTileCount: 44, treeSpecies: [],
     renderer: {capabilities: {maxTextureSize: 8192}, getContext: () => gl},
-    sun: {shadow: {mapSize: new THREE.Vector2(1024, 1024), map: {dispose() { disposed++; }}}},
+    sun: {shadow: {mapSize: new THREE.Vector2(1024, 1024), map: {dispose() { disposed++; }},
+      camera: {updateProjectionMatrix() {}}}},
     createSunRaytrace: () => ({uniforms: {pixameRayEnabled: {value: false}}}),
     resize() {
       gl.drawingBufferWidth = context.gameSettings.sunRaytrace ? 3840 : 1024;
       gl.drawingBufferHeight = context.gameSettings.sunRaytrace ? 2160 : 768;
     },
-    updateBlockShadowCasting() {}, console
+    updateBlockShadowCasting() {}, updateSunForPlayer() {}, console
   });
-  vm.runInContext(source.slice(start, end), context);
+  const profileStart = source.indexOf('        const shadowProfiles =');
+  const profileEnd = source.indexOf('        function updateTerrainVisibility(', profileStart);
+  assert.ok(profileStart !== -1 && profileEnd !== -1);
+  vm.runInContext(source.slice(profileStart, profileEnd) + source.slice(start, end), context);
   assert.equal(context.applySunRaytraceSettings(), '');
   assert.deepEqual([gl.drawingBufferWidth, gl.drawingBufferHeight], [3840, 2160]);
   assert.equal(context.sun.shadow.mapSize.x, 4096);

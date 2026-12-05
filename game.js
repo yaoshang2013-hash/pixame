@@ -5,6 +5,10 @@
         const leaveRoom = document.getElementById('leave-room');
         const roomMessage = document.getElementById('room-message');
         const roomSwitchScreen = document.getElementById('room-switching');
+        const roomInfo = window.pixameRooms.find(room => room.id === roomId);
+        const roomSettings = document.getElementById('room-settings');
+        roomSettings.hidden = !roomInfo?.isOwner;
+        if (roomInfo?.isOwner) document.getElementById('room-visibility').value = roomInfo.private ? 'private' : 'public';
         if (requestedRoom && !Object.hasOwn(roomSeeds, requestedRoom)) roomMessage.textContent = `Room unavailable; using ${roomId}.`;
         let roomSwitching = false;
         let accountInitializing = true;
@@ -118,7 +122,8 @@
         const settingsStorageKey = 'pixame.settings.v1';
         const defaultSettings = {
             cameraSensitivity: 1, mobileControlScale: 1, cameraView: 'first', mobileMode: null,
-            shoulderSide: 'right', dominantHand: 'right', highRenderRadius: 8, lowRenderRadius: 128,
+            shoulderSide: 'right', thirdPersonFacing: 'camera', thirdPersonDistance: 4.5,
+            dominantHand: 'right', highRenderRadius: 8, lowRenderRadius: 128, renderScale: 1,
             sunRaytrace: false, godrays: false, lightingQuality: 'off'
         };
         const minHighRenderRadius = 3, maxHighRenderRadius = 16;
@@ -237,6 +242,10 @@
                     cameraView: perspectiveModes.includes(saved.cameraView) ? saved.cameraView : defaultSettings.cameraView,
                     mobileMode: typeof saved.mobileMode === 'boolean' ? saved.mobileMode : defaultSettings.mobileMode,
                     shoulderSide: saved.shoulderSide === 'left' ? 'left' : defaultSettings.shoulderSide,
+                    thirdPersonFacing: saved.thirdPersonFacing === 'movement' ? 'movement' : defaultSettings.thirdPersonFacing,
+                    thirdPersonDistance: Number.isFinite(saved.thirdPersonDistance)
+                        ? Math.max(2, Math.min(8, saved.thirdPersonDistance)) : defaultSettings.thirdPersonDistance,
+                    renderScale: [1, 0.75, 0.5].includes(saved.renderScale) ? saved.renderScale : defaultSettings.renderScale,
                     dominantHand: saved.dominantHand === 'left' ? 'left' : defaultSettings.dominantHand,
                     sunRaytrace: saved.sunRaytrace === true,
                     godrays: saved.godrays === true,
@@ -291,7 +300,7 @@
         const renderer = new THREE.WebGLRenderer({antialias: true});
         renderer.shadowMap.enabled = true;
         renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2) * gameSettings.renderScale);
         renderer.setSize(innerWidth, innerHeight);
         renderer.domElement.style.position = 'fixed';
         renderer.domElement.style.inset = '0';
@@ -306,7 +315,7 @@
                 renderer.setPixelRatio(1);
                 renderer.setSize(3840, 2160, false);
             } else {
-                renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+                renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2) * gameSettings.renderScale);
                 renderer.setSize(innerWidth, innerHeight, false);
             }
             camera.aspect = innerWidth / innerHeight;
@@ -325,7 +334,8 @@
             enterFullscreen();
         }
 
-        scene.add(new THREE.AmbientLight(0xffffff, 0.45));
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.45);
+        scene.add(ambientLight);
         const sun = new THREE.DirectionalLight(0xffffff, 1.1);
         sun.position.set(5, 10, 5);
         sun.castShadow = true;
@@ -340,10 +350,13 @@
         sun.shadow.camera.updateProjectionMatrix();
         scene.add(sun);
         scene.add(sun.target);
+        const atmosphere = createAtmosphere(THREE);
+        scene.add(atmosphere);
 
         function updateSunForPlayer() {
             sun.target.position.copy(camera.position);
-            sun.position.set(camera.position.x + 5, camera.position.y + 10, camera.position.z + 5);
+            const distance = gameSettings.lightingQuality === 'off' ? 1 : 12;
+            sun.position.set(camera.position.x + 5 * distance, camera.position.y + 10 * distance, camera.position.z + 5 * distance);
         }
 
         const tile = 16;
@@ -351,7 +364,8 @@
         const treeBlockType = (species, part) => species === 'oak' ? part : `${species}_${part}`;
         const caveBlockTypes = ['moss_block', 'packed_ice', 'glow_mushroom', 'mushroom_stem'];
         const caveTileStart = 22 + treeSpecies.length * 3;
-        const atlasTileCount = caveTileStart + caveBlockTypes.length;
+        const relicTileStart = caveTileStart + caveBlockTypes.length;
+        const atlasTileCount = relicTileStart + 2;
         const atlasW = tile * atlasTileCount, atlasH = tile;
         const atlas = document.createElement('canvas');
         atlas.width = atlasW;
@@ -491,6 +505,32 @@
         caveBlockTypes.forEach((type, index) => {
             actx.drawImage(atlas, 12 * tile, 0, tile, tile, (caveTileStart + index) * tile, 0, tile, tile);
         });
+        function drawRelicTextures(context) {
+            const raw = relicTileStart * tile;
+            const prism = (relicTileStart + 1) * tile;
+            for (const offset of [raw, prism]) {
+                context.drawImage(context.canvas, tile * 12, 0, tile, tile, offset, 0, tile, tile);
+            }
+            context.fillStyle = 'rgba(58, 65, 50, 0.32)';
+            for (const [x, y, w, h] of [[1, 2, 3, 2], [12, 1, 2, 2], [2, 11, 3, 2], [11, 13, 3, 2]]) {
+                context.fillRect(raw + x, y, w, h);
+            }
+            context.fillStyle = 'rgba(40, 43, 40, 0.35)';
+            for (const [x, y, w, h] of [[5, 1, 1, 3], [6, 3, 2, 1], [7, 4, 1, 2], [9, 10, 1, 3], [8, 12, 1, 1]]) {
+                context.fillRect(raw + x, y, w, h);
+            }
+            context.fillStyle = 'rgba(42, 48, 43, 0.45)';
+            for (const [x, y, w, h] of [[1, 1, 14, 1], [1, 14, 14, 1], [1, 2, 1, 12], [14, 2, 1, 12]]) {
+                context.fillRect(prism + x, y, w, h);
+            }
+            context.fillStyle = 'rgba(167, 174, 143, 0.65)';
+            for (const [x, y, w, h] of [[7, 4, 2, 8], [4, 7, 8, 2]]) {
+                context.fillRect(prism + x, y, w, h);
+            }
+            context.fillStyle = 'rgba(205, 215, 187, 0.7)';
+            context.fillRect(prism + 7, 7, 2, 2);
+        }
+        drawRelicTextures(actx);
 
         let blockTexture = new THREE.CanvasTexture(atlas);
         blockTexture.magFilter = THREE.NearestFilter;
@@ -539,6 +579,8 @@
         caveBlockTypes.forEach((type, index) => {
             blockIconTiles[type] = {side: caveTileStart + index, top: caveTileStart + index};
         });
+        blockIconTiles.relic_stone = {side: relicTileStart, top: relicTileStart};
+        blockIconTiles.prism_tile = {side: relicTileStart + 1, top: relicTileStart + 1};
 
         function drawBlockIcon(canvas, type) {
             const tiles = blockIconTiles[type];
@@ -1093,6 +1135,7 @@
                     drawTile(`${species}Leaves`, tile * (start + 2));
                 });
                 caveBlockTypes.forEach((type, index) => drawTile(type, tile * (caveTileStart + index)));
+                drawRelicTextures(ctx);
                 blockTexture.image = canvas2;
                 blockTexture.needsUpdate = true;
                 updateMediumAtlas();
@@ -1189,6 +1232,8 @@
             leaves: {label: 'Oak Leaves', color: '#43863b'},
             stone: {label: 'Stone', color: '#777a79'},
             iron_ore: {label: 'Iron Ore', color: '#a87d66'},
+            relic_stone: {label: 'Relic Stone', color: '#73766f'},
+            prism_tile: {label: 'Prism Tile', color: '#858a7d'},
             planks: {label: 'Oak Planks', color: '#b7834d'},
             sticks: {label: 'Sticks', color: '#93613a'},
             crafting_table: {label: 'Crafting Table', color: '#9c633b'},
@@ -1202,7 +1247,7 @@
             stone_sword: {label: 'Stone Sword', color: '#83898a'},
             torch: {label: 'Torch', color: '#f3b44e'}
         };
-        const placeableBlockTypes = new Set(['grass', 'short_grass', 'dirt', 'sand', 'snow', 'wood', 'leaves', 'stone', 'iron_ore', 'planks', 'crafting_table', 'furnace']);
+        const placeableBlockTypes = new Set(['grass', 'short_grass', 'dirt', 'sand', 'snow', 'wood', 'leaves', 'stone', 'iron_ore', 'planks', 'crafting_table', 'furnace', 'relic_stone', 'prism_tile']);
         for (const type of caveBlockTypes) {
             itemDefinitions[type] = {label: type.replace(/_/g, ' ').replace(/\b\w/g, char => char.toUpperCase()), color: '#888888'};
             placeableBlockTypes.add(type);
@@ -1935,6 +1980,12 @@
         applyTextureSet(craftingTableGeo, 'crafting_table');
         const furnaceGeo = blockGeo.clone();
         applyTextureSet(furnaceGeo, 'furnace');
+        const relicGeometries = Object.fromEntries(['relic_stone', 'prism_tile'].map(type => {
+            const geometry = blockGeo.clone();
+            for (let face = 0; face < 6; face++) setFaceUV(geometry, face, blockIconTiles[type].side);
+            geometry.attributes.uv.needsUpdate = true;
+            return [type, geometry];
+        }));
         const leavesGeo = blockGeo.clone();
         applyTextureSet(leavesGeo, 'leaves');
         const leavesMaterial = new THREE.MeshStandardMaterial({map: blockTexture, alphaTest: 0.35, roughness: 1, metalness: 0});
@@ -2378,6 +2429,7 @@
             const highFurnaces = [];
             const highLeaves = [];
             const highCaveBlocks = new Map();
+            const highRelicBlocks = new Map();
             const treeBlocks = new Map();
             const shortGrassBlocks = [];
             const naturalGrassCandidates = [];
@@ -2523,6 +2575,15 @@
                 }
             }
 
+            const ruinBlocks = PixameRuins.blocksForChunk(chunkX, chunkZ, roomSeeds[roomId], columnAt);
+            const ruinKeys = new Set(ruinBlocks.map(([x, y, z]) => blockKey(x, y, z)));
+            for (const [x, y, z] of ruinBlocks) {
+                const key = blockKey(x, y, z);
+                if (removedBlocks.has(key) || placedBlocks.has(key) ||
+                    PixameCaves.contains(mountainAt(x, z), y - 1)) continue;
+                treeKeys.push(key);
+                addGroupedBlock(lod === 'high' ? highRelicBlocks : lowPlacedBlocks, 'relic_stone', [x, y, z]);
+            }
             for (let x = startX; x < startX + chunkSize; x++) {
                 for (let z = startZ; z < startZ + chunkSize; z++) {
                     const column = columnAt(x, z);
@@ -2616,7 +2677,7 @@
                     const thisTree = new Set();
                     const addTreeBlock = (treeX, treeY, treeZ, type) => {
                         const key = blockKey(treeX, treeY, treeZ);
-                        if (thisTree.has(key) || removedBlocks.has(key) || placedBlocks.has(key)) return;
+                        if (thisTree.has(key) || ruinKeys.has(key) || removedBlocks.has(key) || placedBlocks.has(key)) return;
                         thisTree.add(key);
                         treeKeys.push(key);
                         treeBlocks.get(species)[type].push(type === 'leaves'
@@ -2669,6 +2730,8 @@
                         const treeKind = treeSpecies.find(species => type === treeBlockType(species, 'wood') || type === treeBlockType(species, 'leaves'));
                         if (type === 'short_grass') {
                             shortGrassBlocks.push([x, y, z, 1, ...grassBiomeColor(columnAt(x, z))]);
+                        } else if (type === 'relic_stone' || type === 'prism_tile') {
+                            addGroupedBlock(lod === 'high' ? highRelicBlocks : lowPlacedBlocks, type, [x, y, z]);
                         } else if (caveBlockTypes.includes(type)) {
                             const grouped = lod === 'high' ? highCaveBlocks : lowPlacedBlocks;
                             addGroupedBlock(grouped, type, [x, y, z]);
@@ -2728,6 +2791,9 @@
                 for (const [type, blocks] of highCaveBlocks) {
                     addBlockInstances(chunkGroup, blocks, caveGeometries[type], type === 'glow_mushroom' ? glowMushroomMaterial : blockMat, type);
                 }
+                for (const [type, blocks] of highRelicBlocks) {
+                    addBlockInstances(chunkGroup, blocks, relicGeometries[type], blockMat, type);
+                }
             } else {
                 const material = lod === 'medium' ? mediumBlockMat : blockMat;
                 const foliageMaterial = lod === 'medium' ? mediumLeavesMaterial : leavesMaterial;
@@ -2736,7 +2802,7 @@
                 const geometries = {
                     grass: grassGeo, dirt: dirtGeo, sand: sandGeo, snow: snowGeo, wood: woodGeo,
                     leaves: leavesGeo, stone: stoneGeo, iron_ore: ironOreGeo, bedrock: bedrockGeo,
-                    planks: planksGeo, crafting_table: craftingTableGeo, furnace: furnaceGeo, ...caveGeometries
+                    planks: planksGeo, crafting_table: craftingTableGeo, furnace: furnaceGeo, ...caveGeometries, ...relicGeometries
                 };
                 for (const blocksByType of [lowTerrainBlocks, lowPlacedBlocks]) {
                     for (const [type, blocks] of blocksByType) {
@@ -2789,6 +2855,13 @@
         const blockShadowRadius = 24;
         const terrainFrustum = new THREE.Frustum();
         const terrainProjection = new THREE.Matrix4();
+        const shadowProfiles = {
+            off: {radius: blockShadowRadius, extent: 15, mapSize: 1024},
+            low: {radius: 32, extent: 32, mapSize: 1024},
+            medium: {radius: 48, extent: 48, mapSize: 2048},
+            high: {radius: 64, extent: 64, mapSize: 2048},
+            ultra: {radius: 80, extent: 80, mapSize: 4096}
+        };
         function updateTerrainVisibility(renderCamera) {
             renderCamera.updateMatrixWorld();
             terrainProjection.multiplyMatrices(renderCamera.projectionMatrix, renderCamera.matrixWorldInverse);
@@ -2798,13 +2871,15 @@
                 const minZ = chunk.chunkZ * chunkSize;
                 const dx = Math.max(minX - camera.position.x, 0, camera.position.x - minX - chunkSize);
                 const dz = Math.max(minZ - camera.position.z, 0, camera.position.z - minZ - chunkSize);
-                const castsNearbyShadow = chunk.lod === 'high' && dx * dx + dz * dz <= blockShadowRadius * blockShadowRadius;
+                const shadowRadius = shadowProfiles[gameSettings.lightingQuality].radius;
+                const castsNearbyShadow = chunk.lod === 'high' && dx * dx + dz * dz <= shadowRadius * shadowRadius;
                 chunk.group.visible = castsNearbyShadow || terrainFrustum.intersectsBox(chunk.bounds);
             }
         }
 
         function updateBlockShadowCasting(chunks = terrainChunks.values()) {
-            const radiusSquared = blockShadowRadius * blockShadowRadius;
+            const shadowRadius = shadowProfiles[gameSettings.lightingQuality].radius;
+            const radiusSquared = shadowRadius * shadowRadius;
             for (const chunk of chunks) {
                 const minX = chunk.chunkX * chunkSize;
                 const minZ = chunk.chunkZ * chunkSize;
@@ -2825,18 +2900,51 @@
         let sunRaytrace = null;
         let godrays = null;
         let lighting = null;
+        function updateShadowSettings() {
+            const extended = gameSettings.lightingQuality !== 'off';
+            const profile = shadowProfiles[gameSettings.lightingQuality];
+            const extent = profile.extent;
+            sun.shadow.camera.left = sun.shadow.camera.bottom = -extent;
+            sun.shadow.camera.right = sun.shadow.camera.top = extent;
+            sun.shadow.camera.far = extended ? 300 : 50;
+            sun.shadow.camera.updateProjectionMatrix();
+            const desiredSize = gameSettings.sunRaytrace ? 4096 : profile.mapSize;
+            const shadowSize = Math.min(desiredSize, renderer.capabilities.maxTextureSize);
+            // Offset receivers by one shadow texel to limit self-shadowing.
+            sun.shadow.normalBias = extended ? 2 * extent / shadowSize : 0;
+            if (shadowSize < desiredSize) console.warn(`Shadow map limited to ${shadowSize} by this device.`);
+            if (sun.shadow.mapSize.x !== shadowSize) {
+                if (sun.shadow.map) sun.shadow.map.dispose();
+                sun.shadow.map = null;
+                sun.shadow.mapSize.set(shadowSize, shadowSize);
+                sun.shadow.needsUpdate = true;
+            }
+            updateSunForPlayer();
+            updateBlockShadowCasting();
+        }
         function applyLightingSettings() {
             if (gameSettings.lightingQuality === 'off') {
                 if (lighting) lighting.dispose();
                 lighting = null;
+                ambientLight.intensity = 0.45;
+                sun.intensity = 1.1;
+                atmosphere.visible = false;
+                updateShadowSettings();
                 return '';
             }
             try {
                 if (!lighting) lighting = createLighting(THREE, renderer);
+                ambientLight.intensity = 0.36;
+                sun.intensity = 0.9;
+                updateShadowSettings();
                 return '';
             } catch (error) {
                 console.error('Could not initialize lighting effects:', error);
                 gameSettings.lightingQuality = 'off';
+                ambientLight.intensity = 0.45;
+                sun.intensity = 1.1;
+                atmosphere.visible = false;
+                updateShadowSettings();
                 return 'Could not initialize lighting effects; see the console.';
             }
         }
@@ -2885,15 +2993,8 @@
                     resize();
                 }
             }
-            const shadowSize = gameSettings.sunRaytrace ? 4096 : 1024;
-            if (sun.shadow.mapSize.x !== shadowSize) {
-                if (sun.shadow.map) sun.shadow.map.dispose();
-                sun.shadow.map = null;
-                sun.shadow.mapSize.set(shadowSize, shadowSize);
-                sun.shadow.needsUpdate = true;
-            }
+            updateShadowSettings();
             lastSunRaytraceUpdate = -Infinity;
-            updateBlockShadowCasting();
             return error;
         }
 
@@ -3455,7 +3556,7 @@
         const blockReach = 5;
         blockRaycaster.far = blockReach;
         const screenCenter = new THREE.Vector2(0, 0);
-        const miningDurations = {grass: 0.45, short_grass: 0.1, dirt: 0.4, sand: 0.35, snow: 0.35, stone: 1.5, iron_ore: 1.5, wood: 0.8, leaves: 0.2};
+        const miningDurations = {grass: 0.45, short_grass: 0.1, dirt: 0.4, sand: 0.35, snow: 0.35, stone: 1.5, iron_ore: 1.5, relic_stone: 1.5, prism_tile: 1.5, wood: 0.8, leaves: 0.2};
         let aimedBlock = null;
         let miningActive = false;
         let miningTargetKey = null;
@@ -3518,7 +3619,7 @@
                 treeSpecies.some(species => targetType === treeBlockType(species, 'wood') || targetType === treeBlockType(species, 'leaves'));
             const baseDuration = miningDurations[targetType] || (treePart ? targetType.endsWith('leaves') ? 0.2 : 0.8 : 0.5);
             const correctTool = treePart && isAxe
-                || (targetType === 'stone' || targetType === 'iron_ore' || targetType === 'furnace') && isPickaxe;
+                || ['stone', 'iron_ore', 'furnace', 'relic_stone', 'prism_tile'].includes(targetType) && isPickaxe;
             if (!correctTool) return baseDuration;
             const multiplier = selectedType.startsWith('stone_') ? 0.3 : 0.5;
             return baseDuration * multiplier;
@@ -3567,6 +3668,7 @@
             }),
             {id: 'sticks', label: 'Sticks', ingredients: {planks: 2}, output: {type: 'sticks', count: 4}, pattern: ['planks', 'planks']},
             {id: 'crafting_table', label: 'Crafting Table', ingredients: {planks: 4}, output: {type: 'crafting_table', count: 1}, pattern: ['planks', 'planks', 'planks', 'planks']},
+            {id: 'prism_tile', label: 'Prism Tile', ingredients: {relic_stone: 4}, output: {type: 'prism_tile', count: 4}, pattern: ['relic_stone', 'relic_stone', 'relic_stone', 'relic_stone']},
             {id: 'furnace', label: 'Furnace', ingredients: {stone: 8}, output: {type: 'furnace', count: 1}, pattern: ['stone', 'stone', 'stone', 'stone', null, 'stone', 'stone', 'stone', 'stone']},
             {id: 'wooden_pickaxe', label: 'Wooden Pickaxe', ingredients: {planks: 3, sticks: 2}, output: {type: 'wooden_pickaxe', count: 1}, pattern: ['planks', 'planks', 'planks', null, 'sticks', null, null, 'sticks', null]},
             {id: 'stone_pickaxe', label: 'Stone Pickaxe', ingredients: {stone: 3, sticks: 2}, output: {type: 'stone_pickaxe', count: 1}, pattern: ['stone', 'stone', 'stone', null, 'sticks', null, null, 'sticks', null]},
@@ -3703,6 +3805,7 @@
 
         const personalCraftingRecipes = [
             {pattern: ['wood'], output: {type: 'planks', count: 4}},
+            {pattern: ['relic_stone', 'relic_stone', 'relic_stone', 'relic_stone'], output: {type: 'prism_tile', count: 4}},
             ...treeSpecies.map(species => ({pattern: [treeBlockType(species, 'wood')], output: {type: 'planks', count: 4}})),
             {pattern: ['planks', 'planks'], output: {type: 'sticks', count: 4}},
             {pattern: ['planks', 'planks', 'planks', 'planks'], output: {type: 'crafting_table', count: 1}},
@@ -4454,6 +4557,10 @@
             localStorage.removeItem(accountStorageKey);
             showAuth(message);
         });
+        socket.on('roomAccessRevoked', ({message}) => {
+            accountReady = false;
+            roomMessage.textContent = `${message} Exit to the main menu.`;
+        });
         socket.on('connect_error', error => {
             if (error.message === 'Sign in is required or your account is banned.') {
                 accountReady = false;
@@ -4619,7 +4726,12 @@
         const mediumRenderRadiusValue = document.getElementById('medium-render-radius-value');
         const lowRenderRadiusInput = document.getElementById('low-render-radius');
         const lowRenderRadiusValue = document.getElementById('low-render-radius-value');
+        const renderScaleSelect = document.getElementById('render-scale');
+        const lowPowerPresetButton = document.getElementById('low-power-preset');
         const cameraPerspectiveSelect = document.getElementById('camera-perspective');
+        const thirdPersonFacingSelect = document.getElementById('third-person-facing');
+        const thirdPersonDistanceInput = document.getElementById('third-person-distance');
+        const thirdPersonDistanceValue = document.getElementById('third-person-distance-value');
         const shoulderSideRow = document.getElementById('shoulder-side-row');
         const shoulderSideSelect = document.getElementById('shoulder-side');
         const dominantHandSelect = document.getElementById('dominant-hand');
@@ -4749,8 +4861,12 @@
             lowRenderRadiusInput.min = String(minLowRenderRadius);
             highRenderRadiusInput.value = String(gameSettings.highRenderRadius);
             lowRenderRadiusInput.value = String(gameSettings.lowRenderRadius);
+            renderScaleSelect.value = String(gameSettings.renderScale);
             renderTerrainRadiusPreview();
             cameraPerspectiveSelect.value = perspectiveModes[perspectiveModeIndex];
+            thirdPersonFacingSelect.value = gameSettings.thirdPersonFacing;
+            thirdPersonDistanceInput.value = String(gameSettings.thirdPersonDistance);
+            thirdPersonDistanceValue.textContent = `${gameSettings.thirdPersonDistance} BLOCKS`;
             shoulderSideSelect.value = gameSettings.shoulderSide;
             dominantHandSelect.value = gameSettings.dominantHand;
             sunRaytraceSelect.value = gameSettings.sunRaytrace ? 'on' : 'off';
@@ -4815,10 +4931,38 @@
                 saveGameSettings();
             });
         }
+        renderScaleSelect.addEventListener('change', () => {
+            gameSettings.renderScale = Number(renderScaleSelect.value);
+            resize();
+            saveGameSettings();
+        });
+        lowPowerPresetButton.addEventListener('click', () => {
+            gameSettings.highRenderRadius = 4;
+            gameSettings.lowRenderRadius = 32;
+            gameSettings.renderScale = 0.75;
+            gameSettings.sunRaytrace = false;
+            gameSettings.godrays = false;
+            gameSettings.lightingQuality = 'off';
+            applySunRaytraceSettings();
+            applyGodraysSettings();
+            applyLightingSettings();
+            applyTerrainRenderSettings();
+            renderSettings();
+            if (saveGameSettings()) settingsMessage.textContent = 'Low-power settings applied.';
+        });
         cameraPerspectiveSelect.addEventListener('change', () => {
             perspectiveModeIndex = perspectiveModes.indexOf(cameraPerspectiveSelect.value);
             gameSettings.cameraView = cameraPerspectiveSelect.value;
             renderSettings();
+            saveGameSettings();
+        });
+        thirdPersonFacingSelect.addEventListener('change', () => {
+            gameSettings.thirdPersonFacing = thirdPersonFacingSelect.value === 'movement' ? 'movement' : 'camera';
+            saveGameSettings();
+        });
+        thirdPersonDistanceInput.addEventListener('input', () => {
+            gameSettings.thirdPersonDistance = Number(thirdPersonDistanceInput.value);
+            thirdPersonDistanceValue.textContent = `${gameSettings.thirdPersonDistance} BLOCKS`;
             saveGameSettings();
         });
         shoulderSideSelect.addEventListener('change', () => setShoulderSide(shoulderSideSelect.value));
@@ -4919,6 +5063,15 @@
                 settingsScreen.hidden && document.getElementById('admin-screen').hidden;
         }
 
+        function suppressGameplayZoom(event) {
+            if (canUseMobileControls() && (event.target === renderer.domElement ||
+                mobileControls.contains(event.target) || document.getElementById('hotbar-container').contains(event.target))) {
+                event.preventDefault();
+            }
+        }
+        document.addEventListener('gesturestart', suppressGameplayZoom, {passive: false});
+        document.addEventListener('gesturechange', suppressGameplayZoom, {passive: false});
+
         function updateMobileJoystick(event) {
             const rect = mobileJoystick.getBoundingClientRect();
             const dx = event.clientX - (rect.left + rect.width / 2);
@@ -5017,6 +5170,8 @@
         const look = { dragging: false, lastX: 0, lastY: 0, yaw: 0, pitch: 0 };
         let thirdPersonYaw = look.yaw;
         let previousPerspectiveMode = perspectiveModes[perspectiveModeIndex];
+        let avatarFacingYaw = look.yaw;
+        let wasMovementFacing = false;
         const shoulderOffset = 0.85;
         const shoulderHeightOffset = 0.35;
         let localAimDirection = null;
@@ -5168,6 +5323,9 @@
         const viewRight = new THREE.Vector3();
         const viewTarget = new THREE.Vector3();
         const viewRayDirection = new THREE.Vector3();
+        const viewCollisionOrigin = new THREE.Vector3();
+        const viewCollisionDirection = new THREE.Vector3();
+        const viewDesiredPosition = new THREE.Vector3();
         const viewRaycaster = new THREE.Raycaster();
         const thirdPersonAimHeight = 1.5;
         const thirdPersonFaceHeight = 1.75;
@@ -5185,6 +5343,25 @@
             previousPerspectiveMode = perspectiveMode;
         }
 
+        function usesMovementFacing() {
+            return perspectiveModes[perspectiveModeIndex] !== 'first' && gameSettings.thirdPersonFacing === 'movement';
+        }
+
+        function updateAvatarFacing(dt, moveDirection) {
+            const perspectiveMode = perspectiveModes[perspectiveModeIndex];
+            const movementFacing = usesMovementFacing();
+            if (!movementFacing || !wasMovementFacing) {
+                avatarFacingYaw = perspectiveMode === 'thirdFront' ? thirdPersonYaw : look.yaw;
+            }
+            if (movementFacing && moveDirection.lengthSq() > 0) {
+                const targetYaw = Math.atan2(-moveDirection.x, -moveDirection.z);
+                const difference = Math.atan2(Math.sin(targetYaw - avatarFacingYaw), Math.cos(targetYaw - avatarFacingYaw));
+                avatarFacingYaw += difference * (1 - Math.exp(-12 * dt));
+            }
+            wasMovementFacing = movementFacing;
+            return avatarFacingYaw;
+        }
+
         function cameraMotionBlurForYawDelta(yawDelta, dt) {
             const turnRate = Math.abs(yawDelta) / Math.max(dt, 0.001);
             return Math.max(0, Math.min(1.6, (turnRate - 1.5) * 0.16));
@@ -5199,14 +5376,16 @@
             heldItemModel.visible = showFirstPersonViewModel && heldItemModel.children.length > 0;
             if (heldItemArm) heldItemArm.visible = showFirstPersonViewModel;
             if (playerAvatar) {
-                avatarFactory.setShadowOnly(playerAvatar, perspectiveMode === 'first');
                 playerAvatar.root.position.set(camera.position.x, camera.position.y - playerEyeHeight, camera.position.z);
                 avatarFactory.setFacingYaw(
                     playerAvatar,
-                    perspectiveMode === 'thirdFront' ? thirdPersonYaw : look.yaw
+                    usesMovementFacing() ? avatarFacingYaw : perspectiveMode === 'thirdFront' ? thirdPersonYaw : look.yaw
                 );
             }
-            if (perspectiveMode === 'first') return camera;
+            if (perspectiveMode === 'first') {
+                if (playerAvatar) avatarFactory.setShadowOnly(playerAvatar, true);
+                return camera;
+            }
 
             const directionMultiplier = perspectiveMode === 'thirdBack' ? -1 : 1;
             const cosPitch = Math.cos(look.pitch);
@@ -5222,16 +5401,22 @@
                     (isOverShoulder ? thirdPersonAimHeight : thirdPersonFaceHeight),
                 camera.position.z
             );
+            viewCollisionOrigin.copy(viewTarget);
             if (isOverShoulder) {
                 viewTarget.addScaledVector(viewRight, shoulderOffset * (gameSettings.shoulderSide === 'left' ? -1 : 1));
             }
-            const viewDistance = 4.4;
+            const viewDistance = gameSettings.thirdPersonDistance;
             viewRayDirection.copy(viewDirection).multiplyScalar(directionMultiplier);
-            viewRaycaster.set(viewTarget, viewRayDirection);
-            viewRaycaster.far = viewDistance;
+            viewDesiredPosition.copy(viewTarget).addScaledVector(viewRayDirection, viewDistance);
+            if (isOverShoulder) viewDesiredPosition.y += shoulderHeightOffset;
+            viewCollisionDirection.subVectors(viewDesiredPosition, viewCollisionOrigin);
+            const collisionDistance = viewCollisionDirection.length();
+            viewCollisionDirection.normalize();
+            viewRaycaster.set(viewCollisionOrigin, viewCollisionDirection);
+            viewRaycaster.far = collisionDistance;
 
-            const playerChunkX = Math.floor(viewTarget.x / chunkSize);
-            const playerChunkZ = Math.floor(viewTarget.z / chunkSize);
+            const playerChunkX = Math.floor(viewCollisionOrigin.x / chunkSize);
+            const playerChunkZ = Math.floor(viewCollisionOrigin.z / chunkSize);
             const terrainCandidates = [];
             for (let chunkX = playerChunkX - 1; chunkX <= playerChunkX + 1; chunkX++) {
                 for (let chunkZ = playerChunkZ - 1; chunkZ <= playerChunkZ + 1; chunkZ++) {
@@ -5242,12 +5427,12 @@
             const obstruction = terrainCandidates.length > 0
                 ? viewRaycaster.intersectObjects(terrainCandidates, true)[0]
                 : null;
-            let safeDistance = viewDistance;
+            let safeDistance = collisionDistance;
             if (obstruction) {
-                safeDistance = Math.max(0.35, obstruction.distance - 0.3);
+                safeDistance = Math.max(0, obstruction.distance - 0.2);
             }
-            viewCamera.position.copy(viewTarget).addScaledVector(viewRayDirection, safeDistance);
-            if (isOverShoulder) viewCamera.position.y += shoulderHeightOffset;
+            if (playerAvatar) avatarFactory.setShadowOnly(playerAvatar, safeDistance < 0.8);
+            viewCamera.position.copy(viewCollisionOrigin).addScaledVector(viewCollisionDirection, safeDistance);
             viewCamera.lookAt(viewTarget);
             viewCamera.updateMatrixWorld(true);
             return viewCamera;
@@ -5492,7 +5677,12 @@
                 }
             }
             const forward = new THREE.Vector3();
-            camera.getWorldDirection(forward);
+            if (usesMovementFacing()) {
+                const direction = perspectiveModes[perspectiveModeIndex] === 'thirdFront' ? -1 : 1;
+                forward.set(-Math.sin(thirdPersonYaw) * direction, 0, -Math.cos(thirdPersonYaw) * direction);
+            } else {
+                camera.getWorldDirection(forward);
+            }
             forward.y = 0;
             forward.normalize();
             const right = new THREE.Vector3().crossVectors(forward, camera.up).normalize();
@@ -5504,8 +5694,14 @@
             if (move.left) moveDir.sub(right);
             if (move.right) moveDir.add(right);
             const isMoving = moveDir.lengthSq() > 0;
-            const forwardMove = Number(move.forward) - Number(move.back);
-            const strafeMove = Number(move.right) - Number(move.left);
+            let forwardMove = Number(move.forward) - Number(move.back);
+            let strafeMove = Number(move.right) - Number(move.left);
+            const avatarYaw = updateAvatarFacing(dt, moveDir);
+            if (usesMovementFacing() && isMoving) {
+                const direction = moveDir.clone().normalize();
+                forwardMove = direction.x * -Math.sin(avatarYaw) + direction.z * -Math.cos(avatarYaw);
+                strafeMove = direction.x * Math.cos(avatarYaw) - direction.z * Math.sin(avatarYaw);
+            }
 
             const initialWaterSurface = waterSurfaceAt(camera.position.x, camera.position.y - playerEyeHeight, camera.position.z);
             updatePlayerStance(move.crouch && initialWaterSurface === null && grounded && !flying);
@@ -5596,7 +5792,6 @@
             lastSprintDirection = wasSprintingOnGround
                 ? {x: (camera.position.x - previousX) / horizontalDistance, z: (camera.position.z - previousZ) / horizontalDistance}
                 : null;
-            const avatarYaw = perspectiveModes[perspectiveModeIndex] === 'thirdFront' ? thirdPersonYaw : look.yaw;
             const supportEyeY = worldGroundEyeY(camera.position.x, camera.position.z, camera.position.y - playerEyeHeight);
             const animationAction = getCustomAnimationAction(hotbarItems[selectedHotbarIndex]?.type,
                 gameSettings.dominantHand, loadedCustomAnimations);
@@ -5642,6 +5837,9 @@
 
             updateSunForPlayer();
             const renderCamera = updatePerspectiveCamera();
+            atmosphere.visible = !!lighting && camera.position.y >= 0;
+            atmosphere.position.copy(renderCamera.position);
+            atmosphere.userData.updateClouds(renderCamera.position);
             if (playerAvatar) avatarFactory.constrainArms(playerAvatar, isSolidBlockAt, dt);
             updateTerrainVisibility(renderCamera);
             updateSunRaytrace();
@@ -5660,16 +5858,10 @@
                         settingsMessage.textContent = settingsLoadError;
                     }
                 }
-                if ((heldItemArm && heldItemArm.visible) || (heldItemModel.visible && heldItemModel.children.length)) {
-                    renderer.autoClear = false;
-                    renderer.clearDepth();
-                    renderer.render(heldItemScene, heldItemCamera);
-                    renderer.autoClear = true;
-                }
             }
             if (lighting) {
                 try {
-                    lighting.render(drawWorld, gameSettings.lightingQuality);
+                    lighting.render(drawWorld, gameSettings.lightingQuality, renderCamera);
                 } catch (error) {
                     console.error('Lighting effects rendering failed:', error);
                     gameSettings.lightingQuality = 'off';
@@ -5682,6 +5874,12 @@
                 }
             } else {
                 drawWorld();
+            }
+            if ((heldItemArm && heldItemArm.visible) || (heldItemModel.visible && heldItemModel.children.length)) {
+                renderer.autoClear = false;
+                renderer.clearDepth();
+                renderer.render(heldItemScene, heldItemCamera);
+                renderer.autoClear = true;
             }
         }
 
@@ -5741,11 +5939,6 @@
                 appendAction(banList, `${ban.accountId.slice(0, 8)} - ${expiry}`, 'UNBAN',
                     () => adminRequest('/api/admin/moderation', {action: 'unban', accountId: ban.accountId}));
             }
-            const available = await adminRequest('/api/rooms');
-            for (const id of Object.keys(roomSeeds)) delete roomSeeds[id];
-            for (const room of available) roomSeeds[room.id] = room.seed;
-            roomSelect.replaceChildren(...available.map(room => new Option(room.id, room.id)));
-            roomSelect.value = roomId;
         }
         async function runAdminAction(action) {
             try {
@@ -5769,6 +5962,30 @@
         document.getElementById('admin-refresh').addEventListener('click', () => runAdminAction(() => Promise.resolve()));
         document.getElementById('admin-room-create').addEventListener('click', () => runAdminAction(() =>
             adminRequest('/api/admin/rooms', {id: document.getElementById('admin-room-name').value})));
+        document.getElementById('room-settings-form').addEventListener('submit', async event => {
+            event.preventDefault();
+            if (!accountReady || !socket.connected) {
+                roomMessage.textContent = 'Connect to the room before changing its settings.';
+                return;
+            }
+            const visibility = document.getElementById('room-visibility').value;
+            const passwordInput = document.getElementById('room-new-password');
+            try {
+                const response = await fetch('/api/rooms/settings', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json', Authorization: `Bearer ${accountSession.token}`, 'X-Pixame-Room': roomId},
+                    body: JSON.stringify({id: roomId, private: visibility === 'private', password: passwordInput.value || null})
+                });
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.error || 'Could not change room settings.');
+                passwordInput.value = '';
+                roomMessage.textContent = result.private ? 'Room is private. Invite friends from the friends tab.' :
+                    result.requiresPassword ? 'Room is public with a password.' : 'Room is public without a password.';
+            } catch (error) {
+                console.error('Could not change room settings:', error);
+                roomMessage.textContent = error.message;
+            }
+        });
         async function leaveRoomAndGo(nextRoom = null) {
             if (accountInitializing || authSubmit.disabled || furnacePending || furnaceSaveUncertain) {
                 roomMessage.textContent = 'Wait for the current operation to finish before switching rooms.';
