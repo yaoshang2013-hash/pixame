@@ -423,6 +423,41 @@ test('relic textures use the active atlas stone tile as their base', () => {
   }
 });
 
+test('block atlas preserves supplied 8x8 pixels and reduces generated tiles to the same grid', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
+  const start = source.indexOf('        function pixelateAtlas(');
+  const end = source.indexOf('        let blockTexture =', start);
+  assert.ok(start !== -1 && end !== -1);
+  function makeCanvas() {
+    const canvas = {width: 0, height: 0, pixels: []};
+    canvas.getContext = () => ({
+      imageSmoothingEnabled: true,
+      drawImage(image, dx, dy, width, height) {
+        assert.equal(this.imageSmoothingEnabled, false);
+        canvas.pixels = Array.from({length: height}, (_, y) =>
+          Array.from({length: width}, (_, x) => image.pixels[Math.floor((y + 0.5) * image.height / height)]
+            [Math.floor((x + 0.5) * image.width / width)]));
+      }
+    });
+    return canvas;
+  }
+  const context = vm.createContext({
+    atlasTileCount: 2, atlasW: 32, atlasH: 16,
+    document: {createElement: () => makeCanvas()}
+  });
+  vm.runInContext(source.slice(start, end), context);
+  const input = {
+    width: 32, height: 16,
+    pixels: Array.from({length: 16}, (_, y) => Array.from({length: 32}, (_, x) =>
+      x < 16 ? `${Math.floor(x / 2)},${Math.floor(y / 2)}` : `${x},${y}`))
+  };
+  const result = context.pixelateAtlas(input);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 32; x++) {
+    if (x < 16) assert.equal(result.pixels[y][x], input.pixels[y][x]);
+    assert.equal(result.pixels[y][x], result.pixels[y - y % 2][x - x % 2]);
+  }
+});
+
 test('protector texture places four diamonds inside the active stone texture', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
   const start = source.indexOf('        function drawProtectorTexture(context)');
@@ -616,6 +651,25 @@ test('natural caves include frozen, moss and fungal biomes with occasional water
   assert.ok(pools > 5);
 });
 
+test('underground caves vary in elevation and include deep narrow ravines', () => {
+  const climate = {temperature: 0.6, region: {temperature: 0.6}};
+  const floors = new Set();
+  let ravineEdges = 0, rising = 0, falling = 0;
+  for (let x = -128; x < 128; x++) for (let z = -128; z < 128; z++) {
+    const cave = caves.sample(x, z, 42, climate);
+    if (!cave) continue;
+    floors.add(cave.floor);
+    const neighbor = caves.sample(x + 1, z, 42, climate);
+    if (!neighbor) continue;
+    if (neighbor.floor > cave.floor) rising++;
+    if (neighbor.floor < cave.floor) falling++;
+    if (Math.abs(neighbor.floor - cave.floor) >= 3 && Math.max(cave.ceiling - cave.floor, neighbor.ceiling - neighbor.floor) >= 12) ravineEdges++;
+  }
+  assert.ok(floors.size >= 12);
+  assert.ok(rising > 100 && falling > 100);
+  assert.ok(ravineEdges > 10);
+});
+
 test('water immersion follows the water blocks and ignores placed blocks', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
   const start = source.indexOf('        function waterSurfaceAt(');
@@ -780,6 +834,7 @@ test('natural trees are rendered and tracked in both near and distant chunks', (
     extraOreTypes: ['coal_ore', 'gold_ore', 'diamond_ore'],
     extraOreGeometries: {coal_ore: {}, gold_ore: {}, diamond_ore: {}},
     treeSpecies: ['spruce'],
+    plankTypes: ['planks', 'spruce_planks'], plankGeometries: {spruce_planks: {}},
     treeBlockType: (species, part) => species === 'oak' ? part : `${species}_${part}`,
     blockKey: (x, y, z) => `${x},${y},${z}`,
     terrainColumnKey: (x, z) => `${x},${z}`,
@@ -813,12 +868,16 @@ test('natural trees are rendered and tracked in both near and distant chunks', (
     context.placedBlocks.set(`${x},${y},${z}`, type);
     context.placedColumns.set(`${x},${z}`, new Map([[y, type]]));
   }
+  context.placedBlocks.set('14,8,10', 'spruce_planks');
+  context.placedColumns.set('14,10', new Map([[8, 'spruce_planks']]));
   for (const lod of ['high', 'surface']) {
     const chunk = context.buildTerrainChunk(0, 0, lod);
     for (const type of context.extraOreTypes) {
       assert.ok(chunk.group.children.some(mesh => mesh.userData.blockType === type &&
         mesh.geometry === context.extraOreGeometries[type]), `${lod}: ${type}`);
     }
+    assert.ok(chunk.group.children.some(mesh => mesh.userData.blockType === 'spruce_planks' &&
+      mesh.geometry === context.plankGeometries.spruce_planks), `${lod}: spruce_planks`);
   }
   context.placedBlocks.clear();
   context.placedColumns.clear();

@@ -42,9 +42,10 @@ app.use(express.static(__dirname));
 
 const treeSpecies = ['spruce', 'jungle', 'acacia', 'cherry', 'birch', 'dark_oak'];
 const treeWoodTypes = new Set(['wood', ...treeSpecies.map(species => `${species}_wood`)]);
+const plankTypes = new Set(['planks', ...treeSpecies.map(species => `${species}_planks`)]);
 const blockTypes = new Set(['grass', 'short_grass', 'dirt', 'sand', 'snow', 'stone', 'iron_ore', 'coal_ore', 'gold_ore', 'diamond_ore', 'wood', 'leaves', 'planks', 'crafting_table', 'furnace',
   'moss_block', 'packed_ice', 'glow_mushroom', 'mushroom_stem', 'relic_stone', 'prism_tile', 'protector',
-  ...treeSpecies.flatMap(species => [`${species}_wood`, `${species}_leaves`])]);
+  ...treeSpecies.flatMap(species => [`${species}_wood`, `${species}_leaves`, `${species}_planks`])]);
 const itemTypes = new Set([...blockTypes, 'iron_ingot', 'gold_ingot', 'coal', 'diamond', 'sticks', 'wooden_pickaxe', 'stone_pickaxe', 'wooden_axe', 'stone_axe', 'wooden_sword', 'stone_sword', 'torch', ...Object.keys(equipment.definitions)]);
 const accountSavePath = path.join(saveDirectory, 'accounts.json');
 const playerSavePath = path.join(saveDirectory, 'players.json');
@@ -169,10 +170,18 @@ function validSlots(slots, expectedLength) {
 }
 
 function validPlayerProfile(profile) {
-  return profile && validSlots(profile.hotbarItems, 8) && validSlots(profile.backpackItems, 27) &&
+  return profile && (validSlots(profile.hotbarItems, 8) || validSlots(profile.hotbarItems, 9)) && validSlots(profile.backpackItems, 27) &&
     (profile.equipment === undefined || equipment.validEquipment(profile.equipment)) &&
-    Number.isInteger(profile.selectedHotbarIndex) && profile.selectedHotbarIndex >= 0 && profile.selectedHotbarIndex < 8 &&
+    Number.isInteger(profile.selectedHotbarIndex) && profile.selectedHotbarIndex >= 0 && profile.selectedHotbarIndex < profile.hotbarItems.length &&
     profile.position && ['x', 'y', 'z'].every(axis => Number.isFinite(profile.position[axis]) && Math.abs(profile.position[axis]) < 100000);
+}
+
+function mergePlayerProfile(profile, existing) {
+  const merged = structuredClone(profile);
+  if (merged.equipment === undefined && equipment.validEquipment(existing?.equipment)) {
+    merged.equipment = structuredClone(existing.equipment);
+  }
+  return merged;
 }
 
 function validTeleportPosition(position) {
@@ -369,8 +378,10 @@ app.post('/api/player-profile', (request, response) => {
   if (!validPlayerProfile(request.body)) return response.status(400).json({ error: 'Invalid player profile.' });
   const revision = profileRevisions[account.id] || 0;
   if (request.get('x-profile-revision') !== String(revision)) return response.status(409).json({ error: 'Player data changed in another session. Sign in again.' });
-  const profile = request.body.equipment === undefined && equipment.validEquipment(playerProfiles[account.id]?.equipment)
-    ? { ...request.body, equipment: playerProfiles[account.id].equipment } : request.body;
+  if (request.body.hotbarItems.length === 8 && playerProfiles[account.id]?.hotbarItems?.length === 9) {
+    return response.status(409).json({ error: 'Your game is out of date. Refresh before saving your inventory.' });
+  }
+  const profile = mergePlayerProfile(request.body, playerProfiles[account.id]);
   const nextRevisions = { ...profileRevisions, [account.id]: revision + 1 };
   try {
     saveJson(furnaceSavePath, { profiles: { ...playerProfiles, [account.id]: profile }, furnaces, revisions: nextRevisions });
@@ -1089,10 +1100,10 @@ app.post('/api/furnace', (request, response) => {
   if (action !== 'view') {
     if (!validPlayerProfile(request.body.profile)) return response.status(400).json({ error: 'Invalid player profile.' });
     if (request.body.revision !== (profileRevisions[account.id] || 0)) return response.status(409).json({ error: 'Player data changed in another session. Sign in again.' });
-    profile = structuredClone(request.body.profile);
-    if (profile.equipment === undefined && equipment.validEquipment(playerProfiles[account.id]?.equipment)) {
-      profile.equipment = structuredClone(playerProfiles[account.id].equipment);
+    if (request.body.profile.hotbarItems.length === 8 && playerProfiles[account.id]?.hotbarItems?.length === 9) {
+      return response.status(409).json({ error: 'Your game is out of date. Refresh before using the furnace.' });
     }
+    profile = mergePlayerProfile(request.body.profile, playerProfiles[account.id]);
     const slot = request.body.slot;
     if (!['input', 'fuel', 'output'].includes(slot)) return response.status(400).json({ error: 'Invalid furnace slot.' });
     if (action === 'insert') {
@@ -1102,7 +1113,7 @@ app.post('/api/furnace', (request, response) => {
         return response.status(400).json({ error: 'Invalid inventory selection.' });
       }
       const source = profile[request.body.container][request.body.index];
-      const allowed = source && (slot === 'input' ? Object.hasOwn(smeltResults, source.type) : source.type === 'coal' || source.type === 'planks' || treeWoodTypes.has(source.type));
+      const allowed = source && (slot === 'input' ? Object.hasOwn(smeltResults, source.type) : source.type === 'coal' || plankTypes.has(source.type) || treeWoodTypes.has(source.type));
       if (!allowed || furnace[slot] && (furnace[slot].type !== source.type || furnace[slot].count >= 99)) {
         return response.status(400).json({ error: 'Select a compatible item and an available slot.' });
       }
@@ -1455,6 +1466,7 @@ io.on('connection', socket => {
       }
       acknowledge({
         code: account.id,
+        self: room ? {id: account.id, username: account.username} : null,
         roomPlayers: room ? Array.from(roomPlayers.values()) : null,
         friends: friends.friendships.filter(pair => pair.includes(account.id))
           .map(pair => describe(pair[0] === account.id ? pair[1] : pair[0], true)).filter(Boolean),

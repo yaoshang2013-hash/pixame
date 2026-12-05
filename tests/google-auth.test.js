@@ -92,27 +92,38 @@ test('room join asks for a password only when required and clears it when switch
   assert.match(destinations[0], /room=lobby1/);
 });
 
-test('tribe invitations notify players and update the chat badge without duplicates', () => {
+test('tribe invitations notify players and update the special badge without duplicates', () => {
   const source = fs.readFileSync(path.join(root, 'social.js'), 'utf8');
   const start = source.indexOf('    function updateTribe(data)');
   const end = source.indexOf('    function renderTribe(data)', start);
-  assert.ok(start !== -1 && end !== -1);
-  const chat = {}, tribeButton = {}, notices = [];
+  const badgeStart = source.indexOf('    function updateSpecialBadge()');
+  const badgeEnd = source.indexOf('    function renderTeleportRequests()', badgeStart);
+  assert.ok(start !== -1 && end !== -1 && badgeStart !== -1 && badgeEnd !== -1);
+  const tribeButton = {}, notices = [], badge = {pending: false};
   const context = vm.createContext({
-    knownTribeInvites: new Set(), tribeButton,
-    document: {getElementById: () => chat},
+    knownTribeInvites: new Set(), incomingTeleports: new Map(), tribeButton,
+    specialOpen: {
+      classList: {toggle: (name, value) => { badge.pending = value; }},
+      setAttribute: (name, value) => { badge.label = value; }
+    },
     addChatLine: notice => notices.push(notice), renderTribe() {},
     onTribeUpdate() {}, knownAnnouncement: null
   });
-  vm.runInContext(source.slice(start, end), context);
+  vm.runInContext(source.slice(badgeStart, badgeEnd) + source.slice(start, end), context);
   context.updateTribe({invites: [{id: 'first'}]});
-  assert.equal(chat.textContent, 'CHAT [T] (1)');
+  assert.equal(badge.pending, true);
+  assert.match(badge.label, /1 pending/);
   assert.equal(tribeButton.textContent, 'TRIBE (1)');
   assert.equal(notices.length, 1);
   context.updateTribe({invites: [{id: 'first'}]});
   assert.equal(notices.length, 1);
+  context.incomingTeleports.set('request', {});
   context.updateTribe({invites: []});
-  assert.equal(chat.textContent, 'CHAT [T]');
+  assert.equal(badge.pending, true);
+  context.incomingTeleports.clear();
+  context.updateSpecialBadge();
+  assert.equal(badge.pending, false);
+  assert.doesNotMatch(badge.label, /pending/);
   assert.equal(tribeButton.textContent, 'TRIBE');
 });
 
@@ -174,6 +185,62 @@ test('local inventory drops retired items and preserves regular stacks', () => {
   vm.runInContext(source.slice(start, end), context);
   const slots = [{type: 'spark:furniture/chair/black', count: 2}, {type: 'wood', count: 3}];
   assert.deepEqual(JSON.parse(JSON.stringify(context.readSavedSlots(slots, 2))), [null, slots[1]]);
+  const oldHotbar = [{type: 'wood', count: 3}, ...Array(7).fill(null)];
+  assert.deepEqual(JSON.parse(JSON.stringify(context.readSavedSlots(oldHotbar, 9))), [...oldHotbar, null]);
+});
+
+test('nine-slot profiles survive restart and reject outdated eight-slot writes', {timeout: 30000}, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-hotbar-test-'));
+  const port = await unusedPort();
+  let server = await startServer(directory, port);
+  let socket;
+  t.after(async () => {
+    if (socket) socket.disconnect();
+    await stopServer(server);
+    fs.rmSync(directory, {recursive: true, force: true});
+  });
+  const base = `http://127.0.0.1:${port}`;
+  const guestResponse = await fetch(base + '/api/auth/guest', {method: 'POST'});
+  const cookie = guestResponse.headers.get('set-cookie').split(';')[0];
+  const guest = await guestResponse.json();
+  const headers = {'Content-Type': 'application/json', 'X-Pixame-Room': 'lobby1', Authorization: `Bearer ${guest.token}`};
+  const oldProfile = {
+    hotbarItems: [{type: 'stone', count: 2}, ...Array(7).fill(null)],
+    backpackItems: Array(27).fill(null), selectedHotbarIndex: 0, position: {x: 1, y: 10, z: 2}
+  };
+  const save = (profile, revision) => fetch(base + '/api/player-profile', {
+    method: 'POST', headers: {...headers, 'X-Profile-Revision': String(revision)}, body: JSON.stringify(profile)
+  });
+  assert.equal((await save(oldProfile, 0)).status, 200);
+  const updated = {...oldProfile, hotbarItems: [...oldProfile.hotbarItems, {type: 'coal', count: 3}], selectedHotbarIndex: 8};
+  assert.equal((await save(updated, 1)).status, 200);
+  const stale = await save({...oldProfile, hotbarItems: Array(8).fill(null)}, 2);
+  assert.equal(stale.status, 409);
+  assert.match((await stale.json()).error, /refresh/i);
+  socket = io(base, {autoConnect: false, transports: ['websocket'], query: {room: 'lobby1'}, auth: {token: guest.token}});
+  const ready = once(socket, 'worldEdits');
+  socket.connect();
+  await ready;
+  const furnace = {x: 0, y: 2, z: 1, removed: false, placedType: 'furnace'};
+  assert.deepEqual(await socket.timeout(3000).emitWithAck('blockEdit', furnace), {ok: true});
+  const furnaceAction = {x: 0, y: 2, z: 1, action: 'insert', slot: 'fuel', container: 'hotbarItems', index: 0, revision: 2};
+  const useFurnace = profile => fetch(base + '/api/furnace', {
+    method: 'POST', headers, body: JSON.stringify({...furnaceAction, profile, index: profile.hotbarItems.length - 1})
+  });
+  assert.equal((await useFurnace(oldProfile)).status, 409);
+  const inserted = await useFurnace(updated);
+  assert.equal(inserted.status, 200);
+  const furnaceResult = await inserted.json();
+  assert.equal(furnaceResult.profile.hotbarItems[8].count, 2);
+  updated.hotbarItems[8].count = 2;
+  socket.disconnect();
+  await stopServer(server);
+  server = await startServer(directory, port);
+  const restored = await (await fetch(base + '/api/auth/guest', {
+    method: 'POST', headers: {Cookie: cookie, 'X-Pixame-Room': 'lobby1'}
+  })).json();
+  assert.deepEqual(restored.profile.hotbarItems, updated.hotbarItems);
+  assert.equal(restored.profile.selectedHotbarIndex, 8);
 });
 
 test('retired Spark data is removed from old rooms without losing other saved data', {timeout: 30000}, async t => {
@@ -866,7 +933,10 @@ test('friends can search, invite, block and retain private messages across resta
   const menuList = await menu.timeout(3000).emitWithAck('friendsList');
   assert.equal(menuList.code, aId);
   assert.equal(menuList.roomPlayers, null);
-  assert.deepEqual((await a.timeout(3000).emitWithAck('friendsList')).roomPlayers, []);
+  assert.equal(menuList.self, null);
+  const roomList = await a.timeout(3000).emitWithAck('friendsList');
+  assert.deepEqual(roomList.self, {id: aId, username: 'SocialAlice'});
+  assert.deepEqual(roomList.roomPlayers, []);
   await connect(bob.token, 'lobby1');
   await connect(bob.token, 'lobby1');
   assert.deepEqual((await a.timeout(3000).emitWithAck('friendsList')).roomPlayers,
@@ -1393,11 +1463,11 @@ test('tree species, cave blocks, relic blocks and short grass survive profile an
   });
   let login = await (await post('/api/auth/google', { credential: 'valid-test-token' })).json();
   const treeTypes = ['spruce', 'jungle', 'acacia', 'cherry', 'birch', 'dark_oak']
-    .flatMap(species => [`${species}_wood`, `${species}_leaves`]);
+    .flatMap(species => [`${species}_wood`, `${species}_leaves`, `${species}_planks`]);
   const profile = {
     hotbarItems: [{ type: 'spruce_wood', count: 3 }, { type: 'cherry_leaves', count: 2 },
       { type: 'packed_ice', count: 1 }, { type: 'short_grass', count: 3 },
-      { type: 'relic_stone', count: 2 }, { type: 'prism_tile', count: 1 }, ...Array(2).fill(null)],
+      { type: 'relic_stone', count: 2 }, { type: 'prism_tile', count: 1 }, {type: 'spruce_planks', count: 3}, null],
     backpackItems: [...treeTypes.map(type => ({ type, count: 1 })), ...Array(27 - treeTypes.length).fill(null)],
     selectedHotbarIndex: 0, position: { x: 1, y: 10, z: 2 }
   };
@@ -1422,6 +1492,15 @@ test('tree species, cave blocks, relic blocks and short grass survive profile an
   assert.equal(fuel.status, 200);
   const fueled = await fuel.json();
   assert.equal(fueled.profile.hotbarItems[0].count, 2);
+  const taken = await (await post('/api/furnace', {
+    ...furnace, action: 'take', slot: 'fuel', profile: fueled.profile, revision: fueled.revision
+  }, auth)).json();
+  const plankFuel = await post('/api/furnace', {
+    ...furnace, action: 'insert', slot: 'fuel', container: 'hotbarItems', index: 6,
+    profile: taken.profile, revision: taken.revision
+  }, auth);
+  assert.equal(plankFuel.status, 200);
+  assert.equal((await plankFuel.json()).furnace.fuel.type, 'spruce_planks');
   first.socket.disconnect();
   await stopServer(server);
   server = await startServer(directory, port);
@@ -1432,7 +1511,11 @@ test('tree species, cave blocks, relic blocks and short grass survive profile an
   assert.equal(login.profile.hotbarItems[3].type, 'short_grass');
   assert.equal(login.profile.hotbarItems[4].type, 'relic_stone');
   assert.equal(login.profile.hotbarItems[5].type, 'prism_tile');
+  assert.equal(login.profile.hotbarItems[6].type, 'spruce_planks');
   assert.deepEqual(login.profile.backpackItems.slice(0, treeTypes.length).map(item => item.type), treeTypes);
+  auth = {Authorization: `Bearer ${login.token}`};
+  const restoredFuel = await post('/api/furnace', {...furnace, action: 'view'}, auth);
+  assert.equal((await restoredFuel.json()).furnace.fuel.type, 'spruce_planks');
   const restored = await connect(login.token);
   assert.deepEqual(restored.edits, edits);
 });

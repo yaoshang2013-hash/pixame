@@ -87,18 +87,29 @@ storage and its files are no longer available, a new volume cannot recover them.
 ## Controls and pages
 
 The room options are separate main-menu pages. Settings, inventory, crafting,
-furnaces and the creative palette open over the full screen. Chat opens as a
-collapsible panel on the left; its general and friends/private views keep their
-existing messaging behavior. The main menu and inventory windows use pixel-style
+furnaces and the creative palette open over the full screen. The players icon
+sits beside the settings icon, while the chat box stays at the upper left.
+Players and special features open in separate panels. The main menu and inventory windows use pixel-style
 lettering and stepped corners. Inventory, crafting table and furnace windows
 place their functional area above the backpack and hotbar. The personal crafting
 result appears as an item slot; its tooltip identifies the item and quantity.
+Settings groups controls, graphics and camera options; exit the room from its
+upper-left button. Coordinates can be enabled in graphics and display settings
+and show the player's block position at their feet. The hotbar has nine item
+slots (keys 1–9) and includes the special-menu and inventory buttons in its frame.
+Existing eight-slot profiles gain an empty ninth slot. Outdated eight-slot
+clients cannot overwrite a nine-slot profile and must refresh before saving.
+The active in-game hotbar slot enlarges smoothly. In the player inventory,
+mouse-hovered slots enlarge without highlighting the previously active hotbar
+slot; touch selection remains visible.
+Other interactive controls enlarge on mouse hover, with a larger effect for
+item and crafting slots. Controls respect reduced-motion preferences.
 Decorative headings and explanatory text are kept to a minimum, while controls,
 input prompts, status messages and item counts remain visible.
 Supported browsers blur the scene behind open
 panels; devices requesting reduced transparency retain opaque panels.
 On a new default configuration, Tab or E opens the inventory, P changes
-camera, and T or Enter opens chat. Use E or Escape to close the inventory;
+camera, and T or Enter focuses chat. Use E or Escape to close the inventory;
 Tab navigates controls while it is open. Existing saved key bindings are
 preserved and can be changed in settings.
 
@@ -174,17 +185,15 @@ automatically stop tracking files already committed.
 
 ## Chat and friends
 
-The friends tab shows online players in the current room, with an ADD button
+The players icon shows players in the current room, with an ADD button
 when no friendship or request exists. Players who have blocked each other are
 not listed. The room player list is not shown on the main menu.
 
-Chat starts closed. Click CHAT or press Enter to open it and focus the message
-field; T also opens it in a room. Press Enter to send a message or Escape to
-close the panel. The GENERAL and FRIENDS tabs share the same interface in
-both places. General messages go to
-all rooms. Messages and join/leave
+Click the chat input or press T or Enter to focus it. Press Enter to send a
+message or Escape to stop typing. General messages go to all rooms. Messages and join/leave
 notices are temporary and are not replayed after reconnecting. Other players'
-names appear above their avatars. Open FRIENDS to search for players, send or
+names appear above their avatars. Open SPECIAL → FRIENDS in a room, or FRIENDS
+on the main menu, to search for players, send or
 accept requests, see online status, invite an online friend to your room, or
 block and unblock players. Invitations expire after two minutes. Blocking
 prevents messages, invitations and requests in either direction and hides
@@ -202,23 +211,23 @@ messages available on demand. Public chat still has no saved history.
 
 ### Teleporting
 
-Open CHAT → FRIENDS to see players in the current room. **TP TO** asks to
+Open PLAYERS to see players in the current room. **TP TO** asks to
 teleport to that player; **BRING** invites them to teleport to you. The other
-player must accept in CHAT → TP. Requests expire after 60 seconds and are
+player must accept in SPECIAL → TP. Requests expire after 60 seconds and are
 cancelled if either player disconnects; blocked players cannot request each
 other. Teleports do not cross rooms.
 
-In CHAT → TP, save the current location by name, return to a point, or delete
+In SPECIAL → TP, save the current location by name, return to a point, or delete
 it. Each account can save up to five private points per room; points persist
 in that room's `teleports.json` and should be included in backups. Teleporting
 looks for a nearby clear, supported landing and fails if none is found.
 
 ### Tribes
 
-In a room, open CHAT → TRIBE to create a tribe, invite a player by username,
+In a room, open SPECIAL → TRIBE to create a tribe, invite a player by username,
 accept or decline an invitation, or leave. Each player can belong to one tribe
 per room. Invitations can be accepted in the room where they were sent: the
-CHAT and TRIBE buttons show the pending count there, including after reconnect.
+SPECIAL shows a notification dot and TRIBE shows the pending count, including after reconnect.
 An online invitee elsewhere sees a chat notice naming that room; private room
 access still requires a separate room invitation. The leader can appoint
 co-leaders, who can manage lower roles. Leaders and co-leaders can set a
@@ -371,18 +380,23 @@ curved boundaries and mixed transition zones. Regions include birch and dark
 forests, mixed woods, cold taiga, alpine meadow, dry scrub and frozen forest,
 as well as the existing plains, rainforest, savanna, tundra and desert.
 Grass and foliage use the texture pack's original colors without climate tinting.
+Block textures and generated item artwork use an 8×8 pixel grid; supplied
+8×8 item and block images remain unchanged.
 Trees have varied shapes and
 branches; different species drop and place their own wood and leaves. Existing
-`wood` and `leaves` saves remain oak.
+`wood`, `leaves` and `planks` saves remain oak. Each tree species crafts its
+own textured planks; all plank types can be mixed in wooden recipes and used
+as furnace fuel.
 Short grass uses the texture pack's `short_grass.png`, grows naturally on grass,
 and can be collected and replanted on solid ground. It does not block movement.
 River water spreads only into open cells and does not replace solid riverbanks.
 
 Natural underground caves include mossy, icy and glowing mushroom areas.
 Frozen regions generate icy caves underneath, and some cave floors contain
-small 3–4-block depressions filled with water blocks. Mountain ranges also
-contain natural tunnels of varying sizes and short abandoned mine passages
-with wooden supports and exposed ores.
+small 3–4-block depressions filled with water blocks. Caves change elevation
+and may contain narrow, deep ravines. Mountain ranges also contain winding
+natural tunnels of varying sizes and short abandoned mine passages with
+wooden supports and exposed ores.
 
 The terrain generator applies to all rooms. It produces more high mountains,
 deep winding canyons and small surface pits alongside flat areas, rounded hills

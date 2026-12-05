@@ -16,27 +16,6 @@
     <script src="/social.js"></script>
 </head>
 <body class="menu-mode">
-    <div id="room-picker">
-        <button id="leave-room" type="button">EXIT ROOM</button>
-        <details id="room-settings" hidden>
-            <summary>ROOM SETTINGS</summary>
-            <form id="room-settings-form">
-                <label>VISIBILITY <select id="room-visibility"><option value="private">PRIVATE</option><option value="public">PUBLIC</option></select></label>
-                <label>PUBLIC PASSWORD <input id="room-new-password" type="password" maxlength="128" autocomplete="new-password" placeholder="Blank = no password"></label>
-                <button type="submit">SAVE SETTINGS</button>
-            </form>
-            <form id="room-management-form">
-                <label>PLAYER <input id="room-management-player" maxlength="36" placeholder="Username or friend code" required></label>
-                <label>ROLE <select id="room-management-role"><option value="member">MEMBER</option><option value="admin">ADMIN</option><option value="co-owner">CO-OWNER</option></select></label>
-                <button type="submit">SET ROLE</button>
-                <button type="button" id="room-creative-on">CREATIVE ON</button>
-                <button type="button" id="room-creative-off">CREATIVE OFF</button>
-                <button type="button" id="room-management-refresh">REFRESH PLAYERS</button>
-            </form>
-            <div id="room-management-list"></div>
-        </details>
-        <span id="room-message" role="status"></span>
-    </div>
 <div id="room-switching" hidden>Saving room...</div>
     <aside id="auth-screen" aria-label="Pixame main menu">
         <div class="title-screen-layout">
@@ -100,23 +79,33 @@
         <span id="player-health-value" aria-hidden="true">20 / 20</span>
     </div>
     <div id="tribe-locations" aria-label="Teammate locations"></div>
-    <section id="social-panel" aria-label="Chat and friends" hidden>
+    <output id="player-coordinates" aria-label="Player coordinates" hidden></output>
+    <span id="room-message" role="status"></span>
+    <button id="players-open" type="button" aria-label="Players in this room" title="Players in this room"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path fill="currentColor" d="M9 3h4v2h2v4h-2v2H9V9H7V5h2V3Zm-2 9h8v2h2v6H5v-6h2v-2Zm11-6h2v2h1v3h-1v1h-2v-1h-1V8h1V6Zm0 7h3v1h1v5h-3v-4h-1v-2Z"/></svg></button>
+    <section id="social-panel" aria-label="Chat and social controls" hidden>
         <div id="chat-log" role="log" aria-live="polite"></div>
+        <form id="chat-form">
+            <input id="chat-input" aria-label="Chat message" maxlength="200" autocomplete="off" placeholder="Chat (Enter or T)">
+            <button type="submit">SEND</button>
+        </form>
+        <button id="friends-open" type="button" hidden>FRIENDS</button>
+        <section id="players-window" class="social-dialog" aria-label="Players in this room" hidden>
+            <div class="social-controls">
+                <strong>PLAYERS</strong>
+                <button id="players-close" type="button" aria-label="Close player list">X</button>
+            </div>
+            <section id="players-panel" aria-label="Players in this room">
+                <div id="room-player-list"></div>
+                <div id="players-message" role="status"></div>
+            </section>
+        </section>
+        <section id="special-window" class="social-dialog" aria-label="Special features" hidden>
         <div class="social-controls">
-            <button id="chat-open" type="button" aria-expanded="false" aria-controls="chat-window">CHAT [T]</button>
-        </div>
-        <div id="chat-window" hidden>
-        <div class="social-controls">
-            <button id="chat-normal" type="button">GENERAL</button>
             <button id="chat-friends" type="button">FRIENDS</button>
             <button id="chat-tribe" type="button" hidden>TRIBE</button>
             <button id="chat-teleport" type="button" hidden>TP</button>
-            <button id="chat-close" type="button" aria-label="Close chat">X</button>
+            <button id="special-close" type="button" aria-label="Close special features">X</button>
         </div>
-        <form id="chat-form" hidden>
-            <input id="chat-input" aria-label="Chat message" maxlength="200" autocomplete="off" placeholder="Message (Enter to send)">
-            <button type="submit">SEND</button>
-        </form>
         <div id="friends-panel" hidden>
             <div id="friend-code"></div>
             <form id="friend-form">
@@ -125,7 +114,6 @@
             </form>
             <div id="friend-search-results"></div>
             <div id="friend-invites"></div>
-            <div id="room-player-list"></div>
             <div id="friends-list"></div>
             <section id="private-panel" aria-label="Private messages" hidden>
                 <strong id="private-title"></strong>
@@ -154,9 +142,9 @@
             <div id="teleport-points"></div>
             <div id="teleport-message" role="status"></div>
         </section>
-        </div>
+        </section>
     </section>
-    <button id="settings-button" type="button" aria-expanded="false" aria-controls="settings-screen">SETTINGS</button>
+    <button id="settings-button" type="button" aria-label="Settings" title="Settings" aria-expanded="false" aria-controls="settings-screen">⚙</button>
     <div id="mobile-controls" hidden>
         <div id="mobile-joystick" aria-label="Move" hidden><div id="mobile-joystick-knob"></div></div>
         <div id="mobile-actions">
@@ -170,9 +158,12 @@
     <aside id="settings-screen" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
         <section class="settings-panel">
             <header class="settings-header">
+                <button id="leave-room" type="button">EXIT ROOM</button>
                 <h1 id="settings-title">SETTINGS</h1>
                 <button id="settings-close" class="settings-close" type="button" aria-label="Close settings">X</button>
             </header>
+            <details class="settings-category" open>
+                <summary>CONTROLS</summary>
             <label class="settings-row" for="camera-sensitivity">
                 <span>SCREEN SENSITIVITY</span>
                 <output id="camera-sensitivity-value" for="camera-sensitivity">100%</output>
@@ -182,6 +173,21 @@
                 <span>MOBILE CONTROL SIZE</span>
                 <output id="mobile-control-size-value" for="mobile-control-size">100%</output>
                 <input id="mobile-control-size" type="range" min="75" max="140" step="5">
+            </label>
+            <div class="settings-row">
+                <span>TOUCH CONTROLS</span>
+                <button id="mobile-mode-toggle" type="button" aria-pressed="false">MOBILE: OFF</button>
+            </div>
+            <details class="keybindings-settings">
+                <summary>KEYBOARD CONTROLS</summary>
+                <div id="keybindings-list"></div>
+            </details>
+            </details>
+            <details class="settings-category">
+                <summary>GRAPHICS &amp; DISPLAY</summary>
+            <label class="settings-row" for="show-coordinates">
+                <span>COORDINATES</span>
+                <select id="show-coordinates"><option value="off">OFF</option><option value="on">ON</option></select>
             </label>
             <label class="settings-row" for="high-render-radius">
                 <span>HIGH QUALITY RADIUS</span>
@@ -229,6 +235,9 @@
                     <option value="on">ON (GPU COST)</option>
                 </select>
             </label>
+            </details>
+            <details class="settings-category">
+                <summary>CAMERA &amp; PLAYER</summary>
             <label class="settings-row" for="camera-perspective">
                 <span>CAMERA VIEW</span>
                 <select id="camera-perspective">
@@ -263,14 +272,26 @@
                     <option value="left">LEFT</option>
                 </select>
             </label>
-            <div class="settings-row">
-                <span>TOUCH CONTROLS</span>
-                <button id="mobile-mode-toggle" type="button" aria-pressed="false">MOBILE: OFF</button>
-            </div>
-            <details class="keybindings-settings">
-                <summary>KEYBOARD CONTROLS</summary>
-                <div id="keybindings-list"></div>
             </details>
+            <div id="room-picker">
+                <details id="room-settings" hidden>
+                    <summary>ROOM SETTINGS</summary>
+                    <form id="room-settings-form">
+                        <label>VISIBILITY <select id="room-visibility"><option value="private">PRIVATE</option><option value="public">PUBLIC</option></select></label>
+                        <label>PUBLIC PASSWORD <input id="room-new-password" type="password" maxlength="128" autocomplete="new-password" placeholder="Blank = no password"></label>
+                        <button type="submit">SAVE SETTINGS</button>
+                    </form>
+                    <form id="room-management-form">
+                        <label>PLAYER <input id="room-management-player" maxlength="36" placeholder="Username or friend code" required></label>
+                        <label>ROLE <select id="room-management-role"><option value="member">MEMBER</option><option value="admin">ADMIN</option><option value="co-owner">CO-OWNER</option></select></label>
+                        <button type="submit">SET ROLE</button>
+                        <button type="button" id="room-creative-on">CREATIVE ON</button>
+                        <button type="button" id="room-creative-off">CREATIVE OFF</button>
+                        <button type="button" id="room-management-refresh">REFRESH PLAYERS</button>
+                    </form>
+                    <div id="room-management-list"></div>
+                </details>
+            </div>
             <div class="settings-footer">
                 <button id="settings-reset" type="button">RESET DEFAULTS</button>
                 <output id="settings-message" role="status"></output>
@@ -335,7 +356,7 @@
             <div class="inventory-feature workbench-main">
                 <section aria-label="Crafting"><div id="workbench-craft-grid" class="craft-grid workbench-craft-grid"></div></section>
                 <div class="workbench-arrow" aria-hidden="true">→</div>
-                <section aria-label="Crafting result"><button id="workbench-output" class="craft-output workbench-output" type="button">Add materials</button></section>
+                <section aria-label="Crafting result"><button id="workbench-output" class="craft-output workbench-output" type="button" aria-label="Crafting result: add materials" disabled></button></section>
             </div>
             <div class="inventory-storage">
                 <section aria-label="Backpack"><div id="workbench-backpack-slots" class="inventory-slot-grid"></div></section>
@@ -362,6 +383,7 @@
     </aside>
     <div id="hotbar-container">
         <div id="hotbar" role="toolbar" aria-label="Hotbar"></div>
+        <button id="special-open" type="button" aria-label="Special: tribe and teleport" title="Tribe and teleport">✦</button>
         <button id="inventory-toggle" type="button" aria-label="Inventory" title="Inventory (see key bindings in settings)" aria-expanded="false" aria-controls="player-inventory">...</button>
     </div>
     <button id="admin-flight" type="button" hidden>FLIGHT [F]: OFF</button>

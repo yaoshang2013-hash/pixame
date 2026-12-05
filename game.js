@@ -37,7 +37,7 @@
             cameraSensitivity: 1, mobileControlScale: 1, cameraView: 'first', mobileMode: null,
             shoulderSide: 'right', thirdPersonFacing: 'camera', thirdPersonDistance: 4.5,
             dominantHand: 'right', highRenderRadius: 15, lowRenderRadius: 128, renderScale: 1,
-            sunRaytrace: false, godrays: false, lightingQuality: 'off'
+            sunRaytrace: false, godrays: false, lightingQuality: 'off', showCoordinates: false
         };
         const minHighRenderRadius = 3, maxHighRenderRadius = 16;
         const minLowRenderRadius = 4, maxLowRenderRadius = 256;
@@ -61,7 +61,8 @@
             hotbar5: ['Digit5'],
             hotbar6: ['Digit6'],
             hotbar7: ['Digit7'],
-            hotbar8: ['Digit8']
+            hotbar8: ['Digit8'],
+            hotbar9: ['Digit9']
         };
         const keybindingActions = [
             ['moveForward', 'MOVE FORWARD'], ['moveBackward', 'MOVE BACKWARD'],
@@ -70,7 +71,7 @@
             ['togglePerspective', 'CHANGE CAMERA'], ['toggleShoulder', 'SWITCH SHOULDER'],
             ['toggleFlight', 'ADMIN FLIGHT'], ['inventory', 'INVENTORY'],
             ['blockPalette', 'BLOCK PALETTE'],
-            ...Array.from({length: 8}, (_, index) => [`hotbar${index + 1}`, `HOTBAR ${index + 1}`])
+            ...Array.from({length: 9}, (_, index) => [`hotbar${index + 1}`, `HOTBAR ${index + 1}`])
         ];
         function createDefaultKeybindings() {
             return Object.fromEntries(Object.entries(defaultKeybindings).map(([action, codes]) => [action, [...codes]]));
@@ -97,6 +98,24 @@
                             continue;
                         }
                         keybindings[action] = [...new Set(codes)];
+                    }
+                    if (saved.keybindings.hotbar9 === undefined) {
+                        const used = new Set(Object.entries(keybindings)
+                            .filter(([action]) => action !== 'hotbar9')
+                            .flatMap(([, codes]) => codes));
+                        if (used.has('Digit9')) {
+                            const candidates = ['Numpad9', 'Digit0', 'Numpad0',
+                                ...Array.from({length: 26}, (_, index) => `Key${String.fromCharCode(65 + index)}`),
+                                ...Array.from({length: 10}, (_, index) => `Digit${index}`),
+                                ...Array.from({length: 10}, (_, index) => `Numpad${index}`)];
+                            const replacement = candidates.find(code => !used.has(code));
+                            if (replacement) {
+                                keybindings.hotbar9 = [replacement];
+                                settingsLoadError = `9 is already assigned; HOTBAR 9 uses ${replacement}.`;
+                            } else {
+                                invalidKeybindings = true;
+                            }
+                        }
                     }
                     if (saved.keybindings.crouch === undefined) {
                         const otherCodes = new Set(Object.entries(keybindings)
@@ -166,6 +185,7 @@
                     dominantHand: saved.dominantHand === 'left' ? 'left' : defaultSettings.dominantHand,
                     sunRaytrace: saved.sunRaytrace === true,
                     godrays: saved.godrays === true,
+                    showCoordinates: saved.showCoordinates === true,
                     lightingQuality,
                     highRenderRadius,
                     lowRenderRadius,
@@ -285,7 +305,9 @@
         const oreTileStart = relicTileStart + 2;
         const extraOreTypes = ['coal_ore', 'gold_ore', 'diamond_ore'];
         const protectorTile = oreTileStart + extraOreTypes.length;
-        const atlasTileCount = protectorTile + 1;
+        const plankTileStart = protectorTile + 1;
+        const atlasTileCount = plankTileStart + treeSpecies.length;
+        const plankTypes = ['planks', ...treeSpecies.map(species => `${species}_planks`)];
         const atlasW = tile * atlasTileCount, atlasH = tile;
         const atlas = document.createElement('canvas');
         atlas.width = atlasW;
@@ -424,6 +446,7 @@
             for (let part = 0; part < 3; part++) {
                 actx.drawImage(atlas, (8 + part) * tile, 0, tile, tile, (22 + index * 3 + part) * tile, 0, tile, tile);
             }
+            actx.drawImage(atlas, 13 * tile, 0, tile, tile, (plankTileStart + index) * tile, 0, tile, tile);
         });
         caveBlockTypes.forEach((type, index) => {
             actx.drawImage(atlas, 12 * tile, 0, tile, tile, (caveTileStart + index) * tile, 0, tile, tile);
@@ -471,7 +494,23 @@
         }
         drawProtectorTexture(actx);
 
-        let blockTexture = new THREE.CanvasTexture(atlas);
+        function pixelateAtlas(source) {
+            const pixels = document.createElement('canvas');
+            pixels.width = atlasTileCount * 8;
+            pixels.height = 8;
+            const pixelContext = pixels.getContext('2d');
+            pixelContext.imageSmoothingEnabled = false;
+            pixelContext.drawImage(source, 0, 0, pixels.width, pixels.height);
+            const result = document.createElement('canvas');
+            result.width = atlasW;
+            result.height = atlasH;
+            const resultContext = result.getContext('2d');
+            resultContext.imageSmoothingEnabled = false;
+            resultContext.drawImage(pixels, 0, 0, atlasW, atlasH);
+            return result;
+        }
+
+        let blockTexture = new THREE.CanvasTexture(pixelateAtlas(atlas));
         blockTexture.magFilter = THREE.NearestFilter;
         blockTexture.minFilter = THREE.NearestFilter;
         blockTexture.generateMipmaps = false;
@@ -494,6 +533,7 @@
             const start = 22 + index * 3;
             blockIconTiles[treeBlockType(species, 'wood')] = {side: start, top: start + 1};
             blockIconTiles[treeBlockType(species, 'leaves')] = {side: start + 2, top: start + 2};
+            blockIconTiles[`${species}_planks`] = {side: plankTileStart + index, top: plankTileStart + index};
         });
         caveBlockTypes.forEach((type, index) => {
             blockIconTiles[type] = {side: caveTileStart + index, top: caveTileStart + index};
@@ -542,7 +582,7 @@
             drawFace([[width / 2, height * 0.5], [width - 2, height * 0.26], [width - 2, height * 0.74], [width / 2, height - 3]], tiles.right || tiles.side, 'rgba(0,0,0,0.38)');
         }
 
-        function drawItemIcon(canvas, type) {
+        function drawFlatItemArtwork(canvas, type) {
             canvas.dataset.itemIcon = type;
             if (blockIconTiles[type]) {
                 drawBlockIcon(canvas, type);
@@ -556,7 +596,7 @@
             if (!definition) return;
             const image = getItemIconImage(type);
             if (image) {
-                const padding = Math.max(2, Math.round(Math.min(width, height) * 0.08));
+                const padding = Math.min(width, height) <= 8 ? 0 : Math.max(2, Math.round(Math.min(width, height) * 0.08));
                 const scale = Math.min((width - padding * 2) / image.naturalWidth, (height - padding * 2) / image.naturalHeight);
                 const drawWidth = image.naturalWidth * scale;
                 const drawHeight = image.naturalHeight * scale;
@@ -567,6 +607,34 @@
             const color = definition.color;
             const dark = new THREE.Color(color).multiplyScalar(0.58).getStyle();
             const light = new THREE.Color(color).lerp(new THREE.Color('#ffffff'), 0.25).getStyle();
+            if (type === 'coal') {
+                const pixels = [
+                    '       111      ', '     112221     ', '    12333321    ', '   1234433211   ',
+                    '  123443233221  ', '  123332233321  ', ' 12332222223321 ', ' 12332223322221 ',
+                    '122222233322221 ', '122223222222221 ', ' 12223322232221 ', '  122222233221  ',
+                    '   1122222221   ', '     1122211    ', '       111      ', '                '
+                ];
+                const shades = {'1': '#191c1e', '2': '#303436', '3': '#4b5051', '4': '#747a79'};
+                pixels.forEach((row, y) => [...row].forEach((pixel, x) => {
+                    if (!shades[pixel]) return;
+                    ctx.fillStyle = shades[pixel];
+                    ctx.fillRect(x * width / 16, y * height / 16, width / 16, height / 16);
+                }));
+                return;
+            }
+            if (type === 'sticks') {
+                const pixels = ['            ##  ', '           #### ', '          ####  ', '         ####   ',
+                    '        ####    ', '       ####     ', '      ####      ', '     ####       ',
+                    '    ####        ', '   ####         ', '  ####          ', ' ####           ',
+                    '####            ', ' ##             ', '                ', '                '];
+                ctx.fillStyle = dark;
+                pixels.forEach((row, y) => [...row].forEach((pixel, x) => {
+                    if (pixel === '#') ctx.fillRect(x * width / 16, y * height / 16, width / 16, height / 16);
+                }));
+                ctx.fillStyle = color;
+                for (let i = 0; i < 10; i++) ctx.fillRect((11 - i) * width / 16, (2 + i) * height / 16, width / 16, height / 16);
+                return;
+            }
             if (Object.hasOwn(PixameEquipment.definitions, type)) {
                 const pixels = [
                     ['  ####  ', ' ###### ', '##    ##', '##    ##', '##    ##', '        ', '        ', '        '],
@@ -674,8 +742,105 @@
             ctx.restore();
         }
 
+        const flatItemIconCache = new Map();
+        function drawFlatItemIcon(canvas, type) {
+            if (getItemIconImage(type)) {
+                drawFlatItemArtwork(canvas, type);
+                return;
+            }
+            let pixels = flatItemIconCache.get(type);
+            if (!pixels) {
+                const artwork = document.createElement('canvas');
+                artwork.width = artwork.height = 32;
+                drawFlatItemArtwork(artwork, type);
+                pixels = document.createElement('canvas');
+                pixels.width = pixels.height = 8;
+                const pixelContext = pixels.getContext('2d');
+                pixelContext.imageSmoothingEnabled = false;
+                pixelContext.drawImage(artwork, 0, 0, 8, 8);
+                flatItemIconCache.set(type, pixels);
+            }
+            canvas.dataset.itemIcon = type;
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.imageSmoothingEnabled = false;
+            ctx.drawImage(pixels, 0, 0, canvas.width, canvas.height);
+        }
+
+        const itemModelIconCache = new Map();
+        let itemIconRenderer = null;
+        function drawItemIcon(canvas, type) {
+            canvas.dataset.itemIcon = type;
+            if (!itemDefinitions[type]) return;
+            if (type === 'coal' || type === 'sticks' || type === 'diamond' || type.endsWith('_pickaxe')) {
+                drawFlatItemIcon(canvas, type);
+                return;
+            }
+            let image = itemModelIconCache.get(type);
+            if (!image) {
+                if (!itemIconRenderer) {
+                    itemIconRenderer = new THREE.WebGLRenderer({alpha: true, antialias: false, preserveDrawingBuffer: true});
+                    itemIconRenderer.setSize(64, 64, false);
+                    itemIconRenderer.setClearColor(0x000000, 0);
+                }
+                const iconScene = new THREE.Scene();
+                const iconCamera = new THREE.OrthographicCamera(-0.9, 0.9, 0.9, -0.9, 0.1, 10);
+                const tiles = blockIconTiles[type];
+                iconCamera.position.set(2.5, tiles ? 3.2 : 4, 4);
+                iconCamera.lookAt(0, 0, 0);
+                iconScene.add(new THREE.AmbientLight(0xffffff, 0.75));
+                const light = new THREE.DirectionalLight(0xffffff, 0.65);
+                light.position.set(-2, 5, 3);
+                iconScene.add(light);
+                const model = new THREE.Group();
+                iconScene.add(model);
+                let texture = null;
+                if (tiles) {
+                    const geometry = blockGeo.clone();
+                    for (let face = 0; face < 6; face++) {
+                        const index = face === 2 ? tiles.top : face === 3 ? (tiles.bottom ?? tiles.side)
+                            : face === 5 ? (tiles.right ?? tiles.side) : tiles.side;
+                        setFaceUV(geometry, face, index);
+                    }
+                    geometry.attributes.uv.needsUpdate = true;
+                    model.add(new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({map: blockTexture, transparent: true, alphaTest: 0.1})));
+                } else {
+                    const flat = document.createElement('canvas');
+                    flat.width = flat.height = 8;
+                    drawFlatItemIcon(flat, type);
+                    texture = new THREE.CanvasTexture(flat);
+                    texture.magFilter = THREE.NearestFilter;
+                    texture.minFilter = THREE.NearestFilter;
+                    texture.generateMipmaps = false;
+                    const material = new THREE.MeshLambertMaterial({map: texture, alphaTest: 0.1, side: THREE.DoubleSide});
+                    const top = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.15), material);
+                    top.position.z = 0.06;
+                    const bottom = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.15), material);
+                    bottom.position.z = -0.06;
+                    model.add(top, bottom, new THREE.Mesh(createItemEdgeGeometry(flat, 1.15, 0.12), material));
+                    model.rotation.x = -Math.PI / 2;
+                    model.rotation.z = -Math.PI / 8;
+                }
+                itemIconRenderer.render(iconScene, iconCamera);
+                image = document.createElement('canvas');
+                image.width = image.height = 64;
+                image.getContext('2d').drawImage(itemIconRenderer.domElement, 0, 0);
+                itemModelIconCache.set(type, image);
+                model.traverse(child => {
+                    if (child.geometry) child.geometry.dispose();
+                    if (child.material) child.material.dispose();
+                });
+                if (texture) texture.dispose();
+            }
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.imageSmoothingEnabled = false;
+            ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+        }
+
         function drawAllBlockIcons() {
-            document.querySelectorAll('.item-icon[data-block-icon]').forEach(canvas => drawBlockIcon(canvas, canvas.dataset.blockIcon));
+            itemModelIconCache.clear();
+            document.querySelectorAll('.item-icon[data-block-icon]').forEach(canvas => drawItemIcon(canvas, canvas.dataset.blockIcon));
             document.querySelectorAll('.item-icon[data-item-icon]').forEach(canvas => {
                 if (blockIconTiles[canvas.dataset.itemIcon] || canvas.dataset.itemIcon === 'short_grass') drawItemIcon(canvas, canvas.dataset.itemIcon);
             });
@@ -709,7 +874,8 @@
                 ...treeSpecies.flatMap(species => [
                     {key:`${species}Log`, src:`${species}_log.png`},
                     {key:`${species}LogTop`, src:`${species}_log_top.png`},
-                    {key:`${species}Leaves`, src:`${species}_leaves.png`}
+                    {key:`${species}Leaves`, src:`${species}_leaves.png`},
+                    {key:`${species}Planks`, src:`${species}_planks.png`}
                 ]),
                 {key:'moss_block', src:'moss_block.png'},
                 {key:'packed_ice', src:'packed_ice.png'},
@@ -785,11 +951,12 @@
                     drawTile(`${species}Log`, tile * start);
                     drawTile(`${species}LogTop`, tile * (start + 1));
                     drawTile(`${species}Leaves`, tile * (start + 2));
+                    drawTile(`${species}Planks`, tile * (plankTileStart + index));
                 });
                 caveBlockTypes.forEach((type, index) => drawTile(type, tile * (caveTileStart + index)));
                 drawRelicTextures(ctx);
                 drawProtectorTexture(ctx);
-                blockTexture.image = canvas2;
+                blockTexture.image = pixelateAtlas(canvas2);
                 blockTexture.needsUpdate = true;
                 drawAllBlockIcons();
                 finish();
@@ -919,9 +1086,13 @@
                 itemDefinitions[type] = {label: `${label} ${part === 'wood' ? 'Wood' : 'Leaves'}`, color: part === 'wood' ? '#79522f' : '#43863b'};
                 placeableBlockTypes.add(type);
             }
+            const plank = `${species}_planks`;
+            itemDefinitions[plank] = {label: `${label} Planks`, color: '#b7834d'};
+            placeableBlockTypes.add(plank);
         }
         const itemImageFileNames = {
             short_grass: 'short_grass',
+            torch: 'torch',
             diamond: 'diamond',
             wooden_pickaxe: 'wooden_pickaxe',
             stone_pickaxe: 'stone_pickaxe',
@@ -954,6 +1125,8 @@
                 image = new Image();
                 itemIconImageCache.set(type, image);
                 image.onload = () => {
+                    itemModelIconCache.delete(type);
+                    flatItemIconCache.delete(type);
                     document.querySelectorAll('.item-icon').forEach(canvas => {
                         if (canvas.dataset.itemIcon === type) drawItemIcon(canvas, type);
                     });
@@ -962,7 +1135,7 @@
                 image.onerror = error => {
                     console.warn(`Failed to load item texture ${type}:`, error);
                 };
-                image.src = type === 'short_grass'
+                image.src = type === 'short_grass' || type === 'torch'
                     ? `assets/textures/block/${fileName}.png` : `assets/textures/item/${fileName}.png`;
             }
             return image.complete && image.naturalWidth > 0 ? image : null;
@@ -1071,9 +1244,9 @@
             if (!image && itemImageFileNames[selectedType]) return;
             if (!image) {
                 image = document.createElement('canvas');
-                image.width = 32;
-                image.height = 32;
-                drawItemIcon(image, selectedType);
+                image.width = 8;
+                image.height = 8;
+                drawFlatItemIcon(image, selectedType);
             }
 
             let texture = heldItemTextureCache.get(selectedType);
@@ -1110,7 +1283,7 @@
             heldItemModelType = selectedType;
         }
 
-        const hotbarItems = Array(8).fill(null);
+        const hotbarItems = Array(9).fill(null);
         const backpackItems = Array(27).fill(null);
         const equippedItems = Array(4).fill(null);
         let selectedHotbarIndex = 0;
@@ -1139,8 +1312,10 @@
         let lastCaveView = false;
 
         function readSavedSlots(savedSlots, slotCount) {
-            if (!Array.isArray(savedSlots) || savedSlots.length !== slotCount) return Array(slotCount).fill(null);
-            return savedSlots.map(slot => {
+            if (!Array.isArray(savedSlots) || (savedSlots.length !== slotCount &&
+                !(slotCount === 9 && savedSlots.length === 8))) return Array(slotCount).fill(null);
+            return Array.from({length: slotCount}, (_, index) => {
+                const slot = savedSlots[index];
                 if (!slot || !itemDefinitions[slot.type] ||
                     !Number.isInteger(slot.count) || slot.count < 1 || slot.count > 99) return null;
                 return {type: slot.type, count: slot.count};
@@ -1480,24 +1655,26 @@
 
         function updateHotbar() {
             const hotbar = document.getElementById('hotbar');
-            hotbar.replaceChildren();
             hotbarItems.forEach((slotItem, index) => {
-                const slot = document.createElement('button');
+                let slot = hotbar.children[index];
+                if (!slot) {
+                    slot = document.createElement('button');
+                    slot.type = 'button';
+                    slot.addEventListener('click', event => {
+                        event.stopPropagation();
+                        selectedHotbarIndex = index;
+                        updateHotbar();
+                        showItemNotification();
+                    });
+                    hotbar.appendChild(slot);
+                }
                 const item = slotItem ? itemDefinitions[slotItem.type] : null;
-                slot.type = 'button';
                 slot.className = `hotbar-slot${index === selectedHotbarIndex ? ' selected' : ''}${item ? '' : ' empty'}`;
                 slot.title = item ? `${index + 1}: ${item.label}` : `${index + 1}: Empty`;
                 slot.setAttribute('aria-pressed', String(index === selectedHotbarIndex));
                 slot.innerHTML = item
                     ? `<span class="slot-number">${index + 1}</span><canvas class="item-icon" data-item-icon="${slotItem.type}" width="36" height="36"></canvas><span class="item-count">${creativeActive && placeableBlockTypes.has(slotItem.type) ? '∞' : slotItem.count}</span>`
                     : `<span class="slot-number">${index + 1}</span>`;
-                slot.addEventListener('click', event => {
-                    event.stopPropagation();
-                    selectedHotbarIndex = index;
-                    updateHotbar();
-                    showItemNotification();
-                });
-                hotbar.appendChild(slot);
                 if (item) drawItemIcon(slot.querySelector('.item-icon'), slotItem.type);
             });
             if (craftingReady) refreshCraftingUI();
@@ -1599,6 +1776,13 @@
         applyTextureSet(bedrockGeo, 'bedrock');
         const planksGeo = blockGeo.clone();
         applyTextureSet(planksGeo, 'planks');
+        const plankGeometries = Object.fromEntries(treeSpecies.map(species => {
+            const type = `${species}_planks`;
+            const geometry = blockGeo.clone();
+            for (let face = 0; face < 6; face++) setFaceUV(geometry, face, blockIconTiles[type].side);
+            geometry.attributes.uv.needsUpdate = true;
+            return [type, geometry];
+        }));
         const craftingTableGeo = blockGeo.clone();
         applyTextureSet(craftingTableGeo, 'crafting_table');
         const furnaceGeo = blockGeo.clone();
@@ -2068,6 +2252,7 @@
             const highSnow = [];
             const highWood = [];
             const highPlanks = [];
+            const highSpeciesPlanks = new Map();
             const highCraftingTables = [];
             const highFurnaces = [];
             const highLeaves = [];
@@ -2395,6 +2580,8 @@
                             addGroupedBlock(grouped, type, [x, y, z]);
                         } else if (extraOreTypes.includes(type)) {
                             addGroupedBlock(lod === 'high' ? highExtraOres : lowPlacedBlocks, type, [x, y, z]);
+                        } else if (plankTypes.includes(type) && type !== 'planks') {
+                            addGroupedBlock(lod === 'high' ? highSpeciesPlanks : lowPlacedBlocks, type, [x, y, z]);
                         } else if (treeKind) {
                             const part = type === treeBlockType(treeKind, 'wood') ? 'wood' : 'leaves';
                             if (!treeBlocks.has(treeKind)) treeBlocks.set(treeKind, {wood: [], leaves: []});
@@ -2432,6 +2619,7 @@
                 addBlockInstances(chunkGroup, highSnow, snowGeo, blockMat, 'snow');
                 addBlockInstances(chunkGroup, highWood, woodGeo, blockMat, 'wood');
                 addBlockInstances(chunkGroup, highPlanks, planksGeo, blockMat, 'planks');
+                for (const [type, blocks] of highSpeciesPlanks) addBlockInstances(chunkGroup, blocks, plankGeometries[type], blockMat, type);
                 addBlockInstances(chunkGroup, highCraftingTables, craftingTableGeo, blockMat, 'crafting_table');
                 addBlockInstances(chunkGroup, highFurnaces, furnaceGeo, blockMat, 'furnace');
                 const placedLeaves = addBlockInstances(chunkGroup, highLeaves, leavesGeo, leavesMaterial, 'leaves');
@@ -2446,7 +2634,7 @@
                 const geometries = {
                     grass: grassGeo, dirt: dirtGeo, sand: sandGeo, snow: snowGeo, wood: woodGeo,
                     leaves: leavesGeo, stone: stoneGeo, iron_ore: ironOreGeo, bedrock: bedrockGeo,
-                    planks: planksGeo, crafting_table: craftingTableGeo, furnace: furnaceGeo, ...caveGeometries, ...relicGeometries, ...extraOreGeometries
+                    planks: planksGeo, crafting_table: craftingTableGeo, furnace: furnaceGeo, ...plankGeometries, ...caveGeometries, ...relicGeometries, ...extraOreGeometries
                 };
                 for (const blocksByType of [lowTerrainBlocks, lowPlacedBlocks]) {
                     for (const [type, blocks] of blocksByType) {
@@ -3601,7 +3789,8 @@
             {id: 'planks', label: 'Oak Planks', ingredients: {wood: 1}, output: {type: 'planks', count: 4}, pattern: ['wood']},
             ...treeSpecies.map(species => {
                 const wood = treeBlockType(species, 'wood');
-                return {id: `${species}_planks`, label: 'Planks', ingredients: {[wood]: 1}, output: {type: 'planks', count: 4}, pattern: [wood]};
+                const type = `${species}_planks`;
+                return {id: type, label: itemDefinitions[type].label, ingredients: {[wood]: 1}, output: {type, count: 4}, pattern: [wood]};
             }),
             {id: 'sticks', label: 'Sticks', ingredients: {planks: 2}, output: {type: 'sticks', count: 4}, pattern: ['planks', 'planks']},
             {id: 'crafting_table', label: 'Crafting Table', ingredients: {planks: 4}, output: {type: 'crafting_table', count: 1}, pattern: ['planks', 'planks', 'planks', 'planks']},
@@ -3624,12 +3813,25 @@
         let activePalettePage = 'blocks';
 
         function hasRecipeIngredients(recipe) {
-            return Object.entries(recipe.ingredients).every(([type, count]) => itemCount(type) >= (creativeActive ? 1 : count));
+            return Object.entries(recipe.ingredients).every(([type, count]) =>
+                (type === 'planks' ? plankTypes.reduce((total, plank) => total + itemCount(plank), 0) : itemCount(type)) >= (creativeActive ? 1 : count));
         }
 
         function craftRecipe(recipe) {
             if (!hasRecipeIngredients(recipe) || !canStoreItems(recipe.output.type, recipe.output.count)) return;
-            for (const [type, count] of Object.entries(recipe.ingredients)) removeItems(type, count);
+            for (const [type, count] of Object.entries(recipe.ingredients)) {
+                if (type !== 'planks') {
+                    removeItems(type, count);
+                    continue;
+                }
+                let remaining = count;
+                for (const plank of plankTypes) {
+                    const used = Math.min(remaining, itemCount(plank));
+                    if (used) removeItems(plank, used);
+                    remaining -= used;
+                    if (!remaining) break;
+                }
+            }
             storeItems(recipe.output.type, recipe.output.count);
             updateHotbar();
             showItemNotification();
@@ -3650,7 +3852,7 @@
         }
 
         function getManualRecipe() {
-            const pattern = normalizedGrid(craftingGrid);
+            const pattern = normalizedGrid(craftingGrid).map(type => plankTypes.includes(type) ? 'planks' : type);
             return craftingRecipes.find(recipe => JSON.stringify(recipe.pattern) === JSON.stringify(pattern)) || null;
         }
 
@@ -3745,7 +3947,7 @@
         const personalCraftingRecipes = [
             {pattern: ['wood'], output: {type: 'planks', count: 4}},
             {pattern: ['relic_stone', 'relic_stone', 'relic_stone', 'relic_stone'], output: {type: 'prism_tile', count: 4}},
-            ...treeSpecies.map(species => ({pattern: [treeBlockType(species, 'wood')], output: {type: 'planks', count: 4}})),
+            ...treeSpecies.map(species => ({pattern: [treeBlockType(species, 'wood')], output: {type: `${species}_planks`, count: 4}})),
             {pattern: ['planks', 'planks'], output: {type: 'sticks', count: 4}},
             {pattern: ['planks', 'planks', 'planks', 'planks'], output: {type: 'crafting_table', count: 1}},
             {pattern: ['wood', 'sticks'], output: {type: 'torch', count: 4}},
@@ -3912,7 +4114,7 @@
         }
 
         function getPersonalCraftingRecipe() {
-            const pattern = JSON.stringify(normalizedPersonalCraftingGrid());
+            const pattern = JSON.stringify(normalizedPersonalCraftingGrid().map(type => plankTypes.includes(type) ? 'planks' : type));
             return personalCraftingRecipes.find(recipe => JSON.stringify(recipe.pattern) === pattern) || null;
         }
 
@@ -4105,13 +4307,18 @@
 
             const recipe = getManualRecipe();
             if (!recipe) {
-                workbenchOutput.textContent = craftingGrid.some(Boolean) ? 'No matching recipe' : 'Add materials';
+                workbenchOutput.textContent = '';
+                workbenchOutput.setAttribute('aria-label', craftingGrid.some(Boolean) ? 'No matching recipe' : 'Crafting result: add materials');
+                workbenchOutput.removeAttribute('title');
                 workbenchOutput.disabled = true;
                 workbenchOutput.oncontextmenu = null;
                 return;
             }
             workbenchOutput.disabled = !canStoreItems(recipe.output.type, recipe.output.count);
-            workbenchOutput.innerHTML = `<canvas class="item-icon" width="40" height="40"></canvas><strong>${itemDefinitions[recipe.output.type].label} ×${recipe.output.count}</strong>`;
+            const resultLabel = `${itemDefinitions[recipe.output.type].label} ×${recipe.output.count}`;
+            workbenchOutput.setAttribute('aria-label', resultLabel);
+            workbenchOutput.title = resultLabel;
+            workbenchOutput.innerHTML = `<canvas class="item-icon" width="40" height="40"></canvas>${recipe.output.count > 1 ? `<span class="item-count">${recipe.output.count}</span>` : ''}`;
             drawItemIcon(workbenchOutput.querySelector('.item-icon'), recipe.output.type);
             workbenchOutput.oncontextmenu = event => {
                 event.preventDefault();
@@ -4809,6 +5016,9 @@
         const settingsButton = document.getElementById('settings-button');
         const settingsScreen = document.getElementById('settings-screen');
         const settingsMessage = document.getElementById('settings-message');
+        const coordinatesDisplay = document.getElementById('player-coordinates');
+        const coordinatesSelect = document.getElementById('show-coordinates');
+        let lastCoordinatesText = '';
         const cameraSensitivityInput = document.getElementById('camera-sensitivity');
         const cameraSensitivityValue = document.getElementById('camera-sensitivity-value');
         const mobileControlSizeInput = document.getElementById('mobile-control-size');
@@ -4944,6 +5154,8 @@
             lowRenderRadiusValue.textContent = `${low} CHUNKS`;
         }
         function renderSettings() {
+            coordinatesSelect.value = gameSettings.showCoordinates ? 'on' : 'off';
+            coordinatesDisplay.hidden = !gameSettings.showCoordinates;
             cameraSensitivityInput.value = String(Math.round(gameSettings.cameraSensitivity * 100));
             cameraSensitivityValue.textContent = `${cameraSensitivityInput.value}%`;
             mobileControlSizeInput.value = String(Math.round(gameSettings.mobileControlScale * 100));
@@ -5002,6 +5214,11 @@
         renderSettings();
         settingsButton.addEventListener('click', () => setSettingsOpen(settingsScreen.hidden));
         document.getElementById('settings-close').addEventListener('click', () => setSettingsOpen(false));
+        coordinatesSelect.addEventListener('change', () => {
+            gameSettings.showCoordinates = coordinatesSelect.value === 'on';
+            coordinatesDisplay.hidden = !gameSettings.showCoordinates;
+            saveGameSettings();
+        });
         cameraSensitivityInput.addEventListener('input', () => {
             gameSettings.cameraSensitivity = Number(cameraSensitivityInput.value) / 100;
             cameraSensitivityValue.textContent = `${cameraSensitivityInput.value}%`;
@@ -5551,11 +5768,6 @@
                 return;
             }
             if (social.isOpen()) {
-                if (e.code === 'Enter' && !e.isComposing && !e.repeat &&
-                    (e.target === document.body || e.target === renderer.domElement)) {
-                    e.preventDefault();
-                    social.openChat();
-                }
                 return;
             }
             if ((e.code === 'KeyT' || (e.code === 'Enter' && (e.target === document.body || e.target === renderer.domElement))) &&
@@ -5590,7 +5802,7 @@
                 setShoulderSide(gameSettings.shoulderSide === 'right' ? 'left' : 'right');
                 return;
             }
-            for (let index = 0; index < 8; index++) {
+            for (let index = 0; index < hotbarItems.length; index++) {
                 if (!isKeyBound(`hotbar${index + 1}`, e)) continue;
                 selectedHotbarIndex = index;
                 updateHotbar();
@@ -5891,6 +6103,13 @@
                 camera.position.copy(spawnPosition);
                 velocityY = 0;
                 grounded = true;
+            }
+            if (gameSettings.showCoordinates) {
+                const text = `XYZ: ${Math.floor(camera.position.x)} / ${Math.floor(camera.position.y - playerEyeHeight)} / ${Math.floor(camera.position.z)}`;
+                if (lastCoordinatesText !== text) {
+                    lastCoordinatesText = text;
+                    coordinatesDisplay.textContent = text;
+                }
             }
 
             const horizontalDistance = Math.hypot(camera.position.x - previousX, camera.position.z - previousZ);

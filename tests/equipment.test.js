@@ -6,11 +6,103 @@ const vm = require('node:vm');
 const equipment = require('../equipment.js');
 const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
 
+test('hotbar keeps slot elements when selection changes so both slots can animate', () => {
+  const start = source.indexOf('        function updateHotbar()');
+  const end = source.indexOf('        function canStoreItem(', start);
+  assert.ok(start !== -1 && end !== -1);
+  const hotbar = {children: [], appendChild(slot) { this.children.push(slot); }};
+  let notifications = 0;
+  const context = vm.createContext({
+    document: {
+      getElementById: () => hotbar,
+      createElement: () => ({
+        attributes: {}, handlers: {},
+        setAttribute(name, value) { this.attributes[name] = value; },
+        addEventListener(name, callback) { this.handlers[name] = callback; },
+        querySelector: () => ({})
+      })
+    },
+    hotbarItems: [{type: 'stone', count: 2}, {type: 'wood', count: 1}],
+    itemDefinitions: {stone: {label: 'Stone'}, wood: {label: 'Wood'}},
+    selectedHotbarIndex: 0, creativeActive: false, placeableBlockTypes: new Set(),
+    craftingReady: false, playerInventoryOpen: false, workbenchOpen: false, furnaceOpen: false,
+    drawItemIcon() {}, updateHeldItemModel() {}, schedulePlayerSave() {},
+    showItemNotification() { notifications++; }
+  });
+  vm.runInContext(source.slice(start, end), context);
+  context.updateHotbar();
+  const slots = [...hotbar.children];
+  assert.match(slots[0].className, /selected/);
+  slots[1].handlers.click({stopPropagation() {}});
+  assert.deepEqual(hotbar.children, slots);
+  assert.doesNotMatch(slots[0].className, /selected/);
+  assert.match(slots[1].className, /selected/);
+  assert.equal(slots[1].attributes['aria-pressed'], 'true');
+  assert.equal(notifications, 1);
+  context.hotbarItems[1].count = 3;
+  context.updateHotbar();
+  assert.match(slots[1].innerHTML, /item-count">3</);
+});
+
+test('generated item artwork is reduced to an 8x8 grid and supplied images remain direct', () => {
+  const start = source.indexOf('        const flatItemIconCache =');
+  const end = source.indexOf('        const itemModelIconCache =', start);
+  assert.ok(start !== -1 && end !== -1);
+  const created = [], painted = [], drawn = [];
+  let hasImage = false;
+  const context = vm.createContext({
+    getItemIconImage: () => hasImage,
+    drawFlatItemArtwork: (canvas, type) => painted.push({canvas, type}),
+    document: {createElement: () => {
+      const canvas = {width: 0, height: 0, getContext: () => ({
+        drawImage(image, x, y, width, height) { drawn.push({image, width, height}); }
+      })};
+      created.push(canvas);
+      return canvas;
+    }}
+  });
+  vm.runInContext(source.slice(start, end), context);
+  const target = {dataset: {}, width: 36, height: 36, getContext: () => ({
+    clearRect() {}, drawImage(image) { drawn.push({image}); }
+  })};
+  context.drawFlatItemIcon(target, 'coal');
+  assert.equal(created[1].width, 8);
+  assert.equal(created[1].height, 8);
+  assert.equal(drawn[0].image, created[0]);
+  assert.equal(drawn[1].image, created[1]);
+  context.drawFlatItemIcon(target, 'coal');
+  assert.equal(created.length, 2);
+  hasImage = true;
+  context.drawFlatItemIcon(target, 'diamond');
+  assert.equal(painted.at(-1).canvas, target);
+});
+
+test('coal, sticks, diamond and pickaxes use flat inventory icons while other items retain 3D icons', () => {
+  const start = source.indexOf('        function drawItemIcon(');
+  const end = source.indexOf('        function drawAllBlockIcons(', start);
+  assert.ok(start !== -1 && end !== -1);
+  const types = ['coal', 'sticks', 'diamond', 'wooden_pickaxe', 'stone_pickaxe', 'diamond_pickaxe', 'stone'];
+  const flat = [], rendered = [];
+  const cachedBlock = {};
+  const context = vm.createContext({
+    itemDefinitions: Object.fromEntries(types.map(type => [type, {}])),
+    itemModelIconCache: new Map([['stone', cachedBlock]]),
+    drawFlatItemIcon: (canvas, type) => flat.push(type)
+  });
+  vm.runInContext(source.slice(start, end), context);
+  const canvas = {dataset: {}, width: 36, height: 36, getContext: () => ({
+    clearRect() {}, drawImage(image) { rendered.push(image); }
+  })};
+  for (const type of types) context.drawItemIcon(canvas, type);
+  assert.deepEqual(flat, types.slice(0, -1));
+  assert.deepEqual(rendered, [cachedBlock]);
+});
+
 test('all armor recipes match the workbench and equipment validates its slot', () => {
   const start = source.indexOf('        function normalizedGrid(');
   const end = source.indexOf('        function collectManualCraft(', start);
   assert.ok(start !== -1 && end !== -1);
-  const context = vm.createContext({craftingRecipes: equipment.recipes, craftingGrid: Array(9).fill(null)});
+  const context = vm.createContext({craftingRecipes: equipment.recipes, craftingGrid: Array(9).fill(null), plankTypes: ['planks', 'spruce_planks']});
   vm.runInContext(source.slice(start, end), context);
   for (const recipe of equipment.recipes) {
     context.craftingGrid.fill(null);
@@ -24,6 +116,39 @@ test('all armor recipes match the workbench and equipment validates its slot', (
   assert.equal(equipment.validEquipment([{type: 'iron_helmet', count: 2}, null, null, null]), false);
   const diamond = equipment.slots.map(slot => ({type: `diamond_${slot}`, count: 1}));
   assert.ok(Math.abs(equipment.damage('stone_sword', diamond) - 1) < 1e-8);
+});
+
+test('different tree species craft their own planks and mixed planks work in recipes', () => {
+  const species = ['spruce', 'jungle', 'acacia', 'cherry', 'birch', 'dark_oak'];
+  const plankTypes = ['planks', ...species.map(name => `${name}_planks`)];
+  const itemDefinitions = Object.fromEntries(plankTypes.map(type => [type, {label: type}]));
+  const context = vm.createContext({
+    treeSpecies: species, plankTypes, itemDefinitions, PixameEquipment: equipment,
+    treeBlockType: (name, part) => `${name}_${part}`, craftingGrid: Array(9).fill(null),
+    personalCraftingGrid: Array(4).fill(null)
+  });
+  const recipesStart = source.indexOf('        const craftingRecipes =');
+  const recipesEnd = source.indexOf('        let activePalettePage', recipesStart);
+  const personalStart = source.indexOf('        const personalCraftingRecipes =');
+  const personalEnd = source.indexOf('        function getInventoryContainer(', personalStart);
+  const manualStart = source.indexOf('        function normalizedGrid(');
+  const manualEnd = source.indexOf('        function collectManualCraft(', manualStart);
+  const gridStart = source.indexOf('        function normalizedPersonalCraftingGrid(');
+  const gridEnd = source.indexOf('        function renderInventorySlots(', gridStart);
+  assert.ok([recipesStart, recipesEnd, personalStart, personalEnd, manualStart, manualEnd, gridStart, gridEnd].every(index => index !== -1));
+  vm.runInContext(source.slice(recipesStart, recipesEnd) + source.slice(personalStart, personalEnd) +
+    source.slice(manualStart, manualEnd) + source.slice(gridStart, gridEnd), context);
+  for (const name of species) {
+    context.craftingGrid.fill(null);
+    context.personalCraftingGrid.fill(null);
+    context.craftingGrid[0] = context.personalCraftingGrid[0] = `${name}_wood`;
+    assert.equal(context.getManualRecipe().output.type, `${name}_planks`);
+    assert.equal(context.getPersonalCraftingRecipe().output.type, `${name}_planks`);
+  }
+  context.personalCraftingGrid.splice(0, 4, 'planks', 'spruce_planks', 'birch_planks', 'cherry_planks');
+  assert.equal(context.getPersonalCraftingRecipe().output.type, 'crafting_table');
+  context.craftingGrid.splice(0, 9, 'spruce_planks', 'birch_planks', 'planks', null, 'sticks', null, null, 'sticks', null);
+  assert.equal(context.getManualRecipe().output.type, 'wooden_pickaxe');
 });
 
 test('replacing equipment preserves items when inventory is full', () => {
@@ -82,6 +207,7 @@ test('personal crafting result is an icon slot with an accessible label and coun
     getPersonalCraftingRecipe: () => recipe, canStoreItems: () => true,
     itemDefinitions: {planks: {label: 'Planks'}}, drawItemIcon() {}
   });
+
   vm.runInContext(source.slice(start, end), context);
   context.refreshPlayerInventoryUI();
   assert.equal(output.textContent, '');
@@ -94,6 +220,36 @@ test('personal crafting result is an icon slot with an accessible label and coun
   assert.match(output.innerHTML, /class="item-icon"/);
   assert.match(output.innerHTML, /class="item-count">4</);
   assert.doesNotMatch(output.innerHTML, /Planks/);
+});
+
+test('workbench result is an empty slot or an icon with an accessible label', () => {
+  const start = source.indexOf('        function refreshWorkbenchUI()');
+  const end = source.indexOf("        workbenchOutput.addEventListener('click'", start);
+  assert.ok(start !== -1 && end !== -1);
+  const output = {
+    attributes: {},
+    setAttribute(name, value) { this.attributes[name] = value; },
+    removeAttribute(name) { delete this.attributes[name]; },
+    querySelector() { return {}; }
+  };
+  let recipe = null;
+  const context = vm.createContext({
+    workbenchOpen: true, renderInventorySlots() {}, backpackItems: [], workbenchBackpackSlots: {},
+    hotbarItems: [], workbenchHotbarSlots: {}, craftingGrid: Array(9).fill(null),
+    workbenchCraftGrid: {replaceChildren() {}, appendChild() {}}, workbenchOutput: output,
+    document: {createElement: () => ({addEventListener() {}})},
+    getManualRecipe: () => recipe, canStoreItems: () => true,
+    itemDefinitions: {spruce_planks: {label: 'Spruce Planks'}}, drawItemIcon() {}
+  });
+  vm.runInContext(source.slice(start, end), context);
+  context.refreshWorkbenchUI();
+  assert.equal(output.textContent, '');
+  assert.equal(output.disabled, true);
+  recipe = {output: {type: 'spruce_planks', count: 4}};
+  context.refreshWorkbenchUI();
+  assert.equal(output.attributes['aria-label'], 'Spruce Planks ×4');
+  assert.match(output.innerHTML, /class="item-count">4</);
+  assert.doesNotMatch(output.innerHTML, /Spruce Planks/);
 });
 
 test('health bar displays and clamps server health without changing respawn behavior', () => {

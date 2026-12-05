@@ -34,6 +34,9 @@ test('new key defaults do not replace older saved custom bindings', () => {
   assert.deepEqual(Array.from(older.sprint), ['Tab']);
   assert.deepEqual(Array.from(older.inventory), ['KeyE']);
   assert.deepEqual(Array.from(older.togglePerspective), ['KeyV']);
+  const occupiedNine = load({keybindings: {moveForward: ['Digit9']}}).keybindings;
+  assert.deepEqual(Array.from(occupiedNine.moveForward), ['Digit9']);
+  assert.deepEqual(Array.from(occupiedNine.hotbar9), ['Numpad9']);
 });
 
 test('new ores require the correct pickaxe and drop the intended item', () => {
@@ -180,7 +183,7 @@ test('Safari gesture suppression is limited to active gameplay surfaces', () => 
   assert.equal(prevented, false);
 });
 
-test('Enter opens chat and refocuses it without intercepting text entry', () => {
+test('Enter and T focus chat without switching from another open social panel', () => {
   const start = source.indexOf("        window.addEventListener('keydown', e => {");
   const end = source.indexOf("        window.addEventListener('keyup'", start);
   assert.ok(start !== -1 && end !== -1);
@@ -196,16 +199,19 @@ test('Enter opens chat and refocuses it without intercepting text entry', () => 
     furnaceOpen: false, blockPalette: {hidden: true}
   });
   vm.runInContext(source.slice(start, end), context);
-  const press = target => {
+  const press = (target, code = 'Enter') => {
     let prevented = false;
-    handler({code: 'Enter', key: 'Enter', target, preventDefault() { prevented = true; }});
+    handler({code, key: code === 'Enter' ? 'Enter' : 't', target, preventDefault() { prevented = true; }});
     return prevented;
   };
   assert.equal(press(body), true);
   assert.equal(calls, 1);
   assert.equal(press(input), false);
   assert.equal(calls, 1);
-  assert.equal(press(body), true);
+  assert.equal(press(body), false);
+  assert.equal(calls, 1);
+  opened = false;
+  assert.equal(press(body, 'KeyT'), true);
   assert.equal(calls, 2);
 });
 

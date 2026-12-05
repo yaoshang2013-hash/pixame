@@ -23,10 +23,12 @@
         const field = noise(x / 38, z / 38, seed + 400) * 0.7 +
             noise(x / 14, z / 14, seed + 401) * 0.3;
         if (field <= 0.52) return null;
-        const radius = 2 + Math.floor(Math.min(1, (field - 0.52) / 0.3) * 3);
-        const center = -17 + Math.round((noise(x / 55, z / 55, seed + 402) - 0.5) * 8);
-        const floor = Math.max(-30, center - radius);
-        const ceiling = Math.min(-5, center + radius);
+        const radius = 2 + Math.floor(Math.min(1, (field - 0.52) / 0.3) * 4);
+        const center = -17 + Math.round((noise(x / 33, z / 33, seed + 402) - 0.5) * 15);
+        const crevice = Math.abs(noise(x / 24, z / 24, seed + 408) - 0.5);
+        const ravineDepth = crevice < 0.045 ? Math.round((1 - crevice / 0.045) * 9) : 0;
+        const floor = Math.max(-30, center - radius - ravineDepth);
+        const ceiling = Math.min(-5, center + radius + Math.round(noise(x / 12, z / 12, seed + 409) * 3));
         return { floor, ceiling };
     }
 
@@ -78,16 +80,20 @@
                 const anchorZ = gz * gridSize + 12 + Math.floor(hash(gx, gz, seed + 512) * 48);
                 const alongX = hash(gx, gz, seed + 513) < 0.5;
                 const along = alongX ? x - anchorX : z - anchorZ;
-                const across = (alongX ? z - anchorZ : x - anchorX) -
-                    Math.round(Math.sin(along * 0.07 + hash(gx, gz, seed + 514) * 6) * 2);
                 const mine = hash(gx, gz, seed + 515) < 0.6;
+                const across = (alongX ? z - anchorZ : x - anchorX) -
+                    Math.round(Math.sin(along * 0.07 + hash(gx, gz, seed + 514) * 6) * (mine ? 2 : 4));
                 const halfLength = mine ? 10 + Math.floor(hash(gx, gz, seed + 516) * 9)
                     : 32 + Math.floor(hash(gx, gz, seed + 516) * 16);
-                const radius = mine ? 1 : 2 + Math.floor(hash(gx, gz, seed + 517) * 4);
+                const baseRadius = 2 + Math.floor(hash(gx, gz, seed + 517) * 4);
+                const radius = mine ? 1 : Math.max(1, Math.round(baseRadius *
+                    Math.min(1, (halfLength - Math.abs(along) + 2) / 8) *
+                    (0.7 + 0.55 * noise(x / 10, z / 10, seed + 518))));
                 if (Math.abs(along) > halfLength || Math.abs(across) > radius) continue;
                 const terrain = terrainAt(anchorX, anchorZ);
                 if (terrain.isWater || terrain.height < 16 || terrain.mountainness < 0.18) continue;
-                const floor = Math.max(2, Math.floor(terrain.height * (mine ? 0.65 : 0.5)));
+                const slope = Math.round((noise(x / 24, z / 24, seed + 519) - 0.5) * (mine ? 4 : 12));
+                const floor = Math.max(2, Math.floor(terrain.height * (mine ? 0.65 : 0.5)) + slope);
                 const extra = mine ? 0 : Math.floor(Math.sqrt(Math.max(0, 1 - (across / (radius + 0.5)) ** 2)) * (radius - 1));
                 const ceiling = floor + (mine ? 2 : 2 + extra * 2);
                 const frame = mine && (along + halfLength) % 6 === 0;

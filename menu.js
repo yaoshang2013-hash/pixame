@@ -48,7 +48,8 @@ window.addEventListener('keydown', event => {
     if (event.key === 'Escape' && social.isOpen()) {
         social.closeChat();
         event.preventDefault();
-    } else if (event.code === 'Enter' && !event.repeat && event.target === document.body && session && !menu.hidden) {
+    } else if ((event.code === 'Enter' || event.code === 'KeyT') && !event.repeat &&
+        event.target === document.body && session && !menu.hidden && !social.isOpen()) {
         event.preventDefault();
         social.openChat();
     }
