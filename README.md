@@ -66,6 +66,7 @@ Room creation is rate-limited, and the registry has a 10,000-room limit to
 protect storage. Rooms are loaded on demand, while archived rooms and their
 existing saves are retained. The save directory still needs persistent storage
 or backups; creating rooms does not make an ephemeral host's data permanent.
+The local `save-data` directory is ignored by Git and must be backed up separately.
 
 ### Railway storage
 
@@ -198,6 +199,19 @@ When `PIXAME_SAVE_DIRECTORY` is configured, these files are under that
 directory instead. Unread conversations and pending requests are reported on
 reconnection. Opening a conversation loads the latest messages, with older
 messages available on demand. Public chat still has no saved history.
+
+### Teleporting
+
+Open CHAT → FRIENDS to see players in the current room. **TP TO** asks to
+teleport to that player; **BRING** invites them to teleport to you. The other
+player must accept in CHAT → TP. Requests expire after 60 seconds and are
+cancelled if either player disconnects; blocked players cannot request each
+other. Teleports do not cross rooms.
+
+In CHAT → TP, save the current location by name, return to a point, or delete
+it. Each account can save up to five private points per room; points persist
+in that room's `teleports.json` and should be included in backups. Teleporting
+looks for a nearby clear, supported landing and fails if none is found.
 
 ### Tribes
 

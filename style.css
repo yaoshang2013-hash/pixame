@@ -239,8 +239,8 @@
     pointer-events: none;
 }
 #chat-log > div { padding: 3px 6px; }
-#chat-form, #friend-form, .social-controls { display: flex; gap: 4px; }
-#chat-input, #friend-username { min-width: 0; flex: 1; }
+#chat-form, #friend-form, #teleport-point-form, .social-controls { display: flex; gap: 4px; }
+#chat-input, #friend-username, #teleport-point-name { min-width: 0; flex: 1; }
 #social-panel button, #social-panel input {
     color: #eaf2e5;
     background: #192720;
@@ -411,7 +411,7 @@ body.menu-mode #social-panel.social-page-open { bottom: 12px; }
 #social-panel.social-page-open #chat-window { display: contents; }
 #social-panel.social-page-open #chat-window > .social-controls { grid-row: 1; }
 #social-panel.social-page-open #chat-log, #social-panel.social-page-open #friends-panel,
-#social-panel.social-page-open #tribe-panel {
+#social-panel.social-page-open #tribe-panel, #social-panel.social-page-open #teleport-panel {
     grid-row: 2;
     max-height: none;
     min-height: 0;
@@ -433,6 +433,7 @@ body.menu-mode #social-panel.social-page-open { bottom: 12px; }
 #social-panel.social-page-open #chat-log[hidden],
 #social-panel.social-page-open #friends-panel[hidden],
 #social-panel.social-page-open #tribe-panel[hidden],
+#social-panel.social-page-open #teleport-panel[hidden],
 #social-panel.social-page-open #chat-form[hidden] { display: none; }
 @media (max-width: 600px) {
     #settings-screen, #player-inventory, #workbench-screen, #furnace-screen, #admin-screen { padding: 12px; }
@@ -503,7 +504,8 @@ body.menu-mode #social-panel.social-page-open { bottom: 12px; }
     box-shadow: inset 0 2px #879383, inset 0 -3px #303a30, 0 12px 30px rgba(0,0,0,.32);
 }
 .inventory-slot, .craft-cell, .craft-output, #social-panel.social-page-open #chat-log,
-#social-panel.social-page-open #friends-panel, #social-panel.social-page-open #tribe-panel {
+#social-panel.social-page-open #friends-panel, #social-panel.social-page-open #tribe-panel,
+#social-panel.social-page-open #teleport-panel {
     background: #303a31;
     border: 2px solid #1e281f;
     border-radius: 0;
@@ -571,7 +573,7 @@ body.menu-mode #social-panel.social-page-open { bottom: 12px; }
     border-color: #667064;
 }
 #social-panel.social-page-open #chat-log, #social-panel.social-page-open #friends-panel,
-#social-panel.social-page-open #tribe-panel {
+#social-panel.social-page-open #tribe-panel, #social-panel.social-page-open #teleport-panel {
     color: #202820;
     background: #d7ddd2;
     border-color: #667064;
@@ -853,7 +855,7 @@ body.furnace-open #player-health { display: none; }
 #block-palette .craft-output, #room-picker button, #room-picker input, #room-picker select,
 #mobile-actions button, #social-panel button, #social-panel input,
 #social-panel.social-page-open #chat-log, #social-panel.social-page-open #friends-panel,
-#social-panel.social-page-open #tribe-panel, #player-health-track {
+#social-panel.social-page-open #tribe-panel, #social-panel.social-page-open #teleport-panel, #player-health-track {
     border-radius: 0;
     clip-path: var(--pixel-corner-small);
 }

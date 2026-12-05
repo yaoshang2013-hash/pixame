@@ -13,12 +13,13 @@ const root = path.resolve(__dirname, '..');
 const clientId = 'test-client.apps.googleusercontent.com';
 const stub = `
   const { OAuth2Client } = require('google-auth-library');
-  if (process.env.PIXAME_TEST_FAIL_WORLD || process.env.PIXAME_TEST_FAIL_TRIBE) {
+  if (process.env.PIXAME_TEST_FAIL_WORLD || process.env.PIXAME_TEST_FAIL_TRIBE || process.env.PIXAME_TEST_FAIL_TELEPORT) {
     const fs = require('node:fs');
     const rename = fs.renameSync;
     fs.renameSync = (from, to) => {
       if (process.env.PIXAME_TEST_FAIL_WORLD && to.endsWith('world.json')) throw new Error('Simulated world save failure');
       if (process.env.PIXAME_TEST_FAIL_TRIBE && to.endsWith('tribes.json')) throw new Error('Simulated tribe save failure');
+      if (process.env.PIXAME_TEST_FAIL_TELEPORT && to.endsWith('teleports.json')) throw new Error('Simulated teleport save failure');
       return rename(from, to);
     };
   }
@@ -415,6 +416,165 @@ test('room and tribe roles, creative mode and protected chunks persist and enfor
   assert.equal((await tribe(deputy, {action: 'restore', id: memberId})).status, 409);
   assert.equal((await tribe(member, {action: 'disband'})).status, 200);
   assert.equal((await tribe(deputy, {action: 'restore', id: memberId})).status, 200);
+});
+
+test('teleport requests require the intended player to consent and stay in the same room', {timeout: 30000}, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-teleport-requests-'));
+  const port = await unusedPort();
+  const server = await startServer(directory, port);
+  const sockets = [];
+  t.after(async () => {
+    for (const socket of sockets) socket.disconnect();
+    await stopServer(server);
+    fs.rmSync(directory, {recursive: true, force: true});
+  });
+  const base = `http://127.0.0.1:${port}`;
+  async function connect(username, room) {
+    const response = await fetch(`${base}/api/auth/signup`, {
+      method: 'POST', headers: {'Content-Type': 'application/json', 'X-Pixame-Room': 'lobby1'},
+      body: JSON.stringify({username, password: 'password123'})
+    });
+    const {token} = await response.json();
+    const socket = io(base, {autoConnect: false, reconnection: false, transports: ['websocket'], query: {room}, auth: {token}, timeout: 3000});
+    sockets.push(socket);
+    socket.connect();
+    await once(socket, 'connect');
+    const {code} = await socket.timeout(3000).emitWithAck('friendsList');
+    socket.emit('move', {x: room === 'lobby1' ? 10 : 30, y: 4.5, z: 8, crouching: true});
+    return {socket, code};
+  }
+  const alice = await connect('TeleportAlice', 'lobby1');
+  const bob = await connect('TeleportBob', 'lobby1');
+  const outsider = await connect('TeleportOutsider', 'lobby2');
+  assert.match((await alice.socket.timeout(3000).emitWithAck('teleportRequest', {id: outsider.code, direction: 'to-player'})).error, /unavailable/);
+  let incoming = once(bob.socket, 'teleportIncoming');
+  assert.deepEqual(await alice.socket.timeout(3000).emitWithAck('teleportRequest', {id: bob.code, direction: 'to-player'}), {ok: true});
+  let [request] = await incoming;
+  assert.match((await outsider.socket.timeout(3000).emitWithAck('teleportRespond', {id: request.id, accept: true})).error, /no longer/);
+  assert.deepEqual(await bob.socket.timeout(3000).emitWithAck('teleportRespond', {id: request.id, accept: false}), {ok: true});
+  assert.match((await bob.socket.timeout(3000).emitWithAck('teleportRespond', {id: request.id, accept: true})).error, /no longer/);
+  await new Promise(resolve => setTimeout(resolve, 2050));
+  incoming = once(bob.socket, 'teleportIncoming');
+  const executed = new Promise(resolve => alice.socket.once('teleportExecute', (payload, acknowledge) => {
+    acknowledge({ok: true});
+    resolve(payload);
+  }));
+  assert.deepEqual(await alice.socket.timeout(3000).emitWithAck('teleportRequest', {id: bob.code, direction: 'to-player'}), {ok: true});
+  [request] = await incoming;
+  assert.deepEqual(await bob.socket.timeout(3000).emitWithAck('teleportRespond', {id: request.id, accept: true}), {ok: true});
+  assert.deepEqual(await executed, {position: {x: 10, y: 4.8, z: 8}, nearPlayer: true});
+  incoming = once(alice.socket, 'teleportIncoming');
+  const brought = new Promise(resolve => alice.socket.once('teleportExecute', (payload, acknowledge) => {
+    acknowledge({ok: true});
+    resolve(payload);
+  }));
+  assert.deepEqual(await bob.socket.timeout(3000).emitWithAck('teleportRequest', {id: alice.code, direction: 'bring'}), {ok: true});
+  [request] = await incoming;
+  assert.deepEqual(await alice.socket.timeout(3000).emitWithAck('teleportRespond', {id: request.id, accept: true}), {ok: true});
+  assert.deepEqual(await brought, {position: {x: 10, y: 4.8, z: 8}, nearPlayer: true});
+  await new Promise(resolve => setTimeout(resolve, 2050));
+  incoming = once(bob.socket, 'teleportIncoming');
+  assert.deepEqual(await alice.socket.timeout(3000).emitWithAck('teleportRequest', {id: bob.code, direction: 'bring'}), {ok: true});
+  [request] = await incoming;
+  assert.deepEqual(await bob.socket.timeout(3000).emitWithAck('friendAction', {action: 'block', id: alice.code}), {ok: true});
+  assert.match((await bob.socket.timeout(3000).emitWithAck('teleportRespond', {id: request.id, accept: true})).error, /no longer/);
+  assert.deepEqual(await bob.socket.timeout(3000).emitWithAck('friendAction', {action: 'unblock', id: alice.code}), {ok: true});
+  await new Promise(resolve => setTimeout(resolve, 2050));
+  incoming = once(bob.socket, 'teleportIncoming');
+  assert.deepEqual(await alice.socket.timeout(3000).emitWithAck('teleportRequest', {id: bob.code, direction: 'bring'}), {ok: true});
+  [request] = await incoming;
+  const closed = once(bob.socket, 'teleportClosed');
+  alice.socket.disconnect();
+  assert.equal((await closed)[0].id, request.id);
+  assert.match((await bob.socket.timeout(3000).emitWithAck('teleportRespond', {id: request.id, accept: true})).error, /no longer/);
+});
+
+test('personal teleport points are limited, private, room-scoped and persist', {timeout: 30000}, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-teleport-points-'));
+  const port = await unusedPort();
+  let server = await startServer(directory, port);
+  const sockets = [];
+  t.after(async () => {
+    for (const socket of sockets) socket.disconnect();
+    await stopServer(server);
+    fs.rmSync(directory, {recursive: true, force: true});
+  });
+  const base = `http://127.0.0.1:${port}`;
+  async function sign(endpoint, username) {
+    const response = await fetch(`${base}/api/auth/${endpoint}`, {
+      method: 'POST', headers: {'Content-Type': 'application/json', 'X-Pixame-Room': 'lobby1'},
+      body: JSON.stringify({username, password: 'password123'})
+    });
+    assert.equal(response.status, endpoint === 'signup' ? 201 : 200);
+    return (await response.json()).token;
+  }
+  async function connect(token, room) {
+    const socket = io(base, {autoConnect: false, reconnection: false, transports: ['websocket'], query: {room}, auth: {token}, timeout: 3000});
+    sockets.push(socket);
+    socket.connect();
+    await once(socket, 'connect');
+    socket.emit('move', {x: -50, y: 2.5, z: 21, crouching: true});
+    return socket;
+  }
+  let token = await sign('signup', 'WaypointOwner');
+  const otherToken = await sign('signup', 'WaypointOther');
+  let owner = await connect(token, 'lobby1');
+  const other = await connect(otherToken, 'lobby1');
+  const differentRoom = await connect(token, 'lobby2');
+  const call = (socket, payload) => socket.timeout(3000).emitWithAck('teleportPoints', payload);
+  for (let i = 1; i <= 5; i++) assert.equal((await call(owner, {action: 'save', name: `Point${i}`})).points.length, i);
+  assert.match((await call(owner, {action: 'save', name: 'Sixth'})).error, /five/);
+  const {points} = await call(owner, {action: 'list'});
+  assert.deepEqual(points[0].position, {x: -50, y: 2.8, z: 21});
+  assert.equal((await call(other, {action: 'list'})).points.length, 0);
+  assert.match((await call(other, {action: 'use', id: points[0].id})).error, /not found/);
+  assert.equal((await call(differentRoom, {action: 'list'})).points.length, 0);
+  assert.deepEqual((await call(owner, {action: 'use', id: points[0].id})).position, points[0].position);
+  assert.equal((await call(owner, {action: 'delete', id: points[0].id})).points.length, 4);
+  assert.match((await call(owner, {action: 'save', name: 'point2'})).error, /already in use/);
+  await stopServer(server);
+  server = await startServer(directory, port);
+  token = await sign('login', 'WaypointOwner');
+  owner = await connect(token, 'lobby1');
+  assert.equal((await call(owner, {action: 'list'})).points.length, 4);
+  assert.equal((await call(owner, {action: 'save', name: 'New point'})).points.length, 5);
+});
+
+test('teleport point save failures and corrupt files do not silently replace data', {timeout: 30000}, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-teleport-errors-'));
+  const port = await unusedPort();
+  let server = await startServer(directory, port, {PIXAME_TEST_FAIL_TELEPORT: '1'});
+  let socket;
+  t.after(async () => {
+    socket?.disconnect();
+    await stopServer(server);
+    fs.rmSync(directory, {recursive: true, force: true});
+  });
+  const base = `http://127.0.0.1:${port}`;
+  const signup = await fetch(`${base}/api/auth/signup`, {
+    method: 'POST', headers: {'Content-Type': 'application/json', 'X-Pixame-Room': 'lobby1'},
+    body: JSON.stringify({username: 'TeleportFailure', password: 'password123'})
+  });
+  const {token} = await signup.json();
+  socket = io(base, {autoConnect: false, reconnection: false, transports: ['websocket'], query: {room: 'lobby1'}, auth: {token}, timeout: 3000});
+  socket.connect();
+  await once(socket, 'connect');
+  socket.emit('move', {x: 0.5, y: 3.8, z: 0.5});
+  assert.match((await socket.timeout(3000).emitWithAck('teleportPoints', {action: 'save', name: 'Home'})).error, /Could not save/);
+  assert.equal((await socket.timeout(3000).emitWithAck('teleportPoints', {action: 'list'})).points.length, 0);
+  socket.disconnect();
+  await stopServer(server);
+  const savePath = path.join(directory, 'rooms', 'lobby1', 'teleports.json');
+  fs.mkdirSync(path.dirname(savePath), {recursive: true});
+  const invalid = '{"version":1,"players":{"bad":"invalid"}}';
+  fs.writeFileSync(savePath, invalid);
+  server = await startServer(directory, port);
+  const response = await fetch(`${base}/api/auth/login`, {
+    method: 'POST', headers: {'Content-Type': 'application/json', 'X-Pixame-Room': 'lobby1'},
+    body: JSON.stringify({username: 'TeleportFailure', password: 'password123'})
+  });
+  assert.equal(response.status, 500);
+  assert.equal(fs.readFileSync(savePath, 'utf8'), invalid);
 });
 
 test('tribe save errors and invalid files do not silently replace data', {timeout: 30000}, async t => {

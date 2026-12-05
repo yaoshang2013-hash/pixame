@@ -175,6 +175,29 @@ function validPlayerProfile(profile) {
     profile.position && ['x', 'y', 'z'].every(axis => Number.isFinite(profile.position[axis]) && Math.abs(profile.position[axis]) < 100000);
 }
 
+function validTeleportPosition(position) {
+  return position && ['x', 'y', 'z'].every(axis =>
+    Number.isFinite(position[axis]) && Math.abs(position[axis]) < 100000);
+}
+
+function loadTeleportPoints(filePath) {
+  if (!fs.existsSync(filePath)) return {};
+  const saved = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  const uuid = /^[a-f0-9-]{36}$/i;
+  if (!saved || saved.version !== 1 || !saved.players || typeof saved.players !== 'object' ||
+      Array.isArray(saved.players) || !Object.entries(saved.players).every(([id, points]) =>
+        uuid.test(id) && Array.isArray(points) && points.length <= 5 &&
+        points.every(point => point && typeof point.id === 'string' && uuid.test(point.id) &&
+          typeof point.name === 'string' && point.name.trim() === point.name &&
+          point.name.length >= 1 && point.name.length <= 24 && !/[\u0000-\u001f\u007f]/.test(point.name) &&
+          validTeleportPosition(point.position)) &&
+        new Set(points.map(point => point.id)).size === points.length &&
+        new Set(points.map(point => point.name.toLowerCase())).size === points.length)) {
+    throw new Error(`Invalid teleport points at ${filePath}; refusing to overwrite them.`);
+  }
+  return saved.players;
+}
+
 function randomPlayerName() {
   const adjectives = ['Extreme', 'Swift', 'Brave', 'Bright', 'Lucky', 'Quiet', 'Wild', 'Happy', 'Clever', 'Cosmic', 'Golden', 'Flying'];
   const nouns = ['Mango', 'Panda', 'Fox', 'Tiger', 'Wolf', 'Dragon', 'Apple', 'Cloud', 'Penguin', 'Falcon', 'Dolphin', 'Otter'];
@@ -473,6 +496,8 @@ function createRoom(id) {
     console.log(`Removed ${removedItems} retired inventory stacks from ${profilePath}`);
   }
   const tribes = loadTribes(path.join(directory, 'tribes.json'));
+  const teleportSavePath = path.join(directory, 'teleports.json');
+  const teleportPoints = loadTeleportPoints(teleportSavePath);
   const claims = new Map();
   for (const edit of worldEdits.values()) {
     if (edit.placedType !== 'protector') continue;
@@ -487,6 +512,8 @@ function createRoom(id) {
     worldSavePath: worldPath,
     furnaceSavePath: furnacePath,
     tribeSavePath: path.join(directory, 'tribes.json'),
+    teleportSavePath,
+    teleportPoints,
     tribes,
     claims,
     worldEdits,
@@ -1149,6 +1176,7 @@ io.use((socket, next) => {
 
 const pendingDepartures = new Map();
 const roomInvites = new Map();
+const teleportRequests = new Map();
 function blockedBetween(a, b) {
   return friends.blocks.some(([from, to]) => (from === a && to === b) || (from === b && to === a));
 }
@@ -1242,6 +1270,114 @@ io.on('connection', socket => {
     const savedEquipment = room.playerProfiles[account.id]?.equipment;
     players[socket.id] = {...pos, username: account.username, accountId: account.id,
       equipment: equipment.validEquipment(savedEquipment) ? savedEquipment : [null, null, null, null]};
+  });
+
+  socket.on('teleportPoints', (payload, acknowledge) => {
+    const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
+    if (!room || !payload || !['list', 'save', 'delete', 'use'].includes(payload.action)) {
+      return reply({error: 'Invalid teleport point action.'});
+    }
+    const points = room.teleportPoints[account.id] || [];
+    if (payload.action === 'list') return reply({ok: true, points});
+    if (payload.action === 'use') {
+      const point = points.find(item => item.id === payload.id);
+      return point ? reply({ok: true, position: point.position}) : reply({error: 'Teleport point not found.'});
+    }
+    let updated;
+    if (payload.action === 'save') {
+      const name = typeof payload.name === 'string' ? payload.name.trim() : '';
+      const position = players[socket.id];
+      if (!name || name.length > 24 || /[\u0000-\u001f\u007f]/.test(name)) {
+        return reply({error: 'Point names must be 1-24 characters on one line.'});
+      }
+      if (points.length >= 5) return reply({error: 'You can save at most five points in this room.'});
+      if (points.some(point => point.name.toLowerCase() === name.toLowerCase())) return reply({error: 'That point name is already in use.'});
+      if (!validTeleportPosition(position)) return reply({error: 'Your current position is not available.'});
+      const savedPosition = {x: position.x, y: position.y + (position.crouching ? 0.3 : 0), z: position.z};
+      if (!validTeleportPosition(savedPosition)) return reply({error: 'Your current position cannot be saved.'});
+      updated = [...points, {id: crypto.randomUUID(), name, position: savedPosition}];
+    } else {
+      updated = points.filter(point => point.id !== payload.id);
+      if (updated.length === points.length) return reply({error: 'Teleport point not found.'});
+    }
+    const next = {...room.teleportPoints, [account.id]: updated};
+    try {
+      saveJson(room.teleportSavePath, {version: 1, players: next});
+    } catch (error) {
+      console.error('Failed to save teleport points:', error);
+      return reply({error: 'Could not save teleport points.'});
+    }
+    room.teleportPoints = next;
+    reply({ok: true, points: updated});
+  });
+
+  let lastTeleportRequestAt = 0;
+  socket.on('teleportRequest', (payload, acknowledge) => {
+    const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
+    if (!room || !payload || typeof payload.id !== 'string' || !['to-player', 'bring'].includes(payload.direction)) {
+      return reply({error: 'Invalid teleport request.'});
+    }
+    if (Date.now() - lastTeleportRequestAt < 2000) return reply({error: 'Please wait before sending another teleport request.'});
+    const target = Array.from(io.sockets.sockets.values()).find(other =>
+      other.data.room === room && other.data.account.id === payload.id && other.data.account.id !== account.id &&
+      validTeleportPosition(players[other.id]));
+    if (!target || blockedBetween(account.id, target.data.account.id) || !validTeleportPosition(players[socket.id])) {
+      return reply({error: 'That player is unavailable in this room.'});
+    }
+    if ([...teleportRequests.values()].filter(request => request.from === socket.id || request.to === socket.id).length >= 5 ||
+        [...teleportRequests.values()].filter(request => request.from === target.id || request.to === target.id).length >= 5) {
+      return reply({error: 'Too many pending teleport requests.'});
+    }
+    lastTeleportRequestAt = Date.now();
+    const id = crypto.randomUUID();
+    const timer = setTimeout(() => {
+      if (!teleportRequests.delete(id)) return;
+      socket.emit('teleportNotice', {message: 'Teleport request expired.'});
+      target.emit('teleportClosed', {id, message: 'Teleport request expired.'});
+    }, 60000);
+    timer.unref();
+    teleportRequests.set(id, {from: socket.id, to: target.id, direction: payload.direction, timer});
+    target.emit('teleportIncoming', {id, username: account.username, direction: payload.direction});
+    reply({ok: true});
+  });
+
+  socket.on('teleportRespond', (payload, acknowledge) => {
+    const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
+    const request = payload && teleportRequests.get(payload.id);
+    if (!request || request.to !== socket.id || typeof payload.accept !== 'boolean') {
+      return reply({error: 'Teleport request is no longer available.'});
+    }
+    clearTimeout(request.timer);
+    teleportRequests.delete(payload.id);
+    const from = io.sockets.sockets.get(request.from);
+    if (!from || !room || from.data.room !== room || blockedBetween(account.id, from.data.account.id)) {
+      from?.emit('teleportNotice', {message: 'Teleport request is no longer available.'});
+      return reply({error: 'That player is no longer available.'});
+    }
+    if (!payload.accept) {
+      from.emit('teleportNotice', {message: `${account.username} declined your teleport request.`});
+      return reply({ok: true});
+    }
+    const traveler = request.direction === 'to-player' ? from : socket;
+    const destination = request.direction === 'to-player' ? socket : from;
+    const position = players[destination.id];
+    if (!validTeleportPosition(position)) {
+      from.emit('teleportNotice', {message: 'Teleport destination is no longer available.'});
+      return reply({error: 'The destination is no longer available.'});
+    }
+    const destinationPosition = {
+      x: position.x, y: position.y + (position.crouching ? 0.3 : 0), z: position.z
+    };
+    if (!validTeleportPosition(destinationPosition)) {
+      from.emit('teleportNotice', {message: 'Teleport destination is no longer available.'});
+      return reply({error: 'The destination is no longer available.'});
+    }
+    traveler.timeout(15000).emit('teleportExecute', {position: destinationPosition, nearPlayer: true}, (error, result) => {
+      const message = error ? 'Teleport confirmation timed out.' : result?.ok ? 'Teleport completed.' : result?.error || 'Teleport failed.';
+      from.emit('teleportNotice', {message});
+      socket.emit('teleportNotice', {message});
+    });
+    reply({ok: true});
   });
 
   let lastAttackAt = 0;
@@ -1644,6 +1780,13 @@ io.on('connection', socket => {
 
   socket.on('disconnect', () => {
     console.log('player disconnected', socket.id);
+    for (const [id, request] of teleportRequests) {
+      if (request.from !== socket.id && request.to !== socket.id) continue;
+      clearTimeout(request.timer);
+      teleportRequests.delete(id);
+      const other = io.sockets.sockets.get(request.from === socket.id ? request.to : request.from);
+      other?.emit('teleportClosed', {id, message: 'Teleport request cancelled because a player disconnected.'});
+    }
     if (room) {
       delete players[socket.id];
       socket.broadcast.to(room.id).emit('playerDisconnected', socket.id);

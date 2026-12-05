@@ -3159,11 +3159,13 @@
         const floorTop = 1.0;
         const standingPlayerEyeHeight = 1.8;
         const crouchedPlayerEyeHeight = 1.5;
+        const standingPlayerBodyHeight = 1.8;
+        const crouchedPlayerBodyHeight = 1.6;
         let crouching = savedPlayerCrouching;
         let playerEyeHeight = crouching ? crouchedPlayerEyeHeight : standingPlayerEyeHeight;
         const playerStandOffset = 0.0;
-        let playerBodyHeight = playerEyeHeight + 0.1;
-        const playerRadius = 0.48;
+        let playerBodyHeight = crouching ? crouchedPlayerBodyHeight : standingPlayerBodyHeight;
+        const playerRadius = 0.4;
         const spawnColumn = sampleTerrainColumn(0, 0);
         const spawnGroundY = isWaterAt(0, 0) ? waterLevel : spawnColumn.height;
         const spawnPosition = new THREE.Vector3(0.5, spawnGroundY + standingPlayerEyeHeight + playerStandOffset, 0.5);
@@ -3175,7 +3177,7 @@
         function restorePlayerStance(value) {
             crouching = value;
             playerEyeHeight = crouching ? crouchedPlayerEyeHeight : standingPlayerEyeHeight;
-            playerBodyHeight = playerEyeHeight + 0.1;
+            playerBodyHeight = crouching ? crouchedPlayerBodyHeight : standingPlayerBodyHeight;
         }
 
         function updatePlayerStance(wantsCrouch) {
@@ -3183,7 +3185,7 @@
             const nextEyeHeight = wantsCrouch ? crouchedPlayerEyeHeight : standingPlayerEyeHeight;
             const nextPosition = camera.position.clone();
             nextPosition.y += nextEyeHeight - playerEyeHeight;
-            if (!wantsCrouch && findHeadCollision(camera.position, nextPosition)) return;
+            if (!wantsCrouch && findHeadCollision(camera.position, nextPosition, nextEyeHeight, standingPlayerBodyHeight)) return;
             camera.position.copy(nextPosition);
             restorePlayerStance(wantsCrouch);
         }
@@ -3206,11 +3208,11 @@
             return -Infinity;
         }
 
-        function createPlayerBox(position) {
-            const feetY = Math.round((position.y - playerEyeHeight) * 1000) / 1000;
+        function createPlayerBox(position, eyeHeight = playerEyeHeight, bodyHeight = playerBodyHeight) {
+            const feetY = Math.round((position.y - eyeHeight) * 1000) / 1000;
             return new THREE.Box3(
                 new THREE.Vector3(position.x - playerRadius, feetY, position.z - playerRadius),
-                new THREE.Vector3(position.x + playerRadius, feetY + playerBodyHeight, position.z + playerRadius)
+                new THREE.Vector3(position.x + playerRadius, feetY + bodyHeight, position.z + playerRadius)
             );
         }
 
@@ -3231,9 +3233,9 @@
             );
         }
 
-        function findHeadCollision(previousPosition, position) {
+        function findHeadCollision(previousPosition, position, nextEyeHeight = playerEyeHeight, nextBodyHeight = playerBodyHeight) {
             const previousBox = createPlayerBox(previousPosition);
-            const playerBox = createPlayerBox(position);
+            const playerBox = createPlayerBox(position, nextEyeHeight, nextBodyHeight);
             const minBlockX = Math.floor(playerBox.min.x);
             const maxBlockX = Math.ceil(playerBox.max.x) - 1;
             const minBlockY = Math.floor(previousBox.max.y);
@@ -3335,6 +3337,71 @@
                 }
             }
             return false;
+        }
+
+        function teleportToPosition(position, nearPlayer = false) {
+            if (!accountReady || !socket.connected || !worldEditsReceived || roomSwitching ||
+                furnacePending || furnaceSaveUncertain || blockEditPending || blockEditUncertain) {
+                return {error: 'Wait for the room and pending operations before teleporting.'};
+            }
+            if (!position || !['x', 'y', 'z'].every(axis =>
+                Number.isFinite(position[axis]) && Math.abs(position[axis]) < 100000)) {
+                return {error: 'Invalid teleport destination.'};
+            }
+            const built = [];
+            let moved = false;
+            try {
+                for (let cx = Math.floor((position.x - 3) / chunkSize); cx <= Math.floor((position.x + 3) / chunkSize); cx++) {
+                    for (let cz = Math.floor((position.z - 3) / chunkSize); cz <= Math.floor((position.z + 3) / chunkSize); cz++) {
+                        const key = `${cx},${cz}`;
+                        if (terrainChunks.has(key)) continue;
+                        const chunk = buildTerrainChunk(cx, cz, 'high', position.y < 0);
+                        floorGroup.add(chunk.group);
+                        for (const waterKey of chunk.waterKeys) activeWaterCells.add(waterKey);
+                        for (const treeKey of chunk.treeKeys) activeTreeBlocks.add(treeKey);
+                        terrainChunks.set(key, chunk);
+                        built.push(chunk);
+                    }
+                }
+                updateBlockShadowCasting(built);
+                const offsets = [];
+                for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) offsets.push([dx, dz]);
+                offsets.sort((a, b) => a[0] ** 2 + a[1] ** 2 - b[0] ** 2 - b[1] ** 2);
+                if (nearPlayer) offsets.push(offsets.shift());
+                const baseFeet = Math.floor(position.y - standingPlayerEyeHeight + 0.001);
+                for (const [dx, dz] of offsets) {
+                    const x = dx === 0 && dz === 0 ? position.x : Math.floor(position.x) + 0.5 + dx;
+                    const z = dx === 0 && dz === 0 ? position.z : Math.floor(position.z) + 0.5 + dz;
+                    for (const dy of [0, 1, -1, 2, -2, 3, -3]) {
+                        const feet = baseFeet + dy;
+                        const next = new THREE.Vector3(x, feet + playerEyeHeight, z);
+                        if ([next.x, next.y, next.z].some(value => Math.abs(value) >= 100000) ||
+                            (feet < waterLevel && isWaterAt(x, z)) ||
+                            playerOverlappingBlocks(next).length ||
+                            Math.abs(worldGroundEyeY(x, z, feet) - next.y) > 0.001) continue;
+                        camera.position.copy(next);
+                        moved = true;
+                        velocityY = 0;
+                        grounded = true;
+                        resetMobileInput();
+                        stopMining();
+                        schedulePlayerSave();
+                        return {ok: true};
+                    }
+                }
+                return {error: 'No safe landing was found near the destination.'};
+            } catch (error) {
+                console.error('Could not prepare teleport destination:', error);
+                return {error: 'Could not load the teleport destination.'};
+            } finally {
+                if (!moved) {
+                    for (const chunk of built) {
+                        if (terrainChunks.get(`${chunk.chunkX},${chunk.chunkZ}`) !== chunk) continue;
+                        removeTerrainChunk(chunk);
+                        terrainChunks.delete(`${chunk.chunkX},${chunk.chunkZ}`);
+                    }
+                }
+            }
         }
 
         function isSolidBlockAt(x, y, z) {
@@ -4505,6 +4572,7 @@
             onTribeUpdate: tribe => {
                 tribeMemberIds = new Set((tribe?.members || []).map(member => member.id));
             },
+            onTeleportPosition: teleportToPosition,
             onRenamed: username => {
                 if (!accountSession) return;
                 accountSession.username = username;

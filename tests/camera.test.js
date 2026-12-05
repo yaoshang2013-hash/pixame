@@ -425,16 +425,16 @@ test('player collision box blocks trees while fitting through a one-block passag
   const radius = source.match(/const playerRadius = ([\d.]+);/);
   assert.ok(start !== -1 && end !== -1 && radius);
   const context = vm.createContext({
-    THREE, playerRadius: Number(radius[1]), playerEyeHeight: 1.8, playerBodyHeight: 1.9,
+    THREE, playerRadius: Number(radius[1]), playerEyeHeight: 1.8, playerBodyHeight: 1.8,
     isSolidBlockAt: (x, y) => (x === -1 || x === 1) && y >= 0 && y <= 1
   });
   vm.runInContext(source.slice(start, end), context);
   const centered = new THREE.Vector3(0.5, 1.8, 0.5);
   const forward = centered.clone().add(new THREE.Vector3(0, 0, 0.2));
   assert.equal(context.canMoveTo(forward, centered), true);
-  const intoTree = centered.clone().add(new THREE.Vector3(0.03, 0, 0));
+  const intoTree = centered.clone().add(new THREE.Vector3(0.11, 0, 0));
   assert.equal(context.canMoveTo(intoTree, centered), false);
-  assert.ok(Math.abs(context.createBodyProbe(centered).max.x - 0.98) < 1e-10);
+  assert.ok(Math.abs(context.createBodyProbe(centered).max.x - 0.9) < 1e-10);
 });
 
 test('falling lands on blocks under any part of the player footprint', () => {
@@ -443,7 +443,7 @@ test('falling lands on blocks under any part of the player footprint', () => {
   assert.ok(start !== -1 && end !== -1);
   const solid = new Set(['0,0,0', '1,0,0', '1,1,0']);
   const context = vm.createContext({
-    THREE, playerRadius: 0.48, playerEyeHeight: 1.8, playerBodyHeight: 1.9,
+    THREE, playerRadius: 0.4, playerEyeHeight: 1.8, playerBodyHeight: 1.8,
     playerStandOffset: 0, worldBottomY: -32,
     isSolidBlockAt: (x, y, z) => solid.has(`${x},${y},${z}`)
   });
@@ -462,8 +462,8 @@ test('falling lands on blocks under any part of the player footprint', () => {
   }
   assert.equal(position.y, 3.8);
   assert.equal(context.playerOverlappingBlocks(position).length, 0);
-  assert.equal(context.worldGroundEyeY(0.52, 0.5, 4), 2.8);
-  assert.equal(context.worldGroundEyeY(0.521, 0.5, 4), 3.8);
+  assert.equal(context.worldGroundEyeY(0.6, 0.5, 4), 2.8);
+  assert.equal(context.worldGroundEyeY(0.601, 0.5, 4), 3.8);
   assert.equal(context.worldGroundEyeY(5, 5, 4), -Infinity);
 });
 
@@ -473,7 +473,7 @@ test('a saved player embedded at a block edge is moved to a clear position', () 
   assert.ok(start !== -1 && end !== -1);
   const solid = new Set(['0,0,0', '1,0,0', '1,1,0']);
   const context = vm.createContext({
-    THREE, playerRadius: 0.48, playerEyeHeight: 1.8, playerBodyHeight: 1.9,
+    THREE, playerRadius: 0.4, playerEyeHeight: 1.8, playerBodyHeight: 1.8,
     playerStandOffset: 0, worldBottomY: -32,
     isSolidBlockAt: (x, y, z) => solid.has(`${x},${y},${z}`)
   });
@@ -484,6 +484,35 @@ test('a saved player embedded at a block edge is moved to a clear position', () 
   assert.equal(context.playerOverlappingBlocks(position).length, 0);
   assert.ok(position.distanceTo(new THREE.Vector3(0.75, 2.8, 0.5)) <= 1);
   assert.equal(context.worldGroundEyeY(position.x, position.z, position.y - 1.8), position.y);
+});
+
+test('standing player has the requested collision size and falls through a one-block shaft', () => {
+  const constantsStart = source.indexOf('        const standingPlayerEyeHeight =');
+  const constantsEnd = source.indexOf('        const spawnColumn', constantsStart);
+  const functionsStart = source.indexOf('        function worldGroundEyeY(');
+  const functionsEnd = source.indexOf('        function isSolidBlockAt(', functionsStart);
+  assert.ok(constantsStart !== -1 && constantsEnd !== -1 && functionsStart !== -1 && functionsEnd !== -1);
+  const context = vm.createContext({
+    THREE, savedPlayerCrouching: false, worldBottomY: -32,
+    isSolidBlockAt: (x, y, z) => y === -3 || (y >= -2 && y <= 0 && (x !== 0 || z !== 0))
+  });
+  vm.runInContext(`${source.slice(constantsStart, constantsEnd)}\n${source.slice(functionsStart, functionsEnd)}`, context);
+  const position = new THREE.Vector3(0.59, 3.8, 0.5);
+  const box = context.createPlayerBox(position);
+  assert.ok(Math.abs(box.max.x - box.min.x - 0.8) < 1e-10);
+  assert.ok(Math.abs(box.max.z - box.min.z - 0.8) < 1e-10);
+  assert.ok(Math.abs(box.max.y - box.min.y - 1.8) < 1e-10);
+  let velocity = 0;
+  for (let i = 0; i < 100; i++) {
+    const ground = context.worldGroundEyeY(position.x, position.z, position.y - 1.8);
+    velocity -= 20 * 0.05;
+    const nextY = position.y + velocity * 0.05;
+    if (nextY <= ground) { position.y = ground; break; }
+    position.y = nextY;
+    assert.equal(context.playerOverlappingBlocks(position).length, 0);
+  }
+  assert.ok(Math.abs(position.y - (-0.2)) < 1e-10);
+  assert.equal(context.worldGroundEyeY(0.61, 0.5, 2), 2.8);
 });
 
 test('remote players receive movement and selected mining hand', () => {
@@ -521,7 +550,8 @@ test('crouching preserves foot position and cannot stand through a ceiling', () 
   const camera = {position: new THREE.Vector3(0.5, 2.1, 0.5)};
   const context = vm.createContext({
     THREE, camera, standingPlayerEyeHeight: 1.8, crouchedPlayerEyeHeight: 1.5,
-    playerEyeHeight: 1.8, playerBodyHeight: 1.9, playerRadius: 0.2, crouching: false,
+    standingPlayerBodyHeight: 1.8, crouchedPlayerBodyHeight: 1.6,
+    playerEyeHeight: 1.8, playerBodyHeight: 1.8, playerRadius: 0.2, crouching: false,
     isSolidBlockAt: (x, y, z) => ceiling && x === 0 && y === 2 && z === 0
   });
   vm.runInContext(source.slice(stanceStart, collisionEnd), context);
@@ -535,6 +565,54 @@ test('crouching preserves foot position and cannot stand through a ceiling', () 
   context.updatePlayerStance(false);
   assert.equal(context.crouching, false);
   assert.ok(Math.abs(camera.position.y - 2.1) < 1e-8);
+});
+
+test('standing from crouch succeeds when exactly 1.8 blocks of height are clear', () => {
+  const start = source.indexOf('        function restorePlayerStance(');
+  const end = source.indexOf('        function canMoveTo(', start);
+  const camera = {position: new THREE.Vector3(0.5, 1.7, 0.5)};
+  const context = vm.createContext({
+    THREE, camera, standingPlayerEyeHeight: 1.8, crouchedPlayerEyeHeight: 1.5,
+    standingPlayerBodyHeight: 1.8, crouchedPlayerBodyHeight: 1.6,
+    playerEyeHeight: 1.5, playerBodyHeight: 1.6, playerRadius: 0.4, crouching: true,
+    isSolidBlockAt: (x, y, z) => x === 0 && y === 2 && z === 0
+  });
+  vm.runInContext(source.slice(start, end), context);
+  context.updatePlayerStance(false);
+  assert.equal(context.crouching, false);
+  assert.ok(Math.abs(camera.position.y - 2) < 1e-10);
+  assert.ok(Math.abs(context.createPlayerBox(camera.position).max.y - 2) < 1e-10);
+});
+
+test('teleport loads destination collision data and refuses unsafe landings', () => {
+  const start = source.indexOf('        function worldGroundEyeY(');
+  const end = source.indexOf('        function isSolidBlockAt(', start);
+  const trees = new Set();
+  const context = vm.createContext({
+    THREE, accountReady: true, socket: {connected: true}, worldEditsReceived: true,
+    roomSwitching: false, furnacePending: false, furnaceSaveUncertain: false,
+    blockEditPending: false, blockEditUncertain: false, chunkSize: 32, waterLevel: 0,
+    playerRadius: 0.4, playerEyeHeight: 1.8, playerBodyHeight: 1.8,
+    standingPlayerEyeHeight: 1.8, playerStandOffset: 0, worldBottomY: -32,
+    camera: {position: new THREE.Vector3(100, 2.8, 100)}, velocityY: 4, grounded: false,
+    terrainChunks: new Map(), activeTreeBlocks: trees, activeWaterCells: new Set(),
+    floorGroup: {add() {}}, updateBlockShadowCasting() {}, removeTerrainChunk() {},
+    buildTerrainChunk: (cx, cz) => ({chunkX: cx, chunkZ: cz, group: {}, waterKeys: [],
+      treeKeys: cx === 0 && cz === 0 ? ['0,1,0', '0,2,0'] : []}),
+    isSolidBlockAt: (x, y, z) => y === 0 || trees.has(`${x},${y},${z}`),
+    isWaterAt: () => false, resetMobileInput() {}, stopMining() {}, schedulePlayerSave() {}, console
+  });
+  vm.runInContext(source.slice(start, end), context);
+  assert.equal(context.teleportToPosition({x: 0.5, y: 2.8, z: 0.5}).ok, true);
+  assert.notDeepEqual(context.camera.position.toArray(), [0.5, 2.8, 0.5]);
+  assert.equal(context.playerOverlappingBlocks(context.camera.position).length, 0);
+  assert.equal(context.velocityY, 0);
+  const previous = context.camera.position.clone();
+  context.isSolidBlockAt = (x, y) => y >= 0 && y <= 10;
+  assert.match(context.teleportToPosition({x: 0.5, y: 2.8, z: 0.5}).error, /safe landing/);
+  assert.deepEqual(context.camera.position.toArray(), previous.toArray());
+  context.worldEditsReceived = false;
+  assert.match(context.teleportToPosition({x: 0.5, y: 2.8, z: 0.5}).error, /Wait/);
 });
 
 test('water controls dive below the surface and ascend while held', () => {

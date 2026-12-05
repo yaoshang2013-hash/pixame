@@ -1,6 +1,7 @@
 'use strict';
 
-function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, onDisconnect, onRenamed, onTribeUpdate = () => {}}) {
+function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, onDisconnect, onRenamed,
+    onTribeUpdate = () => {}, onTeleportPosition = () => ({error: 'Enter a room first.'})}) {
     const socialPanel = document.getElementById('social-panel');
     const chatOpen = document.getElementById('chat-open');
     const chatWindow = document.getElementById('chat-window');
@@ -14,6 +15,11 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
     const tribeMessage = document.getElementById('tribe-message');
     const tribeButton = document.getElementById('chat-tribe');
     tribeButton.hidden = !currentRoom;
+    const teleportButton = document.getElementById('chat-teleport');
+    const teleportPanel = document.getElementById('teleport-panel');
+    const teleportMessage = document.getElementById('teleport-message');
+    teleportButton.hidden = !currentRoom;
+    const incomingTeleports = new Map();
     const privatePanel = document.getElementById('private-panel');
     const privateLog = document.getElementById('private-log');
     const privateInput = document.getElementById('private-input');
@@ -64,7 +70,7 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
         privatePanel.hidden = true;
     }
     function selectSocialTab(selected) {
-        for (const id of ['chat-normal', 'chat-friends', 'chat-tribe']) {
+        for (const id of ['chat-normal', 'chat-friends', 'chat-tribe', 'chat-teleport']) {
             document.getElementById(id).setAttribute('aria-pressed', String(id === selected));
         }
     }
@@ -75,6 +81,7 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
         chatForm.hidden = false;
         friendsPanel.hidden = true;
         tribePanel.hidden = true;
+        teleportPanel.hidden = true;
         chatInput.focus();
     }
     function closeChat() {
@@ -85,6 +92,7 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
         chatForm.hidden = true;
         friendsPanel.hidden = true;
         tribePanel.hidden = true;
+        teleportPanel.hidden = true;
         chatLog.hidden = false;
     }
     chatOpen.addEventListener('click', openChat);
@@ -96,6 +104,7 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
         chatForm.hidden = true;
         friendsPanel.hidden = false;
         tribePanel.hidden = true;
+        teleportPanel.hidden = true;
         refreshFriends();
         document.getElementById('friend-username').focus();
     });
@@ -106,7 +115,19 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
         chatForm.hidden = true;
         friendsPanel.hidden = true;
         tribePanel.hidden = false;
+        teleportPanel.hidden = true;
         refreshTribe();
+    });
+    teleportButton.addEventListener('click', () => {
+        closePrivate();
+        selectSocialTab('chat-teleport');
+        chatLog.hidden = true;
+        chatForm.hidden = true;
+        friendsPanel.hidden = true;
+        tribePanel.hidden = true;
+        teleportPanel.hidden = false;
+        refreshTeleportPoints();
+        renderTeleportRequests();
     });
     chatForm.addEventListener('submit', event => {
         event.preventDefault();
@@ -131,13 +152,18 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
         socialPanel.hidden = !canOpen();
         if (!friendsPanel.hidden) refreshFriends();
         if (currentRoom) refreshTribe();
+        if (currentRoom && !teleportPanel.hidden) refreshTeleportPoints();
         if (privateTarget) openPrivateChat(privateTarget);
     });
     socket.on('disconnect', () => {
         tribeRequest++;
+        teleportPointsRequest++;
         chatLog.replaceChildren();
         addChatLine('Disconnected from server.');
         if (!friendsPanel.hidden) friendsMessage.textContent = 'Disconnected from server.';
+        incomingTeleports.clear();
+        renderTeleportRequests();
+        teleportMessage.textContent = 'Disconnected from server.';
         onDisconnect();
     });
     socket.on('accountRenamed', ({username}) => {
@@ -183,6 +209,18 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
                         button.addEventListener('click', () => friendAction('request', {username: player.id}));
                         row.appendChild(button);
                     }
+                    for (const [label, direction] of [['TP TO', 'to-player'], ['BRING', 'bring']]) {
+                        const button = document.createElement('button');
+                        button.type = 'button';
+                        button.textContent = label;
+                        button.addEventListener('click', () => {
+                            socket.timeout(5000).emit('teleportRequest', {id: player.id, direction}, (error, result) => {
+                                friendsMessage.textContent = error ? 'Teleport request timed out.' :
+                                    result?.ok ? 'Teleport request sent.' : result?.error || 'Teleport request failed.';
+                            });
+                        });
+                        row.appendChild(button);
+                    }
                     roomPlayers.appendChild(row);
                 }
             }
@@ -222,6 +260,97 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
         });
     }
     socket.on('friendsChanged', () => { if (!friendsPanel.hidden) refreshFriends(); });
+    function renderTeleportRequests() {
+        const container = document.getElementById('teleport-requests');
+        container.replaceChildren();
+        teleportButton.textContent = incomingTeleports.size ? `TP (${incomingTeleports.size})` : 'TP';
+        for (const request of incomingTeleports.values()) {
+            const row = document.createElement('div');
+            row.className = 'friend-row';
+            const label = document.createElement('span');
+            label.textContent = request.direction === 'to-player'
+                ? `${request.username} wants to teleport to you.`
+                : `${request.username} invites you to teleport to them.`;
+            row.appendChild(label);
+            for (const [text, accept] of [['ACCEPT', true], ['DECLINE', false]]) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.textContent = text;
+                button.addEventListener('click', () => {
+                    if (!socket.connected) { teleportMessage.textContent = 'Disconnected from server.'; return; }
+                    row.querySelectorAll('button').forEach(item => { item.disabled = true; });
+                    socket.timeout(5000).emit('teleportRespond', {id: request.id, accept}, (error, result) => {
+                        incomingTeleports.delete(request.id);
+                        renderTeleportRequests();
+                        teleportMessage.textContent = error ? 'Response timed out.' :
+                            result?.ok ? (accept ? 'Teleport accepted.' : 'Teleport declined.') : result?.error || 'Response failed.';
+                    });
+                });
+                row.appendChild(button);
+            }
+            container.appendChild(row);
+        }
+    }
+    socket.on('teleportIncoming', request => {
+        incomingTeleports.set(request.id, request);
+        renderTeleportRequests();
+        addChatLine(`${request.username} sent a teleport request. Open CHAT → TP to respond.`);
+    });
+    socket.on('teleportClosed', ({id, message}) => {
+        incomingTeleports.delete(id);
+        renderTeleportRequests();
+        addChatLine(message);
+    });
+    socket.on('teleportNotice', ({message}) => {
+        teleportMessage.textContent = message;
+        addChatLine(message);
+    });
+    socket.on('teleportExecute', (payload, acknowledge) => {
+        if (typeof acknowledge !== 'function') return;
+        acknowledge(onTeleportPosition(payload?.position, payload?.nearPlayer === true));
+    });
+    let teleportPointsRequest = 0;
+    function teleportPointAction(payload) {
+        if (!socket.connected) { teleportMessage.textContent = 'Disconnected from server.'; return; }
+        const generation = socialGeneration;
+        const request = ++teleportPointsRequest;
+        socket.timeout(5000).emit('teleportPoints', payload, (error, result) => {
+            if (generation !== socialGeneration || request !== teleportPointsRequest) return;
+            if (error || !result?.ok) {
+                teleportMessage.textContent = error ? 'Point request timed out. Refresh the list to check its state.' : result?.error || 'Point request failed.';
+                return;
+            }
+            if (payload.action === 'use') {
+                const outcome = onTeleportPosition(result.position, false);
+                teleportMessage.textContent = outcome.ok ? 'Teleported.' : outcome.error;
+                return;
+            }
+            if (payload.action === 'save') document.getElementById('teleport-point-name').value = '';
+            teleportMessage.textContent = payload.action === 'list' ? '' : 'Saved.';
+            const points = document.getElementById('teleport-points');
+            points.replaceChildren();
+            for (const point of result.points) {
+                const row = document.createElement('div');
+                row.className = 'friend-row';
+                const label = document.createElement('span');
+                label.textContent = point.name;
+                row.appendChild(label);
+                for (const [text, action] of [['GO', 'use'], ['DELETE', 'delete']]) {
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.textContent = text;
+                    button.addEventListener('click', () => teleportPointAction({action, id: point.id}));
+                    row.appendChild(button);
+                }
+                points.appendChild(row);
+            }
+        });
+    }
+    function refreshTeleportPoints() { teleportPointAction({action: 'list'}); }
+    document.getElementById('teleport-point-form').addEventListener('submit', event => {
+        event.preventDefault();
+        teleportPointAction({action: 'save', name: document.getElementById('teleport-point-name').value});
+    });
     let tribeBusy = false;
     async function tribeRequestJson(body) {
         const response = await fetch('/api/tribe', {
@@ -572,6 +701,11 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
         tribeMessage.textContent = '';
         document.getElementById('tribe-details').replaceChildren();
         document.getElementById('tribe-invitations').replaceChildren();
+        incomingTeleports.clear();
+        teleportPointsRequest++;
+        renderTeleportRequests();
+        document.getElementById('teleport-points').replaceChildren();
+        teleportMessage.textContent = '';
         socialPanel.hidden = true;
     }
     return {openChat, closeChat, isOpen: () => !chatWindow.hidden, reset};

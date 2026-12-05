@@ -110,6 +110,7 @@
             <button id="chat-normal" type="button">GENERAL</button>
             <button id="chat-friends" type="button">FRIENDS</button>
             <button id="chat-tribe" type="button" hidden>TRIBE</button>
+            <button id="chat-teleport" type="button" hidden>TP</button>
             <button id="chat-close" type="button" aria-label="Close chat">X</button>
         </div>
         <form id="chat-form" hidden>
@@ -143,6 +144,15 @@
             <div id="tribe-details"></div>
             <div id="tribe-invitations"></div>
             <div id="tribe-message" role="status"></div>
+        </section>
+        <section id="teleport-panel" aria-label="Teleport" hidden>
+            <div id="teleport-requests"></div>
+            <form id="teleport-point-form">
+                <input id="teleport-point-name" aria-label="Teleport point name" maxlength="24" autocomplete="off" placeholder="Point name" required>
+                <button type="submit">SAVE POINT</button>
+            </form>
+            <div id="teleport-points"></div>
+            <div id="teleport-message" role="status"></div>
         </section>
         </div>
     </section>
