@@ -7,7 +7,7 @@ const THREE = require('three');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
 const aimStart = source.indexOf('        function findAimedBlock()');
-const aimEnd = source.indexOf('        let furnaceBreakPending = false;', aimStart);
+const aimEnd = source.indexOf('        function minedItemType(', aimStart);
 const localAimStart = source.indexOf('        function updateLocalAvatarAim(target)');
 const localAimEnd = source.indexOf('        const viewDirection', localAimStart);
 const start = source.indexOf('        function updateThirdPersonFollow(dt)');
@@ -51,8 +51,20 @@ test('new ores require the correct pickaxe and drop the intended item', () => {
   assert.equal(context.minedItemType('iron_ore', undefined), 'iron_ore');
 });
 
+test('protector crafting requires eight stone around one diamond', () => {
+  const start = source.indexOf('        const craftingGrid =');
+  const end = source.indexOf('        let activePalettePage', start);
+  assert.ok(start !== -1 && end !== -1);
+  const context = vm.createContext({PixameEquipment: {recipes: []}, treeSpecies: []});
+  const recipe = vm.runInContext(`${source.slice(start, end)}\ncraftingRecipes.find(recipe => recipe.id === 'protector')`, context);
+  assert.deepEqual(Array.from(recipe.pattern), ['stone', 'stone', 'stone', 'stone', 'diamond', 'stone', 'stone', 'stone', 'stone']);
+  assert.deepEqual(JSON.parse(JSON.stringify(recipe.ingredients)), {stone: 8, diamond: 1});
+  assert.equal(recipe.output.type, 'protector');
+  assert.equal(recipe.output.count, 1);
+});
+
 test('mining a diamond vein respects tool and inventory capacity', () => {
-  const start = source.indexOf('        let furnaceBreakPending = false;');
+  const start = source.indexOf('        function minedItemType(');
   const end = source.indexOf("        renderer.domElement.addEventListener('contextmenu'", start);
   assert.ok(start !== -1 && end !== -1);
   const drops = [], edits = [];
@@ -61,8 +73,13 @@ test('mining a diamond vein respects tool and inventory capacity', () => {
     worldBottomY: -32, placedBlocks: new Map(), placedColumns: new Map(), removedBlocks: new Set(),
     blockKey: (x, y, z) => `${x},${y},${z}`, canStoreItem: () => context.hasSpace,
     hasSpace: true, storeItem: item => drops.push(item), updateHotbar() {}, showItemNotification() {},
-    rebuildTerrainAroundEdit() {}, currentWorldEdit: (x, y, z) => ({x, y, z}),
-    socket: {emit: (...args) => edits.push(args)}
+    blockEditPending: false, blockEditUncertain: false, furnacePending: false, furnaceSaveUncertain: false,
+    roomMessage: {}, window: {alert() {}},
+    applyWorldEdit: edit => context.removedBlocks.add(`${edit.x},${edit.y},${edit.z}`),
+    currentWorldEdit: (x, y, z) => ({x, y, z}),
+    socket: {connected: true, timeout: () => ({emit: (event, edit, callback) => {
+      edits.push(edit); callback(null, {ok: true, edit});
+    }})}
   });
   vm.runInContext(source.slice(start, end), context);
   const ore = x => ({type: 'diamond_ore', x, y: -20, z: 0});
@@ -161,6 +178,35 @@ test('Safari gesture suppression is limited to active gameplay surfaces', () => 
   let prevented = false;
   context.suppressGameplayZoom({target: canvas, preventDefault() { prevented = true; }});
   assert.equal(prevented, false);
+});
+
+test('Enter opens chat and refocuses it without intercepting text entry', () => {
+  const start = source.indexOf("        window.addEventListener('keydown', e => {");
+  const end = source.indexOf("        window.addEventListener('keyup'", start);
+  assert.ok(start !== -1 && end !== -1);
+  const body = {}, input = {};
+  let handler, opened = false, calls = 0;
+  const context = vm.createContext({
+    window: {addEventListener: (name, callback) => { handler = callback; }},
+    document: {body, getElementById: () => ({hidden: true})},
+    renderer: {domElement: {}}, roomSwitching: false,
+    social: {isOpen: () => opened, openChat: () => { opened = true; calls++; }},
+    isTextInputTarget: target => target === input,
+    settingsScreen: {hidden: true}, playerInventoryOpen: false, workbenchOpen: false,
+    furnaceOpen: false, blockPalette: {hidden: true}
+  });
+  vm.runInContext(source.slice(start, end), context);
+  const press = target => {
+    let prevented = false;
+    handler({code: 'Enter', key: 'Enter', target, preventDefault() { prevented = true; }});
+    return prevented;
+  };
+  assert.equal(press(body), true);
+  assert.equal(calls, 1);
+  assert.equal(press(input), false);
+  assert.equal(calls, 1);
+  assert.equal(press(body), true);
+  assert.equal(calls, 2);
 });
 
 test('floating joystick scales movement with displacement and resets on release', () => {
@@ -280,7 +326,7 @@ test('first-person hand cadence remains independent of faster third-person legs'
 });
 
 test('placing a block triggers first-person placement motion only on success', () => {
-  const start = source.indexOf('        let furnaceBreakPending = false;');
+  const start = source.indexOf('        function minedItemType(');
   const end = source.indexOf("        renderer.domElement.addEventListener('contextmenu'", start);
   assert.ok(start !== -1 && end !== -1);
   const actions = [], emitted = [];
@@ -291,10 +337,15 @@ test('placing a block triggers first-person placement motion only on success', (
     blockKey: (x, y, z) => `${x},${y},${z}`, terrainColumnKey: (x, z) => `${x},${z}`,
     findAimedBlock: () => null, isSolidBlockAt: () => false,
     createPlayerBox: () => new THREE.Box3(), camera: {position: new THREE.Vector3()},
-    boxesOverlapStrict: () => false, isPlayerAdmin: false,
+    boxesOverlapStrict: () => false, creativeActive: false,
     startHeldItemSwing: action => actions.push(action),
-    updateHotbar() {}, rebuildTerrainAroundEdit() {},
-    currentWorldEdit: (x, y, z) => ({x, y, z}), socket: {emit: (...args) => emitted.push(args)}
+    blockEditPending: false, blockEditUncertain: false, furnacePending: false, furnaceSaveUncertain: false,
+    roomMessage: {}, window: {alert() {}}, applyWorldEdit() {},
+    updateHotbar() {},
+    currentWorldEdit: (x, y, z) => ({x, y, z}),
+    socket: {connected: true, timeout: () => ({emit: (event, edit, callback) => {
+      emitted.push(edit); callback(null, {ok: true, edit});
+    }})}
   });
   vm.runInContext(source.slice(start, end), context);
   const target = {type: 'grass', x: 0, y: 1, z: 0, normal: {x: 1, y: 0, z: 0}};
@@ -305,6 +356,39 @@ test('placing a block triggers first-person placement motion only on success', (
   context.hotbarItems[0] = null;
   context.performBlockAction(2, target);
   assert.deepEqual(actions, ['place']);
+});
+
+test('block placement waits for confirmation and does not consume items on rejection', () => {
+  const start = source.indexOf('        function minedItemType(');
+  const end = source.indexOf("        renderer.domElement.addEventListener('contextmenu'", start);
+  let acknowledge;
+  const selected = {type: 'stone', count: 2};
+  const applied = [];
+  const context = vm.createContext({
+    THREE, hotbarItems: [selected], selectedHotbarIndex: 0, placeableBlockTypes: new Set(['stone']),
+    placedBlocks: new Map(), removedBlocks: new Set(), creativeActive: false,
+    blockEditPending: false, blockEditUncertain: false, furnacePending: false, furnaceSaveUncertain: false,
+    blockKey: (x, y, z) => `${x},${y},${z}`, isSolidBlockAt: () => false,
+    createPlayerBox: () => new THREE.Box3(), camera: {position: new THREE.Vector3()},
+    boxesOverlapStrict: () => false, startHeldItemSwing() {}, updateHotbar() {},
+    currentWorldEdit: () => ({removed: false, placedType: null}),
+    applyWorldEdit: edit => applied.push(edit), roomMessage: {}, window: {alert() {}},
+    socket: {connected: true, timeout: () => ({emit: (event, edit, callback) => { acknowledge = callback; }})}
+  });
+  vm.runInContext(source.slice(start, end), context);
+  const target = {type: 'grass', x: 0, y: 1, z: 0, normal: {x: 1, y: 0, z: 0}};
+  context.performBlockAction(2, target);
+  assert.equal(selected.count, 2);
+  assert.equal(applied.length, 0);
+  acknowledge(null, {error: 'This chunk is protected.'});
+  assert.equal(selected.count, 2);
+  assert.equal(applied.length, 0);
+  assert.match(context.roomMessage.textContent, /protected/);
+  context.performBlockAction(2, target);
+  acknowledge(new Error('timeout'));
+  assert.equal(selected.count, 2);
+  assert.equal(context.blockEditUncertain, true);
+  assert.match(context.roomMessage.textContent, /Reload/);
 });
 
 test('sprint braking travels half a block with smooth, frame-independent deceleration', () => {
@@ -353,12 +437,61 @@ test('player collision box blocks trees while fitting through a one-block passag
   assert.ok(Math.abs(context.createBodyProbe(centered).max.x - 0.98) < 1e-10);
 });
 
+test('falling lands on blocks under any part of the player footprint', () => {
+  const start = source.indexOf('        function worldGroundEyeY(');
+  const end = source.indexOf('        function isSolidBlockAt(', start);
+  assert.ok(start !== -1 && end !== -1);
+  const solid = new Set(['0,0,0', '1,0,0', '1,1,0']);
+  const context = vm.createContext({
+    THREE, playerRadius: 0.48, playerEyeHeight: 1.8, playerBodyHeight: 1.9,
+    playerStandOffset: 0, worldBottomY: -32,
+    isSolidBlockAt: (x, y, z) => solid.has(`${x},${y},${z}`)
+  });
+  vm.runInContext(source.slice(start, end), context);
+  const position = new THREE.Vector3(0.75, 5.8, 0.5);
+  let velocity = 0;
+  for (let i = 0; i < 100; i++) {
+    const ground = context.worldGroundEyeY(position.x, position.z, position.y - 1.8);
+    velocity -= 20 * 0.05;
+    const nextY = position.y + velocity * 0.05;
+    if (nextY <= ground) {
+      position.y = ground;
+      break;
+    }
+    position.y = nextY;
+  }
+  assert.equal(position.y, 3.8);
+  assert.equal(context.playerOverlappingBlocks(position).length, 0);
+  assert.equal(context.worldGroundEyeY(0.52, 0.5, 4), 2.8);
+  assert.equal(context.worldGroundEyeY(0.521, 0.5, 4), 3.8);
+  assert.equal(context.worldGroundEyeY(5, 5, 4), -Infinity);
+});
+
+test('a saved player embedded at a block edge is moved to a clear position', () => {
+  const start = source.indexOf('        function worldGroundEyeY(');
+  const end = source.indexOf('        function isSolidBlockAt(', start);
+  assert.ok(start !== -1 && end !== -1);
+  const solid = new Set(['0,0,0', '1,0,0', '1,1,0']);
+  const context = vm.createContext({
+    THREE, playerRadius: 0.48, playerEyeHeight: 1.8, playerBodyHeight: 1.9,
+    playerStandOffset: 0, worldBottomY: -32,
+    isSolidBlockAt: (x, y, z) => solid.has(`${x},${y},${z}`)
+  });
+  vm.runInContext(source.slice(start, end), context);
+  const position = new THREE.Vector3(0.75, 2.8, 0.5);
+  assert.ok(context.playerOverlappingBlocks(position).length);
+  assert.equal(context.recoverEmbeddedPlayer(position), true);
+  assert.equal(context.playerOverlappingBlocks(position).length, 0);
+  assert.ok(position.distanceTo(new THREE.Vector3(0.75, 2.8, 0.5)) <= 1);
+  assert.equal(context.worldGroundEyeY(position.x, position.z, position.y - 1.8), position.y);
+});
+
 test('remote players receive movement and selected mining hand', () => {
   const start = source.indexOf('        function updateRemotePlayer(');
   const end = source.indexOf("        socket.on('state'", start);
   assert.ok(start !== -1 && end !== -1);
   const context = vm.createContext({
-    THREE, standingPlayerEyeHeight: 1.8, crouchedPlayerEyeHeight: 1.5, avatarFactory: {setFacingYaw() {}}
+    THREE, standingPlayerEyeHeight: 1.8, crouchedPlayerEyeHeight: 1.5, avatarFactory: {setFacingYaw() {}, setEquipment() {}}
   });
   vm.runInContext(source.slice(start, end), context);
   const remote = {avatar: {root: new THREE.Group()}, lastPosition: new THREE.Vector3(), username: 'Player'};

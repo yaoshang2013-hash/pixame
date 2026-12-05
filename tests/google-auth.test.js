@@ -91,6 +91,30 @@ test('room join asks for a password only when required and clears it when switch
   assert.match(destinations[0], /room=lobby1/);
 });
 
+test('tribe invitations notify players and update the chat badge without duplicates', () => {
+  const source = fs.readFileSync(path.join(root, 'social.js'), 'utf8');
+  const start = source.indexOf('    function updateTribe(data)');
+  const end = source.indexOf('    function renderTribe(data)', start);
+  assert.ok(start !== -1 && end !== -1);
+  const chat = {}, tribeButton = {}, notices = [];
+  const context = vm.createContext({
+    knownTribeInvites: new Set(), tribeButton,
+    document: {getElementById: () => chat},
+    addChatLine: notice => notices.push(notice), renderTribe() {},
+    onTribeUpdate() {}, knownAnnouncement: null
+  });
+  vm.runInContext(source.slice(start, end), context);
+  context.updateTribe({invites: [{id: 'first'}]});
+  assert.equal(chat.textContent, 'CHAT [T] (1)');
+  assert.equal(tribeButton.textContent, 'TRIBE (1)');
+  assert.equal(notices.length, 1);
+  context.updateTribe({invites: [{id: 'first'}]});
+  assert.equal(notices.length, 1);
+  context.updateTribe({invites: []});
+  assert.equal(chat.textContent, 'CHAT [T]');
+  assert.equal(tribeButton.textContent, 'TRIBE');
+});
+
 async function unusedPort() {
   const socket = net.createServer();
   socket.listen(0, '127.0.0.1');
@@ -126,6 +150,110 @@ async function stopServer(child) {
   await exited;
 }
 
+test('the local chat backup is not served by the game server', {timeout: 30000}, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-chat-privacy-test-'));
+  const port = await unusedPort();
+  const server = await startServer(directory, port);
+  t.after(async () => {
+    await stopServer(server);
+    fs.rmSync(directory, {recursive: true, force: true});
+  });
+  for (const pathname of ['/chat.json', '/CHAT.JSON', '/%63hat.json']) {
+    const response = await fetch(`http://127.0.0.1:${port}${pathname}`);
+    assert.equal(response.status, 404);
+  }
+});
+
+test('local inventory drops retired items and preserves regular stacks', () => {
+  const source = fs.readFileSync(path.join(root, 'game.js'), 'utf8');
+  const start = source.indexOf('        function readSavedSlots(');
+  const end = source.indexOf('        try {', start);
+  assert.ok(start !== -1 && end !== -1);
+  const context = vm.createContext({itemDefinitions: {wood: {label: 'Wood'}}});
+  vm.runInContext(source.slice(start, end), context);
+  const slots = [{type: 'spark:furniture/chair/black', count: 2}, {type: 'wood', count: 3}];
+  assert.deepEqual(JSON.parse(JSON.stringify(context.readSavedSlots(slots, 2))), [null, slots[1]]);
+});
+
+test('retired Spark data is removed from old rooms without losing other saved data', {timeout: 30000}, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-retired-block-test-'));
+  const roomDirectory = path.join(directory, 'rooms', 'lobby1');
+  fs.mkdirSync(roomDirectory, {recursive: true});
+  const world = [
+    {x: 1, y: 2, z: 3, removed: true, placedType: 'spark:furniture/chair/black'},
+    {x: 2, y: 2, z: 3, removed: false, placedType: 'spark:nature/flower'},
+    {x: 3, y: 2, z: 3, removed: false, placedType: 'stone'}
+  ];
+  const profile = {
+    hotbarItems: [{type: 'spark:furniture/chair/black', count: 2}, {type: 'wood', count: 3}, ...Array(6).fill(null)],
+    backpackItems: [{type: 'spark:nature/flower', count: 1}, ...Array(26).fill(null)],
+    selectedHotbarIndex: 1, position: {x: 1, y: 5, z: 3}
+  };
+  const state = {profiles: {player: profile}, furnaces: {'3,2,3': {input: null, fuel: null, output: null, endAt: null}},
+    revisions: {player: 4}, extra: 'preserved'};
+  for (const dir of [directory, roomDirectory]) {
+    fs.writeFileSync(path.join(dir, 'world.json'), JSON.stringify(world));
+    fs.writeFileSync(path.join(dir, 'furnace-state.json'), JSON.stringify(state));
+  }
+  const port = await unusedPort();
+  let server = await startServer(directory, port);
+  t.after(async () => {
+    await stopServer(server);
+    fs.rmSync(directory, {recursive: true, force: true});
+  });
+  const base = `http://127.0.0.1:${port}`;
+  const guest = await fetch(`${base}/api/auth/guest`, {method: 'POST', headers: {'X-Pixame-Room': 'lobby1'}});
+  assert.equal(guest.status, 200);
+  const {token} = await guest.json();
+  const socket = io(base, {autoConnect: false, reconnection: false, transports: ['websocket'],
+    query: {room: 'lobby1'}, auth: {token}, timeout: 3000});
+  t.after(() => socket.disconnect());
+  const worldEdits = once(socket, 'worldEdits');
+  socket.connect();
+  const [delivered] = await worldEdits;
+  assert.deepEqual(delivered, [{...world[0], placedType: null}, {...world[1], placedType: null}, world[2]]);
+  socket.disconnect();
+  for (const dir of [directory, roomDirectory]) {
+    const savedWorld = JSON.parse(fs.readFileSync(path.join(dir, 'world.json'), 'utf8'));
+    assert.deepEqual(savedWorld, [{...world[0], placedType: null}, {...world[1], placedType: null}, world[2]]);
+    const savedState = JSON.parse(fs.readFileSync(path.join(dir, 'furnace-state.json'), 'utf8'));
+    assert.equal(savedState.profiles.player.hotbarItems[0], null);
+    assert.deepEqual(savedState.profiles.player.hotbarItems[1], {type: 'wood', count: 3});
+    assert.equal(savedState.profiles.player.backpackItems[0], null);
+    assert.deepEqual(savedState.furnaces, state.furnaces);
+    assert.deepEqual(savedState.revisions, state.revisions);
+    assert.equal(savedState.extra, 'preserved');
+    assert.deepEqual(savedState.profiles.player.position, profile.position);
+  }
+  assert.equal((await fetch(`${base}/api/spark-blocks`)).status, 404);
+  assert.equal((await fetch(`${base}/api/spark-block-models`)).status, 404);
+  await stopServer(server);
+  server = await startServer(directory, port);
+  assert.equal((await fetch(`${base}/api/auth/guest`, {method: 'POST', headers: {'X-Pixame-Room': 'lobby1'}})).status, 200);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(roomDirectory, 'world.json'), 'utf8')),
+    [{...world[0], placedType: null}, {...world[1], placedType: null}, world[2]]);
+});
+
+test('failed retired block migration refuses to load without overwriting the old room', {timeout: 30000}, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-retired-block-failure-'));
+  const roomDirectory = path.join(directory, 'rooms', 'lobby1');
+  fs.mkdirSync(roomDirectory, {recursive: true});
+  const worldPath = path.join(roomDirectory, 'world.json');
+  const world = [{x: 1, y: 2, z: 3, removed: true, placedType: 'spark:furniture/chair/black'}];
+  fs.writeFileSync(worldPath, JSON.stringify(world));
+  const port = await unusedPort();
+  const server = await startServer(directory, port, {PIXAME_TEST_FAIL_WORLD: '1'});
+  t.after(async () => {
+    await stopServer(server);
+    fs.rmSync(directory, {recursive: true, force: true});
+  });
+  const response = await fetch(`http://127.0.0.1:${port}/api/auth/guest`, {
+    method: 'POST', headers: {'X-Pixame-Room': 'lobby1'}
+  });
+  assert.equal(response.status, 500);
+  assert.deepEqual(JSON.parse(fs.readFileSync(worldPath, 'utf8')), world);
+});
+
 test('tribes are room-scoped, leader-managed and survive restart', {timeout: 30000}, async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-tribe-test-'));
   const port = await unusedPort();
@@ -147,13 +275,24 @@ test('tribes are room-scoped, leader-managed and survive restart', {timeout: 300
   };
   let alice = await sign('signup', 'TribeAlice');
   let bob = await sign('signup', 'TribeBob');
+  const bobMenu = io(base, {autoConnect: false, reconnection: false, transports: ['websocket'], query: {scope: 'menu'}, auth: {token: bob}, timeout: 3000});
+  const aliceMenu = io(base, {autoConnect: false, reconnection: false, transports: ['websocket'], query: {scope: 'menu'}, auth: {token: alice}, timeout: 3000});
+  t.after(() => { bobMenu.disconnect(); aliceMenu.disconnect(); });
+  bobMenu.connect();
+  aliceMenu.connect();
+  await Promise.all([once(bobMenu, 'connect'), once(aliceMenu, 'connect')]);
+  const unexpectedInvites = [];
+  aliceMenu.on('tribeInvitation', invite => unexpectedInvites.push(invite));
   const post = (token, body, room) => request('/api/tribe', body, token, room);
   assert.equal((await request('/api/tribe')).status, 401);
   assert.equal((await post(alice, {action: 'create', name: 'Builders'})).status, 200);
   assert.equal((await post(alice, {action: 'create', name: 'Other'})).status, 409);
   assert.equal((await post(bob, {action: 'create', name: 'builders'})).status, 409);
   assert.equal((await post(bob, {action: 'disband'})).status, 403);
+  const inviteNotice = once(bobMenu, 'tribeInvitation');
   assert.equal((await post(alice, {action: 'invite', username: 'TribeBob'})).status, 200);
+  assert.deepEqual((await inviteNotice)[0], {room: 'lobby1', name: 'Builders', leader: 'TribeAlice'});
+  assert.deepEqual(unexpectedInvites, []);
   await stopServer(server);
   server = await startServer(directory, port);
   alice = await sign('login', 'TribeAlice');
@@ -184,6 +323,100 @@ test('tribes are room-scoped, leader-managed and survive restart', {timeout: 300
   assert.equal((await (await request('/api/tribe', null, bob, 'lobby2')).json()).tribe.name, 'Separate');
 });
 
+test('room and tribe roles, creative mode and protected chunks persist and enforce permissions', {timeout: 30000}, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-permissions-test-'));
+  const port = await unusedPort();
+  let server = await startServer(directory, port);
+  const sockets = [];
+  t.after(async () => {
+    for (const socket of sockets) socket.disconnect();
+    await stopServer(server);
+    fs.rmSync(directory, {recursive: true, force: true});
+  });
+  const base = `http://127.0.0.1:${port}`;
+  const request = (url, body, token, room = '321') => fetch(base + url, {
+    method: body ? 'POST' : 'GET',
+    headers: {'Content-Type': 'application/json', 'X-Pixame-Room': room, ...(token ? {Authorization: `Bearer ${token}`} : {})},
+    ...(body ? {body: JSON.stringify(body)} : {})
+  });
+  const sign = async (endpoint, username) => {
+    const response = await request(`/api/auth/${endpoint}`, {username, password: 'password123'}, null, 'lobby1');
+    assert.equal(response.status, endpoint === 'signup' ? 201 : 200);
+    return (await response.json()).token;
+  };
+  let owner = await sign('signup', 'RoleOwner');
+  let deputy = await sign('signup', 'RoleDeputy');
+  let member = await sign('signup', 'RoleMember');
+  assert.equal((await request('/api/rooms/join', {id: '321'}, owner, 'lobby1')).status, 200);
+  const manage = (token, body) => request('/api/rooms/management', body, token);
+  assert.equal((await manage(owner, {action: 'role', username: 'RoleDeputy', role: 'co-owner'})).status, 200);
+  assert.equal((await manage(deputy, {action: 'role', username: 'RoleOwner', role: 'member'})).status, 403);
+  assert.equal((await manage(deputy, {action: 'role', username: 'RoleMember', role: 'admin'})).status, 200);
+  assert.equal((await manage(member, {action: 'mode', username: 'RoleMember', creative: true})).status, 403);
+  assert.equal((await manage(deputy, {action: 'mode', username: 'RoleMember', creative: true})).status, 200);
+  assert.equal((await (await request('/api/rooms/current?id=321', null, member)).json()).creative, true);
+  assert.equal((await request('/api/admin/status', null, member)).status, 403);
+  const tribe = (token, body) => request('/api/tribe', body, token);
+  assert.equal((await tribe(owner, {action: 'create', name: 'Guardians'})).status, 200);
+  assert.equal((await tribe(owner, {action: 'invite', username: 'RoleDeputy'})).status, 200);
+  let view = await (await tribe(deputy, null)).json();
+  const tribeId = view.invites[0].id;
+  assert.equal((await tribe(deputy, {action: 'accept', tribeId})).status, 200);
+  view = await (await tribe(owner, null)).json();
+  const deputyId = view.tribe.members.find(item => item.username === 'RoleDeputy').id;
+  assert.equal((await tribe(owner, {action: 'role', id: deputyId, role: 'co-owner'})).status, 200);
+  assert.equal((await tribe(deputy, {action: 'announce', text: 'Build safely'})).status, 200);
+  assert.equal((await (await tribe(owner, null)).json()).tribe.announcement, 'Build safely');
+  assert.equal((await tribe(deputy, {action: 'invite', username: 'RoleMember'})).status, 200);
+  assert.equal((await tribe(member, {action: 'accept', tribeId})).status, 200);
+  view = await (await tribe(owner, null)).json();
+  const memberId = view.tribe.members.find(item => item.username === 'RoleMember').id;
+  assert.equal((await tribe(deputy, {action: 'role', id: memberId, role: 'co-owner'})).status, 403);
+  assert.equal((await tribe(deputy, {action: 'role', id: memberId, role: 'admin'})).status, 200);
+  assert.equal((await tribe(deputy, {action: 'title', id: memberId, title: 'Builder'})).status, 200);
+  assert.equal((await (await tribe(member, null)).json()).tribe.members.find(item => item.id === memberId).title, 'Builder');
+  const connect = async token => {
+    const socket = io(base, {autoConnect: false, reconnection: false, transports: ['websocket'], query: {room: '321'}, auth: {token}, timeout: 3000});
+    sockets.push(socket);
+    socket.connect();
+    await once(socket, 'connect');
+    return socket;
+  };
+  let a = await connect(owner);
+  let b = await connect(deputy);
+  const edit = (socket, x, z, placedType) => socket.timeout(3000).emitWithAck('blockEdit', {x, y: 3, z, removed: false, placedType});
+  assert.deepEqual(await edit(a, -2, -2, 'furnace'), {ok: true});
+  assert.deepEqual(await edit(a, -1, -1, 'protector'), {ok: true});
+  const conflict = await a.timeout(3000).emitWithAck('blockEdit', {
+    x: -2, y: 3, z: -2, removed: false, placedType: null,
+    expected: {removed: false, placedType: null}
+  });
+  assert.match(conflict.error, /changed/);
+  assert.match((await edit(b, -2, -2, null)).error, /protected/);
+  assert.deepEqual(await edit(b, 0, -1, 'stone'), {ok: true});
+  assert.equal((await request('/api/furnace', {x: -2, y: 3, z: -2, action: 'view'}, deputy)).status, 403);
+  assert.equal((await tribe(owner, {action: 'disband'})).status, 409);
+  await stopServer(server);
+  server = await startServer(directory, port);
+  owner = await sign('login', 'RoleOwner');
+  deputy = await sign('login', 'RoleDeputy');
+  member = await sign('login', 'RoleMember');
+  assert.equal((await (await request('/api/rooms/current?id=321', null, member)).json()).creative, true);
+  view = await (await tribe(owner, null)).json();
+  assert.equal(view.tribe.announcement, 'Build safely');
+  assert.equal(view.tribe.members.find(item => item.id === memberId).title, 'Builder');
+  a = await connect(owner);
+  b = await connect(deputy);
+  assert.match((await edit(b, -3, -1, 'stone')).error, /protected/);
+  assert.deepEqual(await edit(a, -1, -1, null), {ok: true});
+  assert.deepEqual(await edit(b, -3, -1, 'stone'), {ok: true});
+  assert.equal((await tribe(deputy, {action: 'remove', id: memberId})).status, 200);
+  assert.equal((await tribe(member, {action: 'create', name: 'OtherTribe'})).status, 200);
+  assert.equal((await tribe(deputy, {action: 'restore', id: memberId})).status, 409);
+  assert.equal((await tribe(member, {action: 'disband'})).status, 200);
+  assert.equal((await tribe(deputy, {action: 'restore', id: memberId})).status, 200);
+});
+
 test('tribe save errors and invalid files do not silently replace data', {timeout: 30000}, async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-tribe-error-test-'));
   const port = await unusedPort();
@@ -212,6 +445,78 @@ test('tribe save errors and invalid files do not silently replace data', {timeou
   token = (await response.json()).token;
   assert.equal((await request('/api/tribe', null, token)).status, 500);
   assert.equal(fs.readFileSync(tribeFile, 'utf8'), '{"version":1,"tribes":"invalid"}');
+});
+
+test('equipment profiles persist and player combat respects armor, reach and respawn', {timeout: 30000}, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-equipment-test-'));
+  const port = await unusedPort();
+  let server = await startServer(directory, port);
+  const sockets = [];
+  t.after(async () => {
+    sockets.forEach(socket => socket.disconnect());
+    await stopServer(server);
+    fs.rmSync(directory, {recursive: true, force: true});
+  });
+  const base = `http://127.0.0.1:${port}`;
+  const post = (url, body, headers = {}) => fetch(base + url, {
+    method: 'POST', headers: {'Content-Type': 'application/json', 'X-Pixame-Room': 'lobby1', ...headers},
+    body: JSON.stringify(body)
+  });
+  const signup = async username => (await (await post('/api/auth/signup', {username, password: 'password123'})).json());
+  const alice = await signup('CombatAlice');
+  const bob = await signup('CombatBob');
+  const makeProfile = () => ({
+    hotbarItems: Array(8).fill(null), backpackItems: Array(27).fill(null),
+    equipment: Array(4).fill(null), selectedHotbarIndex: 0, position: {x: 0, y: 2, z: 0}
+  });
+  const attacker = makeProfile(), victim = makeProfile();
+  attacker.hotbarItems[0] = {type: 'stone_sword', count: 1};
+  victim.equipment[0] = {type: 'iron_helmet', count: 1};
+  victim.backpackItems[0] = {type: 'diamond_boots', count: 1};
+  const authA = {Authorization: `Bearer ${alice.token}`, 'X-Profile-Revision': '0'};
+  const authB = {Authorization: `Bearer ${bob.token}`, 'X-Profile-Revision': '0'};
+  assert.equal((await post('/api/player-profile', attacker, authA)).status, 200);
+  assert.equal((await post('/api/player-profile', victim, authB)).status, 200);
+  const invalid = structuredClone(victim);
+  invalid.equipment[0] = {type: 'diamond_boots', count: 1};
+  assert.equal((await post('/api/player-profile', invalid, {...authB, 'X-Profile-Revision': '1'})).status, 400);
+  const legacy = structuredClone(victim);
+  delete legacy.equipment;
+  assert.equal((await post('/api/player-profile', legacy, {...authB, 'X-Profile-Revision': '1'})).status, 200);
+  async function connect(token) {
+    const socket = io(base, {autoConnect: false, reconnection: false, transports: ['websocket'],
+      query: {room: 'lobby1'}, auth: {token}, timeout: 3000});
+    sockets.push(socket);
+    socket.connect();
+    await once(socket, 'connect');
+    return socket;
+  }
+  const a = await connect(alice.token);
+  const b = await connect(bob.token);
+  a.emit('move', {x: 0, y: 2, z: 0});
+  b.emit('move', {x: 10, y: 2, z: 0});
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.match((await a.timeout(3000).emitWithAck('attackPlayer', b.id)).error, /reach/);
+  b.emit('move', {x: 1, y: 2, z: 0});
+  await new Promise(resolve => setTimeout(resolve, 150));
+  for (let hit = 0; hit < 5; hit++) {
+    const notice = once(b, 'combatHealth');
+    assert.deepEqual(await a.timeout(3000).emitWithAck('attackPlayer', b.id), {ok: true});
+    const [health] = await notice;
+    if (hit === 0) {
+      assert.ok(Math.abs(health.health - 15.4) < 1e-8);
+      assert.match((await a.timeout(3000).emitWithAck('attackPlayer', b.id)).error, /cooling/);
+    }
+    if (hit === 4) assert.deepEqual({health: health.health, dead: health.dead}, {health: 20, dead: true});
+    if (hit < 4) await new Promise(resolve => setTimeout(resolve, 650));
+  }
+  assert.match((await a.timeout(3000).emitWithAck('attackPlayer', b.id)).error, /cooling|protected/);
+  sockets.forEach(socket => socket.disconnect());
+  await stopServer(server);
+  server = await startServer(directory, port);
+  const restored = await (await post('/api/auth/login', {username: 'CombatBob', password: 'password123'})).json();
+  assert.deepEqual(restored.profile.equipment, victim.equipment);
+  assert.deepEqual(restored.profile.backpackItems, victim.backpackItems);
 });
 
 test('new ores, coal fuel and gold smelting survive a room restart', {timeout: 30000}, async t => {
@@ -564,20 +869,20 @@ test('social chat and friendships work across rooms and persist without chat his
   assert.equal((await restarted.timeout(3000).emitWithAck('friendsList')).friends.length, 0);
 });
 
-test('creative palette adds blocks only for an administrator', () => {
+test('creative palette adds blocks only in creative mode', () => {
   const source = fs.readFileSync(path.join(root, 'game.js'), 'utf8');
   const start = source.indexOf('        function addPaletteBlock(');
   const end = source.indexOf('        const adminItemSelect', start);
   assert.ok(start !== -1 && end !== -1);
   const context = vm.createContext({
-    isPlayerAdmin: false, placeableBlockTypes: new Set(['stone']),
+    creativeActive: false, placeableBlockTypes: new Set(['stone']),
     hotbarItems: Array(8).fill(null), selectedHotbarIndex: 0,
     updateHotbar() {}, showItemNotification() {}, setBlockPaletteOpen() {}
   });
   vm.runInContext(source.slice(start, end), context);
   context.addPaletteBlock('stone');
   assert.equal(context.hotbarItems[0], null);
-  context.isPlayerAdmin = true;
+  context.creativeActive = true;
   context.addPaletteBlock('stone');
   assert.equal(context.hotbarItems[0].type, 'stone');
   assert.equal(context.hotbarItems[0].count, 64);

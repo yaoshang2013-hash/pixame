@@ -7,101 +7,14 @@
         const roomSwitchScreen = document.getElementById('room-switching');
         const roomInfo = window.pixameRooms.find(room => room.id === roomId);
         const roomSettings = document.getElementById('room-settings');
-        roomSettings.hidden = !roomInfo?.isOwner;
-        if (roomInfo?.isOwner) document.getElementById('room-visibility').value = roomInfo.private ? 'private' : 'public';
+        roomSettings.hidden = !['owner', 'co-owner'].includes(roomInfo?.role);
+        document.getElementById('room-visibility').value = roomInfo?.private ? 'private' : 'public';
         if (requestedRoom && !Object.hasOwn(roomSeeds, requestedRoom)) roomMessage.textContent = `Room unavailable; using ${roomId}.`;
         let roomSwitching = false;
         let accountInitializing = true;
         window.addEventListener('error', (e) => {
             console.error('Unhandled error:', e.message || e, e.error || e);
         });
-        const bitmapGlyphWidths = new Map();
-        function renderBitmapTextNode(textNode) {
-            const text = textNode.nodeValue;
-            if (!text || !text.trim() || !textNode.parentElement || textNode.parentElement.closest('.bitmap-text, script, style, textarea, input, select, [contenteditable="true"]')) return;
-            const wrapper = document.createElement('span');
-            wrapper.className = 'bitmap-text';
-            const accessibleText = document.createElement('span');
-            accessibleText.className = 'bitmap-text-source';
-            accessibleText.textContent = text;
-            wrapper.appendChild(accessibleText);
-            const visualText = document.createElement('span');
-            visualText.setAttribute('aria-hidden', 'true');
-            for (const part of text.split(/(\s+)/)) {
-                if (!part) continue;
-                if (/^\s+$/.test(part)) {
-                    visualText.appendChild(document.createTextNode(part));
-                    continue;
-                }
-                const word = document.createElement('span');
-                word.className = 'bitmap-word';
-                for (const character of part) {
-                    const code = character.codePointAt(0);
-                    if (code >= 33 && code <= 126) {
-                        const glyph = document.createElement('span');
-                        glyph.className = 'bitmap-glyph';
-                        glyph.style.width = `${(bitmapGlyphWidths.get(code) + 2) / 16}em`;
-                        glyph.style.maskPosition = `${-(code % 16)}em ${-Math.floor(code / 16)}em`;
-                        glyph.style.webkitMaskPosition = `${-(code % 16)}em ${-Math.floor(code / 16)}em`;
-                        word.appendChild(glyph);
-                    } else {
-                        word.appendChild(document.createTextNode(character));
-                    }
-                }
-                visualText.appendChild(word);
-            }
-            wrapper.appendChild(visualText);
-            textNode.replaceWith(wrapper);
-        }
-
-        function renderBitmapText(root) {
-            const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-            const textNodes = [];
-            while (walker.nextNode()) {
-                const textNode = walker.currentNode;
-                const parent = textNode.parentElement;
-                if (!parent || parent.closest('.bitmap-text, script, style, textarea, input, select, [contenteditable="true"]')) continue;
-                textNodes.push(textNode);
-            }
-            textNodes.forEach(renderBitmapTextNode);
-        }
-
-        const bitmapFontImage = new Image();
-        bitmapFontImage.onload = () => {
-            const atlasCanvas = document.createElement('canvas');
-            atlasCanvas.width = bitmapFontImage.naturalWidth;
-            atlasCanvas.height = bitmapFontImage.naturalHeight;
-            if (atlasCanvas.width !== 256 || atlasCanvas.height !== 256) {
-                console.error('Unexpected bitmap font atlas size:', atlasCanvas.width, atlasCanvas.height);
-                return;
-            }
-            const atlasContext = atlasCanvas.getContext('2d', {willReadFrequently: true});
-            atlasContext.drawImage(bitmapFontImage, 0, 0);
-            const pixels = atlasContext.getImageData(0, 0, 256, 256).data;
-            for (let code = 33; code <= 126; code++) {
-                const startX = (code % 16) * 16;
-                const startY = Math.floor(code / 16) * 16;
-                let width = 0;
-                for (let y = 0; y < 16; y++) {
-                    for (let x = 0; x < 16; x++) {
-                        if (pixels[((startY + y) * 256 + startX + x) * 4 + 3] > 0) width = Math.max(width, x + 1);
-                    }
-                }
-                bitmapGlyphWidths.set(code, width);
-            }
-            renderBitmapText(document.body);
-            const bitmapTextObserver = new MutationObserver(records => {
-                for (const record of records) {
-                    record.addedNodes.forEach(node => {
-                        if (node.nodeType === Node.TEXT_NODE) renderBitmapTextNode(node);
-                        else if (node.nodeType === Node.ELEMENT_NODE && !node.classList.contains('bitmap-text')) renderBitmapText(node);
-                    });
-                }
-            });
-            bitmapTextObserver.observe(document.body, {childList: true, subtree: true});
-        };
-        bitmapFontImage.onerror = error => console.error('Failed to load bitmap font font/ascii.png:', error);
-        bitmapFontImage.src = 'font/ascii.png';
         const scene = new THREE.Scene();
         scene.background = new THREE.Color(0x87CEEB);
 
@@ -123,7 +36,7 @@
         const defaultSettings = {
             cameraSensitivity: 1, mobileControlScale: 1, cameraView: 'first', mobileMode: null,
             shoulderSide: 'right', thirdPersonFacing: 'camera', thirdPersonDistance: 4.5,
-            dominantHand: 'right', highRenderRadius: 8, lowRenderRadius: 128, renderScale: 1,
+            dominantHand: 'right', highRenderRadius: 15, lowRenderRadius: 128, renderScale: 1,
             sunRaytrace: false, godrays: false, lightingQuality: 'off'
         };
         const minHighRenderRadius = 3, maxHighRenderRadius = 16;
@@ -220,8 +133,10 @@
                         settingsLoadError = 'Invalid key bindings were reset to defaults.';
                     }
                 }
-                let highRenderRadius = saved.highRenderRadius === undefined ? defaultSettings.highRenderRadius : saved.highRenderRadius;
                 let lowRenderRadius = saved.lowRenderRadius === undefined ? defaultSettings.lowRenderRadius : saved.lowRenderRadius;
+                let highRenderRadius = saved.highRenderRadius === undefined && Number.isInteger(lowRenderRadius) && lowRenderRadius >= minLowRenderRadius && lowRenderRadius <= maxLowRenderRadius
+                    ? Math.min(defaultSettings.highRenderRadius, lowRenderRadius - 1)
+                    : saved.highRenderRadius === undefined ? defaultSettings.highRenderRadius : saved.highRenderRadius;
                 if (!Number.isInteger(highRenderRadius) || highRenderRadius < minHighRenderRadius || highRenderRadius > maxHighRenderRadius ||
                     !Number.isInteger(lowRenderRadius) || lowRenderRadius < minLowRenderRadius || lowRenderRadius > maxLowRenderRadius ||
                     lowRenderRadius <= highRenderRadius) {
@@ -369,7 +284,8 @@
         const relicTileStart = caveTileStart + caveBlockTypes.length;
         const oreTileStart = relicTileStart + 2;
         const extraOreTypes = ['coal_ore', 'gold_ore', 'diamond_ore'];
-        const atlasTileCount = oreTileStart + extraOreTypes.length;
+        const protectorTile = oreTileStart + extraOreTypes.length;
+        const atlasTileCount = protectorTile + 1;
         const atlasW = tile * atlasTileCount, atlasH = tile;
         const atlas = document.createElement('canvas');
         atlas.width = atlasW;
@@ -538,32 +454,28 @@
             context.fillRect(prism + 7, 7, 2, 2);
         }
         drawRelicTextures(actx);
+        function drawProtectorTexture(context) {
+            const x = protectorTile * tile;
+            context.drawImage(context.canvas, tile * 12, 0, tile, tile, x, 0, tile, tile);
+            for (const y of [4, 8]) {
+                for (const offset of [4, 8]) {
+                    context.fillStyle = '#167c9e';
+                    context.fillRect(x + offset + 1, y, 2, 4);
+                    context.fillRect(x + offset, y + 1, 4, 2);
+                    context.fillStyle = '#55dcec';
+                    context.fillRect(x + offset + 1, y + 1, 2, 2);
+                    context.fillStyle = '#c1ffff';
+                    context.fillRect(x + offset + 1, y + 1, 1, 1);
+                }
+            }
+        }
+        drawProtectorTexture(actx);
 
         let blockTexture = new THREE.CanvasTexture(atlas);
         blockTexture.magFilter = THREE.NearestFilter;
         blockTexture.minFilter = THREE.NearestFilter;
         blockTexture.generateMipmaps = false;
         blockTexture.needsUpdate = true;
-        const mediumTile = 4;
-        const mediumAtlas = document.createElement('canvas');
-        mediumAtlas.width = mediumTile * atlasTileCount;
-        mediumAtlas.height = mediumTile;
-        const mediumTexture = new THREE.CanvasTexture(mediumAtlas);
-        mediumTexture.magFilter = THREE.NearestFilter;
-        mediumTexture.minFilter = THREE.NearestFilter;
-        mediumTexture.generateMipmaps = false;
-        function updateMediumAtlas() {
-            const context = mediumAtlas.getContext('2d');
-            context.imageSmoothingEnabled = false;
-            context.clearRect(0, 0, mediumAtlas.width, mediumAtlas.height);
-            for (let index = 0; index < atlasTileCount; index++) {
-                context.drawImage(blockTexture.image, index * tile, 0, tile, tile,
-                    index * mediumTile, 0, mediumTile, mediumTile);
-            }
-            mediumTexture.needsUpdate = true;
-        }
-        updateMediumAtlas();
-
         let grassIconOverlay = null;
         const blockIconTiles = {
             grass: {side: 0, top: 1},
@@ -588,6 +500,7 @@
         });
         blockIconTiles.relic_stone = {side: relicTileStart, top: relicTileStart};
         blockIconTiles.prism_tile = {side: relicTileStart + 1, top: relicTileStart + 1};
+        blockIconTiles.protector = {side: protectorTile, top: protectorTile};
         extraOreTypes.forEach((type, index) => {
             blockIconTiles[type] = {side: oreTileStart + index, top: oreTileStart + index};
         });
@@ -631,10 +544,6 @@
 
         function drawItemIcon(canvas, type) {
             canvas.dataset.itemIcon = type;
-            if (sparkBlockDefinitions.has(type)) {
-                drawSparkBlockIcon(canvas, type);
-                return;
-            }
             if (blockIconTiles[type]) {
                 drawBlockIcon(canvas, type);
                 return;
@@ -658,6 +567,23 @@
             const color = definition.color;
             const dark = new THREE.Color(color).multiplyScalar(0.58).getStyle();
             const light = new THREE.Color(color).lerp(new THREE.Color('#ffffff'), 0.25).getStyle();
+            if (Object.hasOwn(PixameEquipment.definitions, type)) {
+                const pixels = [
+                    ['  ####  ', ' ###### ', '##    ##', '##    ##', '##    ##', '        ', '        ', '        '],
+                    ['##    ##', '########', '########', ' ###### ', ' ###### ', ' ###### ', ' ###### ', '        '],
+                    [' ###### ', ' ###### ', ' ### ## ', ' ##  ## ', ' ##  ## ', ' ##  ## ', ' ##  ## ', '        '],
+                    [' ##  ## ', ' ##  ## ', ' ##  ## ', ' ##  ## ', '###  ###', '###  ###', '        ', '        ']
+                ][definition.slot];
+                ctx.fillStyle = dark;
+                pixels.forEach((row, y) => [...row].forEach((pixel, x) => {
+                    if (pixel === '#') ctx.fillRect(width * x / 8, height * y / 8, width / 8, height / 8);
+                }));
+                ctx.fillStyle = color;
+                pixels.forEach((row, y) => [...row].forEach((pixel, x) => {
+                    if (pixel === '#') ctx.fillRect(width * x / 8, height * y / 8, width / 8 * 0.8, height / 8 * 0.8);
+                }));
+                return;
+            }
             if (type === 'iron_ingot' || type === 'gold_ingot') {
                 ctx.fillStyle = dark;
                 ctx.beginPath();
@@ -746,308 +672,6 @@
                 ctx.fillRect(-width * 0.2, -height * 0.24, width * 0.4, height * 0.07);
             }
             ctx.restore();
-        }
-
-        const sparkBlockDefinitions = new Map();
-        const sparkBlockImages = new Map();
-        const sparkBlockTextures = new Map();
-        const sparkBlockMaterials = new Map();
-        const mediumSparkMaterials = new Map();
-        const sparkModelMaterials = new Map();
-        const sparkBlockModels = new Map();
-        const sparkNamedBlockModels = new Map();
-        const pendingWorldEdits = [];
-        let sparkBlocksReady = false;
-
-        function createSparkBlockTexture(image) {
-            const texture = new THREE.Texture(image);
-            texture.magFilter = THREE.NearestFilter;
-            texture.minFilter = THREE.NearestFilter;
-            texture.generateMipmaps = false;
-            texture.encoding = THREE.sRGBEncoding;
-            texture.needsUpdate = true;
-            return texture;
-        }
-
-        function drawSparkBlockIcon(canvas, type) {
-            const ctx = canvas.getContext('2d');
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
-            ctx.fillStyle = '#172220';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
-            const image = getSparkBlockImage(type);
-            if (!image) return;
-            const padding = Math.max(2, Math.round(Math.min(canvas.width, canvas.height) * 0.06));
-            const scale = Math.min((canvas.width - padding * 2) / image.naturalWidth, (canvas.height - padding * 2) / image.naturalHeight);
-            const drawWidth = image.naturalWidth * scale;
-            const drawHeight = image.naturalHeight * scale;
-            ctx.imageSmoothingEnabled = false;
-            ctx.drawImage(image, (canvas.width - drawWidth) / 2, (canvas.height - drawHeight) / 2, drawWidth, drawHeight);
-        }
-
-        function getSparkBlockImage(type) {
-            const definition = sparkBlockDefinitions.get(type);
-            if (!definition) return null;
-            let image = sparkBlockImages.get(type);
-            if (!image) {
-                image = new Image();
-                sparkBlockImages.set(type, image);
-                image.onload = () => {
-                    document.querySelectorAll('.item-icon').forEach(canvas => {
-                        if (canvas.dataset.itemIcon === type) drawSparkBlockIcon(canvas, type);
-                    });
-                    let texture = sparkBlockTextures.get(type);
-                    if (!texture) {
-                        texture = createSparkBlockTexture(image);
-                        sparkBlockTextures.set(type, texture);
-                    } else {
-                        texture.image = image;
-                        texture.needsUpdate = true;
-                    }
-                    for (const material of [sparkBlockMaterials.get(type), sparkModelMaterials.get(type)]) {
-                        if (!material) continue;
-                        material.map = texture;
-                        material.needsUpdate = true;
-                    }
-                    const mediumMaterial = mediumSparkMaterials.get(type);
-                    if (mediumMaterial) {
-                        mediumMaterial.map.image = pixelateImage(image);
-                        mediumMaterial.map.needsUpdate = true;
-                    }
-                    if (heldItemModelType === type) {
-                        clearHeldItemModel();
-                        updateHeldItemModel();
-                    }
-                };
-                image.onerror = error => console.warn(`Failed to load Spark block texture ${definition.textureUrl}`, error);
-                image.src = definition.textureUrl;
-            }
-            return image.complete && image.naturalWidth > 0 ? image : null;
-        }
-
-        function getSparkBlockMaterial(type) {
-            let material = sparkBlockMaterials.get(type);
-            if (material) return material;
-            material = new THREE.MeshStandardMaterial({map: blockTexture, roughness: 0.9, metalness: 0, alphaTest: 0.1});
-            sparkBlockMaterials.set(type, material);
-            material.map = getSparkBlockTexture(type);
-            material.needsUpdate = true;
-            return material;
-        }
-
-        function pixelateImage(image) {
-            const canvas = document.createElement('canvas');
-            canvas.width = canvas.height = mediumTile;
-            const context = canvas.getContext('2d');
-            context.imageSmoothingEnabled = false;
-            context.drawImage(image, 0, 0, mediumTile, mediumTile);
-            return canvas;
-        }
-
-        function getMediumSparkMaterial(type) {
-            let material = mediumSparkMaterials.get(type);
-            if (!material) {
-                const image = getSparkBlockImage(type);
-                const texture = createSparkBlockTexture(image ? pixelateImage(image) : mediumAtlas);
-                material = new THREE.MeshStandardMaterial({map: texture, roughness: 0.9, metalness: 0, alphaTest: 0.1});
-                mediumSparkMaterials.set(type, material);
-            }
-            return material;
-        }
-
-        function getSparkBlockTexture(type) {
-            const image = getSparkBlockImage(type) || sparkBlockImages.get(type);
-            if (!image || !image.complete || image.naturalWidth === 0) return blockTexture;
-            let texture = sparkBlockTextures.get(type);
-            if (!texture) {
-                texture = createSparkBlockTexture(image);
-                sparkBlockTextures.set(type, texture);
-            }
-            return texture;
-        }
-
-        function getSparkModelMaterial(type) {
-            let material = sparkModelMaterials.get(type);
-            if (!material) {
-                material = getSparkBlockMaterial(type).clone();
-                material.side = THREE.DoubleSide;
-                sparkModelMaterials.set(type, material);
-            }
-            return material;
-        }
-
-        function getSparkModelFamily(type) {
-            const parts = type.split('/');
-            if (parts[0] === 'spark:furniture') return parts[1];
-            if (parts[0] === 'spark:construction' && ['balustrade', 'picket_fence'].includes(parts[1])) return parts[1];
-            return null;
-        }
-
-        function getSparkModel(type) {
-            return sparkNamedBlockModels.get(type) || sparkBlockModels.get(getSparkModelFamily(type));
-        }
-
-        const sparkModelFaceOrder = ['east', 'west', 'up', 'down', 'south', 'north'];
-        function getSparkModelFaceUv(cube, face, width, height, depth) {
-            if (Array.isArray(cube.uv) && cube.uv.length >= 2) {
-                const [u, v] = cube.uv;
-                const faceLayout = {
-                    east: [u, v + depth, depth, height],
-                    west: [u + depth + width, v + depth, depth, height],
-                    up: [u + depth, v, width, depth],
-                    down: [u + depth + width, v, width, -depth],
-                    south: [u + depth + width + depth, v + depth, width, height],
-                    north: [u + depth, v + depth, width, height]
-                }[face];
-                return faceLayout;
-            }
-            const faceUv = cube.uv?.[face];
-            if (!faceUv || !Array.isArray(faceUv.uv) || !Array.isArray(faceUv.uv_size)) return null;
-            return [faceUv.uv[0], faceUv.uv[1], faceUv.uv_size[0], faceUv.uv_size[1]];
-        }
-
-        function createSparkModelCube(cube, bonePivot, textureSize, material, blockPosition, blockType) {
-            if (!Array.isArray(cube.origin) || !Array.isArray(cube.size) ||
-                cube.origin.length < 3 || cube.size.length < 3) return null;
-            const origin = cube.origin.map(Number);
-            const size = cube.size.map(Number);
-            if (![...origin, ...size].every(Number.isFinite) || size.some(value => value < 0)) return null;
-            const inflate = Number.isFinite(Number(cube.inflate)) ? Number(cube.inflate) : 0;
-            const dimensions = size.map(value => Math.max(0.005, (value + inflate * 2) / 16));
-            const [cubeWidth, cubeHeight, cubeDepth] = dimensions;
-            const center = origin.map((value, index) => value + size[index] / 2);
-            const pivot = Array.isArray(cube.pivot) && cube.pivot.length >= 3 ? cube.pivot.map(Number) : bonePivot;
-            if (!pivot.every(Number.isFinite)) return null;
-            const cubeGroup = new THREE.Group();
-            cubeGroup.position.set(
-                (pivot[0] - bonePivot[0]) / 16,
-                (pivot[1] - bonePivot[1]) / 16,
-                (pivot[2] - bonePivot[2]) / 16
-            );
-            const rotation = Array.isArray(cube.rotation) ? cube.rotation : [0, 0, 0];
-            cubeGroup.rotation.set(
-                THREE.MathUtils.degToRad(Number(rotation[0]) || 0),
-                THREE.MathUtils.degToRad(Number(rotation[1]) || 0),
-                THREE.MathUtils.degToRad(Number(rotation[2]) || 0)
-            );
-
-            const geometry = new THREE.BoxGeometry(cubeWidth, cubeHeight, cubeDepth);
-            const positions = geometry.attributes.position;
-            const uvs = new Float32Array(positions.count * 2);
-            const width = cubeWidth;
-            const height = cubeHeight;
-            const depth = cubeDepth;
-            const halfWidth = cubeWidth / 2;
-            const halfHeight = cubeHeight / 2;
-            const halfDepth = cubeDepth / 2;
-            const indices = [];
-            const boxIndices = geometry.index.array;
-            for (let faceIndex = 0; faceIndex < sparkModelFaceOrder.length; faceIndex++) {
-                const face = sparkModelFaceOrder[faceIndex];
-                const uvFace = cube.mirror && face === 'east' ? 'west' :
-                    cube.mirror && face === 'west' ? 'east' : face;
-                const rect = getSparkModelFaceUv(cube, uvFace, size[0], size[1], size[2]);
-                if (!rect || !rect.every(Number.isFinite) || rect[2] === 0 || rect[3] === 0) continue;
-                for (let i = faceIndex * 6; i < faceIndex * 6 + 6; i++) indices.push(boxIndices[i]);
-                for (let vertex = faceIndex * 4; vertex < faceIndex * 4 + 4; vertex++) {
-                    const x = positions.getX(vertex);
-                    const y = positions.getY(vertex);
-                    const z = positions.getZ(vertex);
-                    let uFraction, vFraction;
-                    if (face === 'east') {
-                        uFraction = (halfDepth - z) / depth;
-                        vFraction = (halfHeight - y) / height;
-                    } else if (face === 'west') {
-                        uFraction = (z + halfDepth) / depth;
-                        vFraction = (halfHeight - y) / height;
-                    } else if (face === 'up') {
-                        uFraction = (x + halfWidth) / width;
-                        vFraction = (halfDepth - z) / depth;
-                    } else if (face === 'down') {
-                        uFraction = (x + halfWidth) / width;
-                        vFraction = (z + halfDepth) / depth;
-                    } else if (face === 'south') {
-                        uFraction = (halfWidth - x) / width;
-                        vFraction = (halfHeight - y) / height;
-                    } else {
-                        uFraction = (x + halfWidth) / width;
-                        vFraction = (halfHeight - y) / height;
-                    }
-                    const pixelU = rect[0] + rect[2] * (cube.mirror ? 1 - uFraction : uFraction);
-                    const pixelV = rect[1] + rect[3] * vFraction;
-                    uvs[vertex * 2] = pixelU / textureSize[0];
-                    uvs[vertex * 2 + 1] = 1 - pixelV / textureSize[1];
-                }
-            }
-            geometry.clearGroups();
-            geometry.setIndex(indices);
-            geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-            const mesh = new THREE.Mesh(geometry, material);
-            mesh.position.set(
-                (center[0] - pivot[0]) / 16,
-                (center[1] - pivot[1]) / 16,
-                (center[2] - pivot[2]) / 16
-            );
-            mesh.userData.worldPos = blockPosition;
-            mesh.userData.blockType = blockType;
-            mesh.userData.sparkBlockModel = true;
-            mesh.castShadow = true;
-            mesh.receiveShadow = true;
-            mesh.userData.blockShadowCaster = true;
-            cubeGroup.add(mesh);
-            return cubeGroup;
-        }
-
-        function createSparkBlockModel(type, model, x, y, z) {
-            const description = model.description || {};
-            const textureSize = [
-                Math.max(1, Number(description.texture_width) || 16),
-                Math.max(1, Number(description.texture_height) || 16)
-            ];
-            const material = getSparkModelMaterial(type);
-            const root = new THREE.Group();
-            root.position.set(x + 0.5, y, z + 0.5);
-            const bones = new Map(model.bones.map(bone => [bone.name, bone]));
-            const boneGroups = new Map();
-            function attachBone(name, ancestry = new Set()) {
-                if (boneGroups.has(name)) return boneGroups.get(name);
-                const bone = bones.get(name);
-                if (!bone) return root;
-                const nextAncestry = new Set(ancestry);
-                if (nextAncestry.has(name)) return root;
-                nextAncestry.add(name);
-                const pivot = Array.isArray(bone.pivot) && bone.pivot.length >= 3 ? bone.pivot.map(Number) : [0, 0, 0];
-                const parentBone = bones.has(bone.parent) ? bones.get(bone.parent) : null;
-                const parentGroup = parentBone ? attachBone(parentBone.name, nextAncestry) : root;
-                const parentPivot = parentBone && Array.isArray(parentBone.pivot) ? parentBone.pivot : [0, 0, 0];
-                const group = new THREE.Group();
-                group.position.set(
-                    (pivot[0] - (Number(parentPivot[0]) || 0)) / 16,
-                    (pivot[1] - (Number(parentPivot[1]) || 0)) / 16,
-                    (pivot[2] - (Number(parentPivot[2]) || 0)) / 16
-                );
-                const rotation = Array.isArray(bone.rotation) ? bone.rotation : [0, 0, 0];
-                group.rotation.set(
-                    THREE.MathUtils.degToRad(Number(rotation[0]) || 0),
-                    THREE.MathUtils.degToRad(Number(rotation[1]) || 0),
-                    THREE.MathUtils.degToRad(Number(rotation[2]) || 0)
-                );
-                parentGroup.add(group);
-                boneGroups.set(name, group);
-                for (const cube of bone.cubes || []) {
-                    const cubeGroup = createSparkModelCube(
-                        cube,
-                        pivot,
-                        textureSize,
-                        material,
-                        {x, y, z},
-                        type
-                    );
-                    if (cubeGroup) group.add(cubeGroup);
-                }
-                return group;
-            }
-            for (const bone of bones.values()) attachBone(bone.name);
-            return root;
         }
 
         function drawAllBlockIcons() {
@@ -1164,9 +788,9 @@
                 });
                 caveBlockTypes.forEach((type, index) => drawTile(type, tile * (caveTileStart + index)));
                 drawRelicTextures(ctx);
+                drawProtectorTexture(ctx);
                 blockTexture.image = canvas2;
                 blockTexture.needsUpdate = true;
-                updateMediumAtlas();
                 drawAllBlockIcons();
                 finish();
             }
@@ -1265,6 +889,7 @@
             diamond_ore: {label: 'Diamond Ore', color: '#55d4ce'},
             relic_stone: {label: 'Relic Stone', color: '#73766f'},
             prism_tile: {label: 'Prism Tile', color: '#858a7d'},
+            protector: {label: 'Tribe Protector', color: '#51d1ed'},
             planks: {label: 'Oak Planks', color: '#b7834d'},
             sticks: {label: 'Sticks', color: '#93613a'},
             crafting_table: {label: 'Crafting Table', color: '#9c633b'},
@@ -1281,7 +906,8 @@
             stone_sword: {label: 'Stone Sword', color: '#83898a'},
             torch: {label: 'Torch', color: '#f3b44e'}
         };
-        const placeableBlockTypes = new Set(['grass', 'short_grass', 'dirt', 'sand', 'snow', 'wood', 'leaves', 'stone', 'iron_ore', ...extraOreTypes, 'planks', 'crafting_table', 'furnace', 'relic_stone', 'prism_tile']);
+        Object.assign(itemDefinitions, PixameEquipment.definitions);
+        const placeableBlockTypes = new Set(['grass', 'short_grass', 'dirt', 'sand', 'snow', 'wood', 'leaves', 'stone', 'iron_ore', ...extraOreTypes, 'planks', 'crafting_table', 'furnace', 'relic_stone', 'prism_tile', 'protector']);
         for (const type of caveBlockTypes) {
             itemDefinitions[type] = {label: type.replace(/_/g, ' ').replace(/\b\w/g, char => char.toUpperCase()), color: '#888888'};
             placeableBlockTypes.add(type);
@@ -1294,8 +920,6 @@
                 placeableBlockTypes.add(type);
             }
         }
-        let sparkBlockPage = 0;
-        const sparkBlocksPerPage = 48;
         const itemImageFileNames = {
             short_grass: 'short_grass',
             diamond: 'diamond',
@@ -1306,65 +930,9 @@
             wooden_sword: 'wooden_sword',
             stone_sword: 'stone_sword'
         };
-        async function loadSparkBlockDefinitions() {
-            const response = await fetch('/api/spark-blocks');
-            if (!response.ok) throw new Error(`Could not load Spark blocks (${response.status}).`);
-            const definitions = await response.json();
-            if (!Array.isArray(definitions)) throw new Error('Spark block list is invalid.');
-            for (const definition of definitions) {
-                if (!definition || typeof definition.type !== 'string' || !definition.type.startsWith('spark:') ||
-                    typeof definition.category !== 'string' || typeof definition.label !== 'string' ||
-                    typeof definition.textureUrl !== 'string' || !definition.textureUrl.startsWith('/spark/block/')) continue;
-                sparkBlockDefinitions.set(definition.type, definition);
-                itemDefinitions[definition.type] = {label: definition.label, color: '#777a79'};
-                placeableBlockTypes.add(definition.type);
-            }
-            const categoryFilter = document.getElementById('spark-block-category');
-            const categories = [...new Set([...sparkBlockDefinitions.values()].map(definition => definition.category))].sort();
-            categoryFilter.replaceChildren(new Option('All categories', 'all'));
-            categories.forEach(category => categoryFilter.add(new Option(category.replace(/[_-]+/g, ' ').replace(/\b\w/g, char => char.toUpperCase()), category)));
-            sparkBlocksReady = true;
-            renderSparkBlockPalette();
-            applyPendingWorldEdits();
+        for (const material of ['iron', 'gold', 'diamond']) {
+            itemImageFileNames[`${material}_chestplate`] = `${material === 'gold' ? 'golden' : material}_chestplate`;
         }
-        const sparkBlockDefinitionsReady = loadSparkBlockDefinitions().catch(error => {
-            console.error('Failed to load Spark block textures:', error);
-            document.getElementById('spark-block-page-status').textContent = 'Could not load Spark blocks.';
-            sparkBlocksReady = true;
-            applyPendingWorldEdits();
-        });
-        async function loadSparkBlockModels() {
-            const response = await fetch('/api/spark-block-models');
-            if (!response.ok) throw new Error(`Could not load Spark block models (${response.status}).`);
-            const models = await response.json();
-            if (!Array.isArray(models)) throw new Error('Spark block model list is invalid.');
-            for (const entry of models) {
-                if (!entry || !entry.geometry || !Array.isArray(entry.geometry.bones)) continue;
-                if (typeof entry.type === 'string' && entry.type.startsWith('spark:')) {
-                    sparkNamedBlockModels.set(entry.type, entry.geometry);
-                } else if (['armchair', 'chair', 'stool', 'table', 'balustrade', 'picket_fence'].includes(entry.family)) {
-                    sparkBlockModels.set(entry.family, entry.geometry);
-                }
-            }
-            if (sparkBlockModels.size === 0 && sparkNamedBlockModels.size === 0) {
-                throw new Error('No supported Spark furniture models were found.');
-            }
-            const modelChunks = new Set();
-            for (const [columnKey, blocks] of placedColumns) {
-                const [x, z] = columnKey.split(',').map(Number);
-                if ([...blocks.values()].some(type => getSparkModel(type))) {
-                    modelChunks.add(`${Math.floor(x / chunkSize)},${Math.floor(z / chunkSize)}`);
-                }
-            }
-            for (const chunk of terrainChunks.values()) {
-                if (modelChunks.has(`${chunk.chunkX},${chunk.chunkZ}`)) {
-                    rebuildTerrainChunkAt(chunk.chunkX * chunkSize, chunk.chunkZ * chunkSize);
-                }
-            }
-        }
-        const sparkBlockModelsReady = loadSparkBlockModels().catch(error => {
-            console.error('Failed to load Spark block models; furniture will use cube rendering:', error);
-        });
         const itemIconImageCache = new Map();
         const heldItemTextureCache = new Map();
         const firstPersonArmScale = 0.82;
@@ -1470,36 +1038,30 @@
             clearHeldItemModel();
             if ((placeableBlockTypes.has(selectedType) && selectedType !== 'short_grass') || blockIconTiles[selectedType]) {
                 const geometry = blockGeo.clone();
-                let material;
-                if (sparkBlockDefinitions.has(selectedType)) {
-                    material = getSparkBlockMaterial(selectedType).clone();
+                const textureSets = {
+                    grass: 'grass', dirt: 'dirt', sand: 'sand', snow: 'snow', wood: 'log',
+                    leaves: 'leaves', stone: 'stone', iron_ore: 'iron_ore', planks: 'planks',
+                    crafting_table: 'crafting_table', furnace: 'furnace'
+                };
+                const textureSet = textureSets[selectedType];
+                if (textureSet) {
+                    applyTextureSet(geometry, textureSet);
                 } else {
-                    const textureSets = {
-                        grass: 'grass', dirt: 'dirt', sand: 'sand', snow: 'snow', wood: 'log',
-                        leaves: 'leaves', stone: 'stone', iron_ore: 'iron_ore', planks: 'planks',
-                        crafting_table: 'crafting_table', furnace: 'furnace'
-                    };
-                    const textureSet = textureSets[selectedType];
-                    if (textureSet) {
-                        applyTextureSet(geometry, textureSet);
-                    } else {
-                        const tiles = blockIconTiles[selectedType];
-                        if (!tiles) {
-                            geometry.dispose();
-                            return;
-                        }
-                        const sideTile = tiles.side;
-                        setFaceUV(geometry, 0, sideTile);
-                        setFaceUV(geometry, 1, sideTile);
-                        setFaceUV(geometry, 4, sideTile);
-                        setFaceUV(geometry, 5, tiles.right === undefined ? sideTile : tiles.right);
-                        setFaceUV(geometry, 2, tiles.top === undefined ? sideTile : tiles.top);
-                        setFaceUV(geometry, 3, tiles.bottom === undefined ? sideTile : tiles.bottom);
-                        geometry.attributes.uv.needsUpdate = true;
+                    const tiles = blockIconTiles[selectedType];
+                    if (!tiles) {
+                        geometry.dispose();
+                        return;
                     }
-                    material = blockMat.clone();
+                    const sideTile = tiles.side;
+                    setFaceUV(geometry, 0, sideTile);
+                    setFaceUV(geometry, 1, sideTile);
+                    setFaceUV(geometry, 4, sideTile);
+                    setFaceUV(geometry, 5, tiles.right === undefined ? sideTile : tiles.right);
+                    setFaceUV(geometry, 2, tiles.top === undefined ? sideTile : tiles.top);
+                    setFaceUV(geometry, 3, tiles.bottom === undefined ? sideTile : tiles.bottom);
+                    geometry.attributes.uv.needsUpdate = true;
                 }
-                const block = new THREE.Mesh(geometry, material);
+                const block = new THREE.Mesh(geometry, blockMat.clone());
                 block.scale.setScalar(0.26);
                 heldItemModel.add(block);
                 heldItemModelType = selectedType;
@@ -1550,6 +1112,7 @@
 
         const hotbarItems = Array(8).fill(null);
         const backpackItems = Array(27).fill(null);
+        const equippedItems = Array(4).fill(null);
         let selectedHotbarIndex = 0;
         let selectedInventoryItem = {container: 'hotbar', index: 0};
         let craftingReady = false;
@@ -1560,6 +1123,8 @@
         let savedPlayerPosition = null;
         let savedPlayerCrouching = false;
         let playerSaveReady = false;
+        let worldEditsReceived = false;
+        let needsPlayerCollisionRecovery = false;
         let playerSaveTimer = null;
         const activeWaterCells = new Set();
         const activeTreeBlocks = new Set();
@@ -1576,12 +1141,8 @@
         function readSavedSlots(savedSlots, slotCount) {
             if (!Array.isArray(savedSlots) || savedSlots.length !== slotCount) return Array(slotCount).fill(null);
             return savedSlots.map(slot => {
-                if (!slot || !(itemDefinitions[slot.type] || typeof slot.type === 'string' && /^spark:[a-zA-Z0-9_/-]+$/.test(slot.type)) ||
+                if (!slot || !itemDefinitions[slot.type] ||
                     !Number.isInteger(slot.count) || slot.count < 1 || slot.count > 99) return null;
-                if (!itemDefinitions[slot.type]) {
-                    const label = slot.type.slice(slot.type.lastIndexOf('/') + 1).replace(/[_-]+/g, ' ').replace(/\b\w/g, char => char.toUpperCase());
-                    itemDefinitions[slot.type] = {label, color: '#777a79'};
-                }
                 return {type: slot.type, count: slot.count};
             });
         }
@@ -1591,6 +1152,9 @@
             if (savedPlayer) {
                 hotbarItems.splice(0, hotbarItems.length, ...readSavedSlots(savedPlayer.hotbarItems, hotbarItems.length));
                 backpackItems.splice(0, backpackItems.length, ...readSavedSlots(savedPlayer.backpackItems, backpackItems.length));
+                if (PixameEquipment.validEquipment(savedPlayer.equipment)) {
+                    equippedItems.splice(0, equippedItems.length, ...savedPlayer.equipment);
+                }
                 if (Number.isInteger(savedPlayer.selectedHotbarIndex) && savedPlayer.selectedHotbarIndex >= 0 && savedPlayer.selectedHotbarIndex < hotbarItems.length) {
                     selectedHotbarIndex = savedPlayer.selectedHotbarIndex;
                     selectedInventoryItem = {container: 'hotbar', index: selectedHotbarIndex};
@@ -1610,6 +1174,7 @@
                 localStorage.setItem(playerSaveKey, JSON.stringify({
                     hotbarItems,
                     backpackItems,
+                    equipment: equippedItems,
                     selectedHotbarIndex,
                     position: {x: camera.position.x, y: camera.position.y, z: camera.position.z},
                     crouching
@@ -1617,6 +1182,8 @@
                 scheduleAccountProfileSave();
             } catch (error) {
                 console.error('Failed to save local player state:', error);
+                roomMessage.textContent = 'Could not save your player data locally.';
+                if (playerInventoryOpen) document.getElementById('equipment-message').textContent = 'Could not save your player data locally.';
             }
         }
 
@@ -1644,6 +1211,8 @@
         let accountSession = null;
         let accountReady = false;
         let isPlayerAdmin = false;
+        let isRoomCreative = false;
+        let creativeActive = false;
         let flying = false;
         let profileRevision = 0;
         let signingUp = false;
@@ -1652,6 +1221,8 @@
         let profileSaveChain = Promise.resolve();
         let furnacePending = false;
         let furnaceSaveUncertain = false;
+        let blockEditPending = false;
+        let blockEditUncertain = false;
 
         try {
             accountSession = JSON.parse(localStorage.getItem(accountStorageKey) || 'null');
@@ -1663,6 +1234,7 @@
             return {
                 hotbarItems,
                 backpackItems,
+                equipment: equippedItems,
                 selectedHotbarIndex,
                 position: {x: camera.position.x, y: camera.position.y, z: camera.position.z},
                 crouching
@@ -1673,6 +1245,9 @@
             if (!profile) return;
             hotbarItems.splice(0, hotbarItems.length, ...readSavedSlots(profile.hotbarItems, hotbarItems.length));
             backpackItems.splice(0, backpackItems.length, ...readSavedSlots(profile.backpackItems, backpackItems.length));
+            equippedItems.splice(0, equippedItems.length, ...(PixameEquipment.validEquipment(profile.equipment)
+                ? profile.equipment : Array(4).fill(null)));
+            updateEquipmentAppearance();
             if (Number.isInteger(profile.selectedHotbarIndex) && profile.selectedHotbarIndex >= 0 && profile.selectedHotbarIndex < hotbarItems.length) {
                 selectedHotbarIndex = profile.selectedHotbarIndex;
                 selectedInventoryItem = {container: 'hotbar', index: selectedHotbarIndex};
@@ -1680,6 +1255,7 @@
             if (profile.position && Number.isFinite(profile.position.x) && Number.isFinite(profile.position.y) && Number.isFinite(profile.position.z)) {
                 restorePlayerStance(profile.crouching === true);
                 camera.position.set(profile.position.x, profile.position.y, profile.position.z);
+                needsPlayerCollisionRecovery = worldEditsReceived;
             }
             updateHotbar();
         }
@@ -1687,6 +1263,8 @@
         function resetRoomPlayerProfile() {
             hotbarItems.fill(null);
             backpackItems.fill(null);
+            equippedItems.fill(null);
+            updateEquipmentAppearance();
             selectedHotbarIndex = 0;
             selectedInventoryItem = {container: 'hotbar', index: 0};
             restorePlayerStance(false);
@@ -1707,6 +1285,7 @@
         function showAuth(message = '') {
             if (document.pointerLockElement === renderer.domElement) document.exitPointerLock();
             if (socket.connected) socket.disconnect();
+            isRoomCreative = false;
             setAdminStatus(false);
             authMessage.textContent = message;
             authScreen.hidden = false;
@@ -1723,13 +1302,14 @@
 
         function setAdminStatus(enabled) {
             isPlayerAdmin = enabled === true;
-            document.getElementById('admin-creative-items').hidden = !isPlayerAdmin;
-            document.querySelector('[data-open-blocks]').hidden = !isPlayerAdmin;
+            creativeActive = socket.connected && (isPlayerAdmin || isRoomCreative);
+            document.getElementById('admin-creative-items').hidden = !creativeActive;
+            document.querySelector('[data-open-blocks]').hidden = !creativeActive;
             const button = document.getElementById('admin-flight');
-            button.hidden = !isPlayerAdmin;
+            button.hidden = !creativeActive;
             document.getElementById('admin-open').hidden = !isPlayerAdmin;
             if (!isPlayerAdmin) document.getElementById('admin-screen').hidden = true;
-            if (!isPlayerAdmin) flying = false;
+            if (!creativeActive) flying = false;
             button.textContent = `FLIGHT [F]: ${flying ? 'ON' : 'OFF'}`;
             updateHotbar();
         }
@@ -1769,7 +1349,11 @@
             if (!accountSession || !accountReady || accountProfileTimer !== null || furnacePending || furnaceSaveUncertain) return;
             accountProfileTimer = window.setTimeout(() => {
                 accountProfileTimer = null;
-                saveAccountProfile().catch(error => console.error('Failed to save account profile:', error));
+                saveAccountProfile().catch(error => {
+                    console.error('Failed to save account profile:', error);
+                    roomMessage.textContent = 'Could not save your player data to the server.';
+                    if (playerInventoryOpen) document.getElementById('equipment-message').textContent = 'Could not save your player data to the server.';
+                });
             }, 1000);
         }
 
@@ -1791,7 +1375,6 @@
                             authSubmit.disabled = true;
                             authMessage.textContent = '';
                             try {
-                                await sparkBlockDefinitionsReady;
                                 const result = await fetch('/api/auth/google', {
                                     method: 'POST',
                                     headers: {'Content-Type': 'application/json', 'X-Pixame-Room': roomId},
@@ -1864,7 +1447,6 @@
         });
 
         async function initializeAccountSession() {
-            await sparkBlockDefinitionsReady;
             if (!accountSession?.token) {
                 showAuth();
                 return;
@@ -1907,7 +1489,7 @@
                 slot.title = item ? `${index + 1}: ${item.label}` : `${index + 1}: Empty`;
                 slot.setAttribute('aria-pressed', String(index === selectedHotbarIndex));
                 slot.innerHTML = item
-                    ? `<span class="slot-number">${index + 1}</span><canvas class="item-icon" data-item-icon="${slotItem.type}" width="36" height="36"></canvas><span class="item-count">${isPlayerAdmin && placeableBlockTypes.has(slotItem.type) ? '∞' : slotItem.count}</span>`
+                    ? `<span class="slot-number">${index + 1}</span><canvas class="item-icon" data-item-icon="${slotItem.type}" width="36" height="36"></canvas><span class="item-count">${creativeActive && placeableBlockTypes.has(slotItem.type) ? '∞' : slotItem.count}</span>`
                     : `<span class="slot-number">${index + 1}</span>`;
                 slot.addEventListener('click', event => {
                     event.stopPropagation();
@@ -1976,7 +1558,7 @@
         }
 
         function removeItems(type, count) {
-            if (isPlayerAdmin && itemCount(type) > 0) return true;
+            if (creativeActive && itemCount(type) > 0) return true;
             if (itemCount(type) < count) return false;
             for (const container of [hotbarItems, backpackItems]) {
                 for (let index = 0; index < container.length && count > 0; index++) {
@@ -2021,7 +1603,7 @@
         applyTextureSet(craftingTableGeo, 'crafting_table');
         const furnaceGeo = blockGeo.clone();
         applyTextureSet(furnaceGeo, 'furnace');
-        const relicGeometries = Object.fromEntries(['relic_stone', 'prism_tile'].map(type => {
+        const relicGeometries = Object.fromEntries(['relic_stone', 'prism_tile', 'protector'].map(type => {
             const geometry = blockGeo.clone();
             for (let face = 0; face < 6; face++) setFaceUV(geometry, face, blockIconTiles[type].side);
             geometry.attributes.uv.needsUpdate = true;
@@ -2044,23 +1626,16 @@
         shortGrassGeometry.setIndex([0,1,2, 0,2,3, 4,5,6, 4,6,7]);
         shortGrassGeometry.computeVertexNormals();
         const shortGrassTexture = new THREE.Texture();
-        const mediumShortGrassTexture = new THREE.Texture();
-        for (const texture of [shortGrassTexture, mediumShortGrassTexture]) {
-            texture.magFilter = THREE.NearestFilter;
-            texture.minFilter = THREE.NearestFilter;
-            texture.generateMipmaps = false;
-        }
+        shortGrassTexture.magFilter = THREE.NearestFilter;
+        shortGrassTexture.minFilter = THREE.NearestFilter;
+        shortGrassTexture.generateMipmaps = false;
         const shortGrassMaterial = new THREE.MeshStandardMaterial({
             map: shortGrassTexture, side: THREE.DoubleSide, alphaTest: 0.35, roughness: 1
         });
-        const mediumShortGrassMaterial = shortGrassMaterial.clone();
-        mediumShortGrassMaterial.map = mediumShortGrassTexture;
         const shortGrassImage = new Image();
         shortGrassImage.onload = () => {
             shortGrassTexture.image = shortGrassImage;
             shortGrassTexture.needsUpdate = true;
-            mediumShortGrassTexture.image = pixelateImage(shortGrassImage);
-            mediumShortGrassTexture.needsUpdate = true;
         };
         shortGrassImage.onerror = error => console.error('Failed to load short grass texture:', error);
         shortGrassImage.src = '/assets/textures/block/short_grass.png';
@@ -2093,17 +1668,6 @@
             );
         };
         const grassMaterials = [grassSideMaterial, grassSideMaterial, biomeBlockMat, grassSideMaterial, grassSideMaterial, grassSideMaterial];
-        const mediumBlockMat = blockMat.clone();
-        mediumBlockMat.map = mediumTexture;
-        const mediumLeavesMaterial = leavesMaterial.clone();
-        mediumLeavesMaterial.map = mediumTexture;
-        const mediumGrassSideMaterial = grassSideMaterial.clone();
-        mediumGrassSideMaterial.map = mediumTexture;
-        mediumGrassSideMaterial.onBeforeCompile = grassSideMaterial.onBeforeCompile;
-        const mediumGrassTopMaterial = biomeBlockMat.clone();
-        mediumGrassTopMaterial.map = mediumTexture;
-        const mediumGrassMaterials = [mediumGrassSideMaterial, mediumGrassSideMaterial, mediumGrassTopMaterial,
-            mediumGrassSideMaterial, mediumGrassSideMaterial, mediumGrassSideMaterial];
         const grassOverlayTexture = new THREE.Texture();
         grassOverlayTexture.magFilter = THREE.NearestFilter;
         grassOverlayTexture.minFilter = THREE.NearestFilter;
@@ -2112,12 +1676,6 @@
             map: grassOverlayTexture, transparent: true, alphaTest: 0.1, roughness: 0.9, metalness: 0
         });
         grassOverlayMaterial.visible = false;
-        const mediumGrassOverlayTexture = new THREE.Texture();
-        mediumGrassOverlayTexture.magFilter = THREE.NearestFilter;
-        mediumGrassOverlayTexture.minFilter = THREE.NearestFilter;
-        mediumGrassOverlayTexture.generateMipmaps = false;
-        const mediumGrassOverlayMaterial = grassOverlayMaterial.clone();
-        mediumGrassOverlayMaterial.map = mediumGrassOverlayTexture;
         const grassOverlayGeo = blockGeo.clone();
         grassOverlayGeo.scale(1.002, 1, 1.002);
         grassOverlayGeo.clearGroups();
@@ -2349,9 +1907,9 @@
             const riverBankWeight = (1 - smoothstep(0.04, 0.4, riverNoise)) *
                 smoothstep(0.15, 0.35, moisture) * smoothstep(0.1, 0.25, baseTemperature);
             const canyonField = Math.abs(fbmNoise(worldX * 0.009 + 524.1, worldZ * 0.009 - 361.8));
-            const canyonRegion = smoothstep(-0.05, 0.25, fbmNoise(worldX * 0.003 + 17.9, worldZ * 0.003 + 392.6));
-            const canyonWeight = (1 - smoothstep(0.015, 0.055, canyonField)) * canyonRegion *
-                smoothstep(8, 18, climateHeight + mountainRelief);
+            const canyonRegion = smoothstep(-0.14, 0.2, fbmNoise(worldX * 0.003 + 17.9, worldZ * 0.003 + 392.6));
+            const canyonWeight = (1 - smoothstep(0.018, 0.085, canyonField)) * canyonRegion *
+                smoothstep(6, 14, climateHeight + mountainRelief);
             const undisturbedHeight = lerp(climateHeight + mountainRelief + humidRelief, 1,
                 riverBankWeight * (1 - mountainness * 0.7));
             const pitDepth = PixameCaves.surfacePitDepth(worldX, worldZ, roomSeeds[roomId]);
@@ -2441,25 +1999,50 @@
                 !placedBlocks.has(blockKey(x, cave.floor, z)) ? cave.floor + 1 : null;
         }
 
+        const oreVeinCache = new Map();
         function undergroundBlockType(x, y, z) {
             if (y === worldBottomY) return 'bedrock';
             const vx = Math.floor(x / 4), vy = Math.floor(y / 4), vz = Math.floor(z / 4);
             const seed = roomSeeds[roomId];
-            const random = salt => {
-                const value = Math.sin(vx * 127.1 + vy * 311.7 + vz * 74.7 + seed * 0.017 + salt * 91.3) * 43758.5453;
-                return value - Math.floor(value);
-            };
-            if (random(0) >= 0.55) return 'stone';
-            const dx = (x - vx * 4 - (0.8 + random(1) * 2.4)) / (1.1 + random(4) * 0.7);
-            const dy = (y - vy * 4 - (0.8 + random(2) * 2.4)) / (0.8 + random(5) * 0.6);
-            const dz = (z - vz * 4 - (0.8 + random(3) * 2.4)) / (1.1 + random(6) * 0.7);
-            if (dx * dx + dy * dy + dz * dz > 0.75 + random(7) * 0.5) return 'stone';
-            const kind = random(8);
-            if (kind < 0.38) return 'coal_ore';
-            if (kind < 0.75) return 'iron_ore';
-            if (kind < 0.91 && y <= -8) return 'gold_ore';
-            if (kind >= 0.91 && y <= -15) return 'diamond_ore';
-            return 'iron_ore';
+            const cacheKey = `${seed},${vx},${vy},${vz}`;
+            let vein = oreVeinCache.get(cacheKey);
+            if (!vein) {
+                const random = salt => {
+                    const value = Math.sin(vx * 127.1 + vy * 311.7 + vz * 74.7 + seed * 0.017 + salt * 91.3) * 43758.5453;
+                    return value - Math.floor(value);
+                };
+                const centerX = vx * 4 + 2, centerY = vy * 4 + 2, centerZ = vz * 4 + 2;
+                const cave = caveProfileAt(centerX, centerZ);
+                const mountain = mountainProfileAt(centerX, centerZ);
+                const nearCave = [cave, mountain].some(profile => profile &&
+                    centerY >= profile.floor - 5 && centerY <= profile.ceiling + 5);
+                const cells = new Set();
+                if (random(0) < (nearCave ? 0.8 : 0.35)) {
+                    const coords = [[Math.floor(random(1) * 4), Math.floor(random(2) * 4), Math.floor(random(3) * 4)]];
+                    cells.add(coords[0].join(','));
+                    const size = nearCave ? 3 : 8;
+                    while (coords.length < size) {
+                        const options = [];
+                        for (const [cx, cy, cz] of coords) {
+                            for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+                                const next = [cx + dx, cy + dy, cz + dz];
+                                if (next.every(value => value >= 0 && value < 4) && !cells.has(next.join(','))) options.push(next);
+                            }
+                        }
+                        const next = options[Math.floor(random(10 + coords.length) * options.length)];
+                        coords.push(next);
+                        cells.add(next.join(','));
+                    }
+                }
+                const kind = random(8);
+                const type = kind < 0.38 ? 'coal_ore' : kind < 0.75 ? 'iron_ore'
+                    : kind < 0.91 && vy * 4 + 3 <= -8 ? 'gold_ore'
+                    : kind >= 0.91 && vy * 4 + 3 <= -15 ? 'diamond_ore' : 'iron_ore';
+                vein = {cells, type};
+                if (oreVeinCache.size >= 32768) oreVeinCache.delete(oreVeinCache.keys().next().value);
+                oreVeinCache.set(cacheKey, vein);
+            }
+            return vein.cells.has(`${x - vx * 4},${y - vy * 4},${z - vz * 4}`) ? vein.type : 'stone';
         }
 
         function addGroupedBlock(blocksByType, type, block) {
@@ -2493,11 +2076,8 @@
             const treeBlocks = new Map();
             const shortGrassBlocks = [];
             const naturalGrassCandidates = [];
-            const highSparkBlocks = new Map();
-            const highSparkModelBlocks = [];
             const lowTerrainBlocks = new Map();
             const lowPlacedBlocks = new Map();
-            const lowSparkBlocks = new Map();
             const waterCells = [];
             const waterBed = [];
             const caveWaterCells = [];
@@ -2505,14 +2085,16 @@
             const startX = chunkX * chunkSize;
             const startZ = chunkZ * chunkSize;
             const editedNeighbors = new Set();
-            if (lod === 'high') {
+            const editedNeighborColumns = new Set();
+            if (lod === 'high' || lod === 'surface') {
                 for (const edits of [removedBlocks, placedBlocks.keys()]) {
                     for (const key of edits) {
                         const [x, y, z] = key.split(',').map(Number);
-                        if (y < 0 || x < startX - 1 || x > startX + chunkSize ||
+                        if (y < -1 || x < startX - 1 || x > startX + chunkSize ||
                             z < startZ - 1 || z > startZ + chunkSize) continue;
                         for (const [dx, dy, dz] of [[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
                             editedNeighbors.add(blockKey(x + dx, y + dy, z + dz));
+                            if (y + dy >= 0) editedNeighborColumns.add(terrainColumnKey(x + dx, z + dz));
                         }
                     }
                 }
@@ -2567,11 +2149,10 @@
                                     if (exposed.has(key) || placedBlocks.has(key) || (by > worldBottomY && removedBlocks.has(key))) continue;
                                     exposed.add(key);
                                     if (by === worldBottomY) highBedrock.push([bx, by, bz]);
-                                    else if (cave.biome === 'fungal') {
+                                    else {
                                         const type = undergroundBlockType(bx, by, bz);
-                                        addUnderground(type, [bx, by, bz]);
-                                    } else {
-                                        addGroupedBlock(highCaveBlocks, cave.biome === 'ice' ? 'packed_ice' : 'moss_block', [bx, by, bz]);
+                                        if (type !== 'stone' || cave.biome === 'fungal') addUnderground(type, [bx, by, bz]);
+                                        else addGroupedBlock(highCaveBlocks, cave.biome === 'ice' ? 'packed_ice' : 'moss_block', [bx, by, bz]);
                                     }
                                 }
                             }
@@ -2637,12 +2218,23 @@
 
             const ruinBlocks = PixameRuins.blocksForChunk(chunkX, chunkZ, roomSeeds[roomId], columnAt);
             const ruinKeys = new Set(ruinBlocks.map(([x, y, z]) => blockKey(x, y, z)));
-            for (const [x, y, z] of ruinBlocks) {
+            const ruinArea = ruinBlocks.length ? {
+                minX: Math.min(...ruinBlocks.map(block => block[0])) - 2,
+                maxX: Math.max(...ruinBlocks.map(block => block[0])) + 2,
+                minZ: Math.min(...ruinBlocks.map(block => block[2])) - 2,
+                maxZ: Math.max(...ruinBlocks.map(block => block[2])) + 2
+            } : null;
+            for (const [x, y, z, type = 'relic_stone'] of ruinBlocks) {
                 const key = blockKey(x, y, z);
                 if (removedBlocks.has(key) || placedBlocks.has(key) ||
                     PixameCaves.contains(mountainAt(x, z), y - 1)) continue;
                 treeKeys.push(key);
-                addGroupedBlock(lod === 'high' ? highRelicBlocks : lowPlacedBlocks, 'relic_stone', [x, y, z]);
+                if (lod !== 'high') addGroupedBlock(lowPlacedBlocks, type, [x, y, z]);
+                else if (type === 'wood') highWood.push([x, y, z]);
+                else if (type === 'planks') highPlanks.push([x, y, z]);
+                else if (type === 'stone') highStone.push([x, y, z]);
+                else if (type === 'sand') highSand.push([x, y, z]);
+                else addGroupedBlock(highRelicBlocks, type, [x, y, z]);
             }
             for (let x = startX; x < startX + chunkSize; x++) {
                 for (let z = startZ; z < startZ + chunkSize; z++) {
@@ -2669,25 +2261,29 @@
                         }
                     }
                     if (lod !== 'high') {
-                        const type = column.surfaceType === 'sand' || column.surfaceType === 'snow' ? column.surfaceType : 'grass';
-                        const addTerrainSpan = (bottom, top) => {
-                            if (top <= bottom) return;
-                            const spanType = top === height ? type : 'stone';
-                            addGroupedBlock(lowTerrainBlocks, spanType, spanType === 'grass'
-                                ? [x, bottom, z, top - bottom, ...grassBiomeColor(column)]
-                                : [x, bottom, z, top - bottom]);
-                        };
-                        if (!mountainCave) {
-                            addTerrainSpan(0, height);
-                        } else {
-                            addTerrainSpan(0, Math.min(height, mountainCave.floor));
-                            addTerrainSpan(Math.min(height, mountainCave.ceiling + 1), height);
-                            for (let y = mountainCave.floor; y <= mountainCave.ceiling && y < height; y++) {
-                                const key = blockKey(x, y, z);
-                                if (mountainSupportAt(mountainCave, y) && !removedBlocks.has(key) && !placedBlocks.has(key)) {
-                                    addGroupedBlock(lowPlacedBlocks, 'wood', [x, y, z]);
-                                }
+                        const neighbors = [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]];
+                        const nearbyCaves = [mountainCave, ...neighbors.map(([nx, nz]) => mountainAt(nx, nz))].filter(Boolean);
+                        const visibleBottom = Math.max(0, Math.min(height - 1,
+                            ...neighbors.map(([nx, nz]) => {
+                                const neighbor = columnAt(nx, nz);
+                                return filled.has(cellKey(nx, nz)) || neighbor.isWater ? 0 : neighbor.height;
+                            }), ...nearbyCaves.map(cave => cave.floor - 1)));
+                        const bottom = editedNeighborColumns.has(terrainColumnKey(x, z)) ? 0 : visibleBottom;
+                        for (let y = bottom; y < height; y++) {
+                            const key = blockKey(x, y, z);
+                            if (y < visibleBottom && !editedNeighbors.has(key)) continue;
+                            if (removedBlocks.has(key) || placedBlocks.has(key)) continue;
+                            if (PixameCaves.contains(mountainCave, y)) {
+                                if (mountainSupportAt(mountainCave, y)) addGroupedBlock(lowPlacedBlocks, 'wood', [x, y, z]);
+                                continue;
                             }
+                            const type = column.surfaceType === 'sand' ? 'sand'
+                                : y === height - 1 ? (column.surfaceType === 'snow' ? 'snow' : 'grass')
+                                : y < height - 3 ? (mountainCave && y >= mountainCave.floor - 2 &&
+                                    y <= mountainCave.ceiling + 2 ? undergroundBlockType(x, y, z) : 'stone')
+                                : 'dirt';
+                            addGroupedBlock(lowTerrainBlocks, type, type === 'grass'
+                                ? [x, y, z, 1, ...grassBiomeColor(column)] : [x, y, z]);
                         }
                     } else {
                         const neighbors = [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]];
@@ -2726,7 +2322,9 @@
 
                     const treeValue = Math.sin(x * 127.1 + z * 311.7) * 43758.5453;
                     const treeRoll = treeValue - Math.floor(treeValue);
-                    if (openSurface || !column.treeSpecies || treeRoll >= column.treeDensity || x < startX + 2 || x >= startX + chunkSize - 2 || z < startZ + 2 || z >= startZ + chunkSize - 2) continue;
+                    if (openSurface || !column.treeSpecies || treeRoll >= column.treeDensity ||
+                        ruinArea && x >= ruinArea.minX && x <= ruinArea.maxX && z >= ruinArea.minZ && z <= ruinArea.maxZ ||
+                        x < startX + 2 || x >= startX + chunkSize - 2 || z < startZ + 2 || z >= startZ + chunkSize - 2) continue;
 
                     const heightValue = Math.sin(x * 269.5 + z * 183.3) * 15731.743;
                     const variation = Math.floor((heightValue - Math.floor(heightValue)) * 6);
@@ -2790,7 +2388,7 @@
                         const treeKind = treeSpecies.find(species => type === treeBlockType(species, 'wood') || type === treeBlockType(species, 'leaves'));
                         if (type === 'short_grass') {
                             shortGrassBlocks.push([x, y, z, 1, ...grassBiomeColor(columnAt(x, z))]);
-                        } else if (type === 'relic_stone' || type === 'prism_tile') {
+                        } else if (type === 'relic_stone' || type === 'prism_tile' || type === 'protector') {
                             addGroupedBlock(lod === 'high' ? highRelicBlocks : lowPlacedBlocks, type, [x, y, z]);
                         } else if (caveBlockTypes.includes(type)) {
                             const grouped = lod === 'high' ? highCaveBlocks : lowPlacedBlocks;
@@ -2802,15 +2400,6 @@
                             if (!treeBlocks.has(treeKind)) treeBlocks.set(treeKind, {wood: [], leaves: []});
                             treeBlocks.get(treeKind)[part].push(part === 'leaves'
                                 ? [x, y, z, 1, ...foliageBiomeColor(columnAt(x, z), treeKind)] : [x, y, z]);
-                        } else if (sparkBlockDefinitions.has(type)) {
-                            const model = lod === 'high' && getSparkModel(type);
-                            if (model) {
-                                highSparkModelBlocks.push([x, y, z, type, model]);
-                            } else {
-                                const grouped = lod !== 'high' ? lowSparkBlocks : highSparkBlocks;
-                                if (!grouped.has(type)) grouped.set(type, []);
-                                grouped.get(type).push([x, y, z]);
-                            }
                         } else if (lod !== 'high') {
                             addGroupedBlock(lowPlacedBlocks, type, type === 'grass'
                                 ? [x, y, z, 1, ...grassBiomeColor(columnAt(x, z))]
@@ -2830,8 +2419,7 @@
             for (const block of naturalGrassCandidates) {
                 if (!treeKeySet.has(blockKey(block[0], block[1], block[2]))) shortGrassBlocks.push(block);
             }
-            addBlockInstances(chunkGroup, shortGrassBlocks, shortGrassGeometry,
-                lod === 'medium' ? mediumShortGrassMaterial : shortGrassMaterial, 'short_grass', false);
+            addBlockInstances(chunkGroup, shortGrassBlocks, shortGrassGeometry, shortGrassMaterial, 'short_grass', false);
             if (lod === 'high') {
                 addBlockInstances(chunkGroup, highGrass, grassGeo, grassMaterials, 'grass');
                 addBlockInstances(chunkGroup, highGrass, grassOverlayGeo, [grassOverlayMaterial], 'grass', false);
@@ -2848,9 +2436,6 @@
                 addBlockInstances(chunkGroup, highFurnaces, furnaceGeo, blockMat, 'furnace');
                 const placedLeaves = addBlockInstances(chunkGroup, highLeaves, leavesGeo, leavesMaterial, 'leaves');
                 if (placedLeaves) placedLeaves.userData.foliageSpecies = 'oak';
-                for (const [type, blocks] of highSparkBlocks) {
-                    addBlockInstances(chunkGroup, blocks, blockGeo, getSparkBlockMaterial(type), type);
-                }
                 for (const [type, blocks] of highCaveBlocks) {
                     addBlockInstances(chunkGroup, blocks, caveGeometries[type], type === 'glow_mushroom' ? glowMushroomMaterial : blockMat, type);
                 }
@@ -2858,10 +2443,6 @@
                     addBlockInstances(chunkGroup, blocks, relicGeometries[type], blockMat, type);
                 }
             } else {
-                const material = lod === 'medium' ? mediumBlockMat : blockMat;
-                const foliageMaterial = lod === 'medium' ? mediumLeavesMaterial : leavesMaterial;
-                const turfMaterials = lod === 'medium' ? mediumGrassMaterials : grassMaterials;
-                const overlayMaterial = lod === 'medium' ? mediumGrassOverlayMaterial : grassOverlayMaterial;
                 const geometries = {
                     grass: grassGeo, dirt: dirtGeo, sand: sandGeo, snow: snowGeo, wood: woodGeo,
                     leaves: leavesGeo, stone: stoneGeo, iron_ore: ironOreGeo, bedrock: bedrockGeo,
@@ -2870,30 +2451,21 @@
                 for (const blocksByType of [lowTerrainBlocks, lowPlacedBlocks]) {
                     for (const [type, blocks] of blocksByType) {
                         const mesh = addBlockInstances(chunkGroup, blocks, geometries[type],
-                            type === 'grass' ? turfMaterials : type === 'leaves' ? foliageMaterial : material, type, false);
-                        if (type === 'grass') addBlockInstances(chunkGroup, blocks, grassOverlayGeo, [overlayMaterial], type, false);
+                            type === 'grass' ? grassMaterials : type === 'leaves' ? leavesMaterial : blockMat, type, false);
+                        if (type === 'grass') addBlockInstances(chunkGroup, blocks, grassOverlayGeo, [grassOverlayMaterial], type, false);
                         if (mesh && type === 'leaves') mesh.userData.foliageSpecies = 'oak';
                     }
-                }
-                for (const [type, blocks] of lowSparkBlocks) {
-                    addBlockInstances(chunkGroup, blocks, blockGeo,
-                        lod === 'medium' ? getMediumSparkMaterial(type) : getSparkBlockMaterial(type), type, false);
                 }
             }
             for (const [species, blocks] of treeBlocks) {
                 const geometry = treeGeometries[species];
                 const logGeometry = geometry ? geometry.log : woodGeo;
                 const leafGeometry = geometry ? geometry.leaves : leavesGeo;
-                const logMaterial = lod === 'medium' ? mediumBlockMat : blockMat;
-                const leafMaterial = lod === 'medium' ? mediumLeavesMaterial : leavesMaterial;
-                addBlockInstances(chunkGroup, blocks.wood, logGeometry, logMaterial, treeBlockType(species, 'wood'), lod === 'high');
-                const leaves = addBlockInstances(chunkGroup, blocks.leaves, leafGeometry, leafMaterial, treeBlockType(species, 'leaves'), lod === 'high');
+                addBlockInstances(chunkGroup, blocks.wood, logGeometry, blockMat, treeBlockType(species, 'wood'), lod === 'high');
+                const leaves = addBlockInstances(chunkGroup, blocks.leaves, leafGeometry, leavesMaterial, treeBlockType(species, 'leaves'), lod === 'high');
                 if (leaves) leaves.userData.foliageSpecies = species;
             }
-            for (const [x, y, z, type, model] of highSparkModelBlocks) {
-                chunkGroup.add(createSparkBlockModel(type, model, x, y, z));
-            }
-            addBlockInstances(chunkGroup, waterBed, sandGeo, lod === 'medium' ? mediumBlockMat : blockMat, 'sand', lod === 'high');
+            addBlockInstances(chunkGroup, waterBed, sandGeo, blockMat, 'sand', lod === 'high');
             addWaterInstances(chunkGroup, waterCells, (x, y, z) =>
                 y >= -1 && y < waterLevel && filled.has(cellKey(x, z)) && !placedBlocks.has(blockKey(x, y, z)));
             addWaterInstances(chunkGroup, caveWaterCells, (x, y, z) => {
@@ -3077,13 +2649,9 @@
         }
 
         const fullDetailRadius = 80;
-        function mediumRenderRadius(high, low) {
-            return high + Math.round((low - high) * 0.1);
-        }
         let highQualityRadius = gameSettings.highRenderRadius * chunkSize;
-        let mediumQualityRadius = mediumRenderRadius(gameSettings.highRenderRadius, gameSettings.lowRenderRadius) * chunkSize;
         let distantTerrainRadius = gameSettings.lowRenderRadius * chunkSize;
-        let chunkSearchRadius = Math.ceil(mediumQualityRadius / chunkSize) + 1;
+        let chunkSearchRadius = Math.ceil(highQualityRadius / chunkSize) + 1;
         let pendingTerrainChunks = [];
         let terrainBuildScheduled = false;
         let distantTerrainMesh = null;
@@ -3099,7 +2667,6 @@
         function terrainLodAtDistance(distance) {
             if (distance <= fullDetailRadius) return 'high';
             if (distance <= highQualityRadius) return 'surface';
-            if (distance <= mediumQualityRadius) return 'medium';
             if (distance <= distantTerrainRadius) return 'far';
             return null;
         }
@@ -3111,12 +2678,12 @@
                     ...candidate,
                     lod: terrainLodAtDistance(candidate.distance)
                 }))
-                .filter(candidate => candidate.lod === 'high' || candidate.lod === 'surface' || candidate.lod === 'medium');
+                .filter(candidate => candidate.lod === 'high' || candidate.lod === 'surface');
         }
 
         function removeTerrainChunk(chunk) {
             floorGroup.remove(chunk.group);
-            disposeSparkModelGeometries(chunk.group);
+            disposeTerrainGeometries(chunk.group);
             chunk.group.traverse(object => {
                 if (object.isInstancedMesh) object.dispose();
             });
@@ -3209,7 +2776,79 @@
             }
         }
 
+        function updateDistantTerrainIndices(mesh) {
+            const grid = mesh.userData.terrainGrid;
+            const {startX, startZ, gridIntervals, offsets} = grid;
+            const indices = mesh.geometry.index.array;
+            if (!grid.allIndices) {
+                const faces = [0,1,2, 0,2,3, 0,1,5, 0,5,4, 3,2,7, 3,7,6,
+                    0,3,9, 0,9,8, 1,2,11, 1,11,10];
+                grid.allIndices = new Uint32Array(indices.length);
+                for (let cell = 0; cell < offsets[offsets.length - 1]; cell++) {
+                    for (let i = 0; i < faces.length; i++) grid.allIndices[cell * 30 + i] = cell * 12 + faces[i];
+                }
+            }
+            let indexCount = 0;
+            for (let row = 0; row < gridIntervals; row++) {
+                const minZ = startZ + row * chunkSize;
+                const dz = Math.max(minZ - camera.position.z, 0, camera.position.z - (minZ + chunkSize));
+                let runStart = -1;
+                for (let column = 0; column <= gridIntervals; column++) {
+                    const minX = startX + column * chunkSize;
+                    const dx = Math.max(minX - camera.position.x, 0, camera.position.x - (minX + chunkSize));
+                    const distanceSquared = dx * dx + dz * dz;
+                    const included = column < gridIntervals && distanceSquared > highQualityRadius * highQualityRadius &&
+                        distanceSquared <= distantTerrainRadius * distantTerrainRadius;
+                    if (included && runStart < 0) runStart = column;
+                    if (!included && runStart >= 0) {
+                        const start = offsets[row * gridIntervals + runStart] * 30;
+                        const end = offsets[row * gridIntervals + column] * 30;
+                        indices.set(grid.allIndices.subarray(start, end), indexCount);
+                        indexCount += end - start;
+                        runStart = -1;
+                    }
+                }
+            }
+            mesh.geometry.index.needsUpdate = true;
+            mesh.geometry.setDrawRange(0, indexCount);
+            if (mesh.userData.terrainTrees) {
+                const matrix = new THREE.Matrix4();
+                for (const {trunks, leaves, records} of mesh.userData.terrainTrees) {
+                    let count = 0;
+                    for (const tree of records) {
+                        const dx = Math.max(tree.chunkX - camera.position.x, 0,
+                            camera.position.x - (tree.chunkX + chunkSize));
+                        const dz = Math.max(tree.chunkZ - camera.position.z, 0,
+                            camera.position.z - (tree.chunkZ + chunkSize));
+                        const distance = dx * dx + dz * dz;
+                        if (distance <= highQualityRadius * highQualityRadius ||
+                            distance > distantTerrainRadius * distantTerrainRadius) continue;
+                        matrix.makeScale(1, tree.height, 1);
+                        matrix.setPosition(tree.x + 0.5, tree.y + tree.height / 2, tree.z + 0.5);
+                        trunks.setMatrixAt(count, matrix);
+                        matrix.makeScale(4, 3, 4);
+                        matrix.setPosition(tree.x + 0.5, tree.y + tree.height, tree.z + 0.5);
+                        leaves.setMatrixAt(count, matrix);
+                        count++;
+                    }
+                    trunks.count = leaves.count = count;
+                    trunks.instanceMatrix.needsUpdate = true;
+                    leaves.instanceMatrix.needsUpdate = true;
+                }
+            }
+        }
+
+        function disposeDistantTerrain(mesh) {
+            floorGroup.remove(mesh);
+            mesh.traverse(object => {
+                if (object.isInstancedMesh) object.dispose();
+            });
+            mesh.geometry.dispose();
+            mesh.material.dispose();
+        }
+
         function updateDistantTerrain(playerChunkX, playerChunkZ) {
+            if (distantTerrainMesh && roomId === distantTerrainRoomId) updateDistantTerrainIndices(distantTerrainMesh);
             const anchorChunkX = Math.round(playerChunkX / 16) * 16;
             const anchorChunkZ = Math.round(playerChunkZ / 16) * 16;
             if (anchorChunkX === distantTerrainAnchorX && anchorChunkZ === distantTerrainAnchorZ &&
@@ -3219,87 +2858,188 @@
             distantTerrainRoomId = roomId;
 
             const generation = ++distantTerrainGeneration;
-            const centerX = camera.position.x;
-            const centerZ = camera.position.z;
             const gridRadiusChunks = gameSettings.lowRenderRadius + 10;
             const gridIntervals = gridRadiusChunks * 2;
-            const gridSize = gridIntervals + 1;
-            const vertexCount = gridSize * gridSize;
             const startX = (anchorChunkX - gridRadiusChunks) * chunkSize;
             const startZ = (anchorChunkZ - gridRadiusChunks) * chunkSize;
+            const chunkCount = gridIntervals * gridIntervals;
+            const offsets = new Uint32Array(chunkCount + 1);
+            const divisions = new Uint8Array(chunkCount);
+            const fineRadius = gameSettings.highRenderRadius + 12;
+            const intermediateRadius = fineRadius + 10;
+            const coarseRadius = Math.max(intermediateRadius + 2, 48);
+            for (let row = 0; row < gridIntervals; row++) {
+                for (let column = 0; column < gridIntervals; column++) {
+                    const index = row * gridIntervals + column;
+                    const distance = Math.hypot(column - gridRadiusChunks + 0.5, row - gridRadiusChunks + 0.5);
+                    const segments = distance <= fineRadius ? 8 : distance <= intermediateRadius ? 4
+                        : distance <= coarseRadius ? 2 : 1;
+                    divisions[index] = segments;
+                    offsets[index + 1] = offsets[index] + segments * segments;
+                }
+            }
+            const cellCount = offsets[chunkCount];
+            const vertexCount = cellCount * 12;
+            const heights = new Float32Array(cellCount);
+            const types = new Uint8Array(cellCount);
+            const trees = new Map();
             const positions = new Float32Array(vertexCount * 3);
-            const colors = new Float32Array(vertexCount * 3);
-            const indices = new Uint32Array(gridIntervals * gridIntervals * 6);
-            let indexCount = 0;
-            let row = 0;
+            const colors = new Uint8Array(vertexCount * 3);
+            const terrainTypes = new Uint8Array(vertexCount);
+            const indices = new Uint32Array(cellCount * 30);
+            let chunkIndex = 0;
 
             function buildRows() {
                 if (generation !== distantTerrainGeneration) return;
-                const endRow = Math.min(gridSize, row + 2);
-                for (; row < endRow; row++) {
-                    const worldZ = startZ + row * chunkSize;
-                    for (let columnIndex = 0; columnIndex < gridSize; columnIndex++) {
-                        const worldX = startX + columnIndex * chunkSize;
+                const deadline = performance.now() + 6;
+                let processed = 0;
+                do {
+                    const chunk = chunkIndex++;
+                    const row = Math.floor(chunk / gridIntervals), columnIndex = chunk % gridIntervals;
+                    const segments = divisions[chunk], size = chunkSize / segments;
+                    for (let z = 0; z < segments; z++) for (let x = 0; x < segments; x++) {
+                        const worldX = startX + columnIndex * chunkSize + (x + 0.5) * size;
+                        const worldZ = startZ + row * chunkSize + (z + 0.5) * size;
                         const column = sampleTerrainColumn(worldX, worldZ);
-                        const vertexIndex = (row * gridSize + columnIndex) * 3;
-                        const treeValue = Math.sin(worldX * 127.1 + worldZ * 311.7) * 43758.5453;
-                        const treeRoll = treeValue - Math.floor(treeValue);
-                        const hasTree = !column.isWater && column.treeSpecies && treeRoll < column.treeDensity;
-                        positions[vertexIndex] = worldX;
-                        positions[vertexIndex + 1] = (column.isWater ? waterLevel : column.height) +
-                            (hasTree ? 4 : 0);
-                        positions[vertexIndex + 2] = worldZ;
-                        if (column.isWater) {
-                            colors[vertexIndex] = 0.18;
-                            colors[vertexIndex + 1] = 0.38;
-                            colors[vertexIndex + 2] = 0.58;
-                        } else {
-                            const shade = hasTree ? 0.72 : 1;
-                            colors[vertexIndex] = column.color[0] * shade;
-                            colors[vertexIndex + 1] = column.color[1] * shade;
-                            colors[vertexIndex + 2] = column.color[2] * shade;
+                        const cell = offsets[chunk] + z * segments + x;
+                        heights[cell] = column.isWater ? waterLevel : column.height;
+                        types[cell] = column.isWater ? 3 : column.surfaceType === 'sand' ? 1
+                            : column.surfaceType === 'snow' ? 2 : 0;
+                        if (segments >= 4 && !column.isWater && column.treeSpecies && column.treeDensity > 0) {
+                            const attempts = segments === 8 ? 4 : 12;
+                            for (let attempt = 0; attempt < attempts; attempt++) {
+                                const value = Math.sin(worldX * 91.7 + worldZ * 173.3 + attempt * 71.9) * 43758.5453;
+                                const value2 = Math.sin(worldX * 51.3 + worldZ * 97.7 + attempt * 39.1) * 15731.743;
+                                const treeX = Math.floor(worldX - size / 2 + (value - Math.floor(value)) * size);
+                                const treeZ = Math.floor(worldZ - size / 2 + (value2 - Math.floor(value2)) * size);
+                                const chunkX = startX + columnIndex * chunkSize;
+                                const chunkZ = startZ + row * chunkSize;
+                                if (treeX < chunkX + 2 || treeX >= chunkX + chunkSize - 2 ||
+                                    treeZ < chunkZ + 2 || treeZ >= chunkZ + chunkSize - 2) continue;
+                                const roll = Math.sin(treeX * 127.1 + treeZ * 311.7) * 43758.5453;
+                                if (roll - Math.floor(roll) >= column.treeDensity) continue;
+                                const treeColumn = sampleTerrainColumn(treeX, treeZ);
+                                if (treeColumn.isWater || !treeColumn.treeSpecies) continue;
+                                const species = treeColumn.treeSpecies;
+                                const variationValue = Math.sin(treeX * 269.5 + treeZ * 183.3) * 15731.743;
+                                const height = (species === 'jungle' ? 7 : species === 'spruce' || species === 'birch' ? 5 : 4) +
+                                    Math.floor((variationValue - Math.floor(variationValue)) * 6);
+                                if (!trees.has(species)) trees.set(species, []);
+                                trees.get(species).push({x: treeX, y: heights[cell], z: treeZ, height, chunkX, chunkZ});
+                                break;
+                            }
                         }
                     }
+                    processed++;
+                } while (chunkIndex < chunkCount && processed < 128 && performance.now() < deadline);
 
-                    if (row === 0) continue;
-                    const cellRow = row - 1;
-                    for (let columnIndex = 0; columnIndex < gridIntervals; columnIndex++) {
-                        const cellX = startX + (columnIndex + 0.5) * chunkSize;
-                        const cellZ = startZ + (cellRow + 0.5) * chunkSize;
-                        if (terrainLodAtDistance(Math.hypot(cellX - centerX, cellZ - centerZ)) !== 'far') continue;
-                        const a = cellRow * gridSize + columnIndex;
-                        const b = a + 1;
-                        const c = a + gridSize;
-                        const d = c + 1;
-                        indices[indexCount++] = a;
-                        indices[indexCount++] = c;
-                        indices[indexCount++] = b;
-                        indices[indexCount++] = b;
-                        indices[indexCount++] = c;
-                        indices[indexCount++] = d;
-                    }
-                }
-
-                if (row < gridSize) {
+                if (chunkIndex < chunkCount) {
                     requestAnimationFrame(buildRows);
                     return;
                 }
+                chunkIndex = 0;
+                requestAnimationFrame(buildCells);
+            }
 
+            function heightAt(worldX, worldZ, fallback) {
+                const column = Math.floor((worldX - startX) / chunkSize);
+                const row = Math.floor((worldZ - startZ) / chunkSize);
+                if (column < 0 || column >= gridIntervals || row < 0 || row >= gridIntervals) return fallback;
+                const chunk = row * gridIntervals + column;
+                const segments = divisions[chunk], size = chunkSize / segments;
+                const x = Math.min(segments - 1, Math.floor((worldX - startX - column * chunkSize) / size));
+                const z = Math.min(segments - 1, Math.floor((worldZ - startZ - row * chunkSize) / size));
+                return heights[offsets[chunk] + z * segments + x];
+            }
+
+            function buildCells() {
+                if (generation !== distantTerrainGeneration) return;
+                const deadline = performance.now() + 6;
+                let processed = 0;
+                do {
+                    const chunk = chunkIndex++;
+                    const row = Math.floor(chunk / gridIntervals), column = chunk % gridIntervals;
+                    const segments = divisions[chunk], size = chunkSize / segments;
+                    for (let localZ = 0; localZ < segments; localZ++) for (let localX = 0; localX < segments; localX++) {
+                        const cell = offsets[chunk] + localZ * segments + localX;
+                        const x = startX + column * chunkSize + localX * size;
+                        const z = startZ + row * chunkSize + localZ * size;
+                        const y = heights[cell], x1 = x + size, z1 = z + size;
+                        const north = Math.min(y, heightAt(x + size * 0.25, z - 0.01, y), heightAt(x + size * 0.75, z - 0.01, y));
+                        const south = Math.min(y, heightAt(x + size * 0.25, z1 + 0.01, y), heightAt(x + size * 0.75, z1 + 0.01, y));
+                        const west = Math.min(y, heightAt(x - 0.01, z + size * 0.25, y), heightAt(x - 0.01, z + size * 0.75, y));
+                        const east = Math.min(y, heightAt(x1 + 0.01, z + size * 0.25, y), heightAt(x1 + 0.01, z + size * 0.75, y));
+                        const vertices = [
+                            x,y,z, x1,y,z, x1,y,z1, x,y,z1,
+                            x,north,z, x1,north,z, x,south,z1, x1,south,z1,
+                            x,west,z, x,west,z1, x1,east,z, x1,east,z1
+                        ];
+                        const offset = cell * 36;
+                        positions.set(vertices, offset);
+                        for (let vertex = 0; vertex < 12; vertex++) {
+                            const shade = vertex < 4 ? 255 : 204;
+                            colors.fill(shade, offset + vertex * 3, offset + vertex * 3 + 3);
+                            terrainTypes[cell * 12 + vertex] = types[cell];
+                        }
+                    }
+                    processed++;
+                } while (chunkIndex < chunkCount && processed < 128 && performance.now() < deadline);
+                if (chunkIndex < chunkCount) {
+                    requestAnimationFrame(buildCells);
+                    return;
+                }
                 const geometry = new THREE.BufferGeometry();
                 geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-                geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-                geometry.setIndex(new THREE.BufferAttribute(indices.subarray(0, indexCount), 1));
+                geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3, true));
+                geometry.setAttribute('terrainType', new THREE.BufferAttribute(terrainTypes, 1));
+                geometry.setIndex(new THREE.BufferAttribute(indices, 1));
                 geometry.computeBoundingSphere();
-                const mesh = new THREE.Mesh(geometry,
-                    new THREE.MeshBasicMaterial({vertexColors: true, side: THREE.DoubleSide}));
+                const material = new THREE.MeshBasicMaterial({vertexColors: true, side: THREE.DoubleSide});
+                material.extensions = {derivatives: true};
+                material.onBeforeCompile = shader => {
+                    shader.uniforms.terrainAtlas = {value: blockTexture};
+                    shader.vertexShader = shader.vertexShader
+                        .replace('#include <common>', '#include <common>\nattribute float terrainType;\nvarying float vTerrainType;\nvarying vec3 vTerrainPosition;')
+                        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTerrainType = terrainType;\nvTerrainPosition = position;');
+                    shader.fragmentShader = shader.fragmentShader
+                        .replace('#include <common>', '#include <common>\nuniform sampler2D terrainAtlas;\nvarying float vTerrainType;\nvarying vec3 vTerrainPosition;')
+                        .replace('#include <color_fragment>', `#include <color_fragment>
+                            vec3 terrainNormal = abs(normalize(cross(dFdx(vTerrainPosition), dFdy(vTerrainPosition))));
+                            bool terrainTop = terrainNormal.y > terrainNormal.x && terrainNormal.y > terrainNormal.z;
+                            vec2 terrainUV = terrainTop ? vTerrainPosition.xz :
+                                (terrainNormal.x > terrainNormal.z ? vTerrainPosition.zy : vTerrainPosition.xy);
+                            float terrainTile = vTerrainType < 0.5 ? (terrainTop ? 1.0 : 0.0) :
+                                vTerrainType < 1.5 ? 6.0 : (terrainTop ? 7.0 : 11.0);
+                            vec2 pixelUV = clamp(fract(terrainUV), vec2(0.03125), vec2(0.96875));
+                            vec4 terrainColor = vTerrainType > 2.5 ? vec4(0.18, 0.38, 0.58, 1.0) :
+                                texture2D(terrainAtlas, vec2((terrainTile + pixelUV.x) / ${atlasTileCount.toFixed(1)}, pixelUV.y));
+                            if (vTerrainType < 0.5 && !terrainTop) {
+                                vec4 grassTop = texture2D(terrainAtlas, vec2((1.0 + pixelUV.x) / ${atlasTileCount.toFixed(1)}, pixelUV.y));
+                                terrainColor = mix(terrainColor, grassTop, 0.65);
+                            }
+                            diffuseColor *= terrainColor;`);
+                };
+                const mesh = new THREE.Mesh(geometry, material);
+                mesh.userData.terrainGrid = {startX, startZ, gridIntervals, offsets};
+                mesh.userData.terrainTrees = [];
+                for (const [species, records] of trees) {
+                    const treeGeometry = treeGeometries[species];
+                    const trunks = new THREE.InstancedMesh(treeGeometry ? treeGeometry.log : woodGeo, blockMat, records.length);
+                    const leaves = new THREE.InstancedMesh(treeGeometry ? treeGeometry.leaves : leavesGeo, leavesMaterial, records.length);
+                    leaves.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(records.length * 3).fill(1), 3);
+                    trunks.frustumCulled = leaves.frustumCulled = false;
+                    trunks.castShadow = leaves.castShadow = false;
+                    trunks.receiveShadow = leaves.receiveShadow = false;
+                    mesh.add(trunks, leaves);
+                    mesh.userData.terrainTrees.push({trunks, leaves, records});
+                }
+                updateDistantTerrainIndices(mesh);
                 mesh.castShadow = false;
                 mesh.receiveShadow = false;
                 floorGroup.add(mesh);
 
                 if (distantTerrainMesh) {
-                    floorGroup.remove(distantTerrainMesh);
-                    distantTerrainMesh.geometry.dispose();
-                    distantTerrainMesh.material.dispose();
+                    disposeDistantTerrain(distantTerrainMesh);
                 }
                 distantTerrainMesh = mesh;
             }
@@ -3309,9 +3049,8 @@
 
         function applyTerrainRenderSettings() {
             highQualityRadius = gameSettings.highRenderRadius * chunkSize;
-            mediumQualityRadius = mediumRenderRadius(gameSettings.highRenderRadius, gameSettings.lowRenderRadius) * chunkSize;
             distantTerrainRadius = gameSettings.lowRenderRadius * chunkSize;
-            chunkSearchRadius = Math.ceil(mediumQualityRadius / chunkSize) + 1;
+            chunkSearchRadius = Math.ceil(highQualityRadius / chunkSize) + 1;
             camera.far = distantTerrainRadius + chunkSize * 8;
             camera.updateProjectionMatrix();
             viewCamera.far = camera.far;
@@ -3323,9 +3062,7 @@
             distantTerrainAnchorZ = null;
             distantTerrainGeneration++;
             if (distantTerrainMesh) {
-                floorGroup.remove(distantTerrainMesh);
-                distantTerrainMesh.geometry.dispose();
-                distantTerrainMesh.material.dispose();
+                disposeDistantTerrain(distantTerrainMesh);
                 distantTerrainMesh = null;
             }
             updateTerrainChunks();
@@ -3335,6 +3072,49 @@
 
         let playerAvatar = null;
         let avatarFactory = null;
+        let inventoryPreview = null;
+
+        function updateEquipmentAppearance() {
+            if (!avatarFactory) return;
+            if (playerAvatar) avatarFactory.setEquipment(playerAvatar, equippedItems);
+            if (inventoryPreview) avatarFactory.setEquipment(inventoryPreview.avatar, equippedItems);
+            for (const arm of Object.values(heldItemArms)) avatarFactory.setFirstPersonEquipment(arm, equippedItems);
+        }
+
+        function renderInventoryPreview() {
+            if (!avatarFactory || !playerInventoryOpen) return;
+            const canvas = document.getElementById('inventory-avatar');
+            if (!inventoryPreview) {
+                try {
+                    const previewRenderer = new THREE.WebGLRenderer({canvas, alpha: true, antialias: true});
+                    const previewScene = new THREE.Scene();
+                    previewScene.add(new THREE.AmbientLight(0xffffff, 0.8));
+                    const light = new THREE.DirectionalLight(0xffffff, 0.8);
+                    light.position.set(-2, 4, -4);
+                    previewScene.add(light);
+                    const avatar = avatarFactory.create();
+                    previewScene.add(avatar.root);
+                    const previewCamera = new THREE.PerspectiveCamera(35, 1, 0.1, 20);
+                    previewCamera.position.set(1.7, 1.35, -4.5);
+                    previewCamera.lookAt(0, 1.05, 0);
+                    inventoryPreview = {renderer: previewRenderer, scene: previewScene, avatar, camera: previewCamera};
+                    updateEquipmentAppearance();
+                } catch (error) {
+                    console.error('Failed to create inventory preview:', error);
+                    document.getElementById('equipment-message').textContent = 'Could not display the player preview.';
+                    return;
+                }
+            }
+            const width = canvas.clientWidth, height = canvas.clientHeight;
+            if (!width || !height) return;
+            const preview = inventoryPreview;
+            if (canvas.width !== width || canvas.height !== height) {
+                preview.renderer.setSize(width, height, false);
+                preview.camera.aspect = width / height;
+                preview.camera.updateProjectionMatrix();
+            }
+            preview.renderer.render(preview.scene, preview.camera);
+        }
 
         updateTerrainChunks();
         updateSunForPlayer();
@@ -3344,9 +3124,6 @@
             grassOverlayTexture.image = grassOverlayImage;
             grassOverlayTexture.needsUpdate = true;
             grassOverlayMaterial.visible = true;
-            mediumGrassOverlayTexture.image = pixelateImage(grassOverlayImage);
-            mediumGrassOverlayTexture.needsUpdate = true;
-            mediumGrassOverlayMaterial.visible = true;
             grassIconOverlay = grassOverlayImage;
             drawAllBlockIcons();
         };
@@ -3363,6 +3140,8 @@
             avatarFactory = createPlayerAvatarFactory(THREE, model, texture);
             playerAvatar = avatarFactory.create();
             scene.add(playerAvatar.root);
+            updateEquipmentAppearance();
+            renderInventoryPreview();
             for (const hand of ['right', 'left']) {
                 const arm = avatarFactory.createFirstPersonArm(hand);
                 arm.scale.setScalar(firstPersonArmScale);
@@ -3371,6 +3150,7 @@
                 heldItemCamera.add(arm);
             }
             heldItemArm = heldItemArms[gameSettings.dominantHand];
+            updateEquipmentAppearance();
         }).catch(error => {
             console.error('Failed to load player model or skin:', error);
             roomMessage.textContent = 'Failed to load player model or skin.';
@@ -3409,12 +3189,18 @@
         }
 
         function worldGroundEyeY(worldX, worldZ, maxFeetY) {
-            const cellX = Math.floor(worldX);
-            const cellZ = Math.floor(worldZ);
             const highestBlockY = Math.floor(maxFeetY - 1 + 0.001);
+            const minX = Math.floor(worldX - playerRadius);
+            const maxX = Math.ceil(worldX + playerRadius) - 1;
+            const minZ = Math.floor(worldZ - playerRadius);
+            const maxZ = Math.ceil(worldZ + playerRadius) - 1;
             for (let y = highestBlockY; y >= worldBottomY; y--) {
-                if (isSolidBlockAt(cellX, y, cellZ)) {
-                    return Math.round((y + 1 + playerEyeHeight + playerStandOffset) * 1000) / 1000;
+                for (let x = minX; x <= maxX; x++) {
+                    for (let z = minZ; z <= maxZ; z++) {
+                        if (isSolidBlockAt(x, y, z)) {
+                            return Math.round((y + 1 + playerEyeHeight + playerStandOffset) * 1000) / 1000;
+                        }
+                    }
                 }
             }
             return -Infinity;
@@ -3503,6 +3289,54 @@
             return true;
         }
 
+        function playerOverlappingBlocks(position) {
+            const box = createPlayerBox(position);
+            const blocks = [];
+            for (let x = Math.floor(box.min.x); x < Math.ceil(box.max.x); x++) {
+                for (let y = Math.floor(box.min.y); y < Math.ceil(box.max.y); y++) {
+                    for (let z = Math.floor(box.min.z); z < Math.ceil(box.max.z); z++) {
+                        if (isSolidBlockAt(x, y, z)) blocks.push({x, y, z});
+                    }
+                }
+            }
+            return blocks;
+        }
+
+        function recoverEmbeddedPlayer(position) {
+            const blocks = playerOverlappingBlocks(position);
+            if (!blocks.length) return true;
+            const candidates = [];
+            for (const {x, z} of blocks) {
+                for (const [axis, value] of [
+                    ['x', x - playerRadius - 0.000001], ['x', x + 1 + playerRadius + 0.000001],
+                    ['z', z - playerRadius - 0.000001], ['z', z + 1 + playerRadius + 0.000001]
+                ]) {
+                    const distance = Math.abs(value - position[axis]);
+                    if (distance > 0 && distance <= 1) candidates.push({axis, value, distance});
+                }
+            }
+            candidates.sort((a, b) => a.distance - b.distance);
+            for (const {axis, value} of candidates) {
+                const next = position.clone();
+                next[axis] = value;
+                if (canMoveTo(next, position) && !playerOverlappingBlocks(next).length) {
+                    position.copy(next);
+                    return true;
+                }
+            }
+            const feetY = position.y - playerEyeHeight;
+            const top = Math.max(...blocks.map(block => block.y + 1));
+            if (top > feetY && top <= feetY + 1.001) {
+                const next = position.clone();
+                next.y = top + playerEyeHeight;
+                if (!findHeadCollision(position, next) && !playerOverlappingBlocks(next).length) {
+                    position.copy(next);
+                    return true;
+                }
+            }
+            return false;
+        }
+
         function isSolidBlockAt(x, y, z) {
             const key = blockKey(x, y, z);
             if (y === worldBottomY) return true;
@@ -3519,9 +3353,9 @@
             return y > worldBottomY && y < height;
         }
 
-        function disposeSparkModelGeometries(group) {
+        function disposeTerrainGeometries(group) {
             group.traverse(object => {
-                if (object.isMesh && (object.userData.sparkBlockModel || object.userData.ownedTerrainGeometry)) object.geometry.dispose();
+                if (object.isMesh && object.userData.ownedTerrainGeometry) object.geometry.dispose();
             });
         }
 
@@ -3573,18 +3407,6 @@
             }
             if (rebuild) rebuildTerrainAroundEdit(edit.x, edit.y, edit.z);
             return true;
-        }
-
-        function applyPendingWorldEdits() {
-            if (!sparkBlocksReady || pendingWorldEdits.length === 0) return;
-            const dirtyColumns = new Map();
-            for (const edit of pendingWorldEdits.splice(0)) {
-                if (!applyWorldEdit(edit, false)) continue;
-                const key = terrainColumnKey(edit.x, edit.z);
-                const previous = dirtyColumns.get(key);
-                dirtyColumns.set(key, [edit.x, edit.z, previous ? Math.min(previous[2], edit.y) : edit.y]);
-            }
-            for (const [x, z, y] of dirtyColumns.values()) rebuildTerrainAroundEdit(x, y, z);
         }
 
         function currentWorldEdit(x, y, z) {
@@ -3656,6 +3478,7 @@
         let itemNoticeTimer = null;
 
         function miningDurationFor(targetType) {
+            if (creativeActive) return 0.01;
             const selectedType = hotbarItems[selectedHotbarIndex]?.type;
             const isAxe = selectedType === 'wooden_axe' || selectedType === 'stone_axe';
             const isPickaxe = selectedType === 'wooden_pickaxe' || selectedType === 'stone_pickaxe';
@@ -3689,7 +3512,8 @@
         }
 
         function setBlockPaletteOpen(isOpen) {
-            if (isOpen && !isPlayerAdmin) return;
+            if (isOpen && (blockEditPending || blockEditUncertain)) return;
+            if (isOpen && !creativeActive) return;
             if (isOpen) resetMobileInput();
             if (isOpen && document.pointerLockElement === renderer.domElement) document.exitPointerLock();
             blockPalette.hidden = !isOpen;
@@ -3706,6 +3530,7 @@
 
         const craftingGrid = Array(9).fill(null);
         const craftingRecipes = [
+            ...PixameEquipment.recipes,
             {id: 'planks', label: 'Oak Planks', ingredients: {wood: 1}, output: {type: 'planks', count: 4}, pattern: ['wood']},
             ...treeSpecies.map(species => {
                 const wood = treeBlockType(species, 'wood');
@@ -3715,6 +3540,7 @@
             {id: 'crafting_table', label: 'Crafting Table', ingredients: {planks: 4}, output: {type: 'crafting_table', count: 1}, pattern: ['planks', 'planks', 'planks', 'planks']},
             {id: 'prism_tile', label: 'Prism Tile', ingredients: {relic_stone: 4}, output: {type: 'prism_tile', count: 4}, pattern: ['relic_stone', 'relic_stone', 'relic_stone', 'relic_stone']},
             {id: 'furnace', label: 'Furnace', ingredients: {stone: 8}, output: {type: 'furnace', count: 1}, pattern: ['stone', 'stone', 'stone', 'stone', null, 'stone', 'stone', 'stone', 'stone']},
+            {id: 'protector', label: 'Tribe Protector', ingredients: {stone: 8, diamond: 1}, output: {type: 'protector', count: 1}, pattern: ['stone', 'stone', 'stone', 'stone', 'diamond', 'stone', 'stone', 'stone', 'stone']},
             {id: 'wooden_pickaxe', label: 'Wooden Pickaxe', ingredients: {planks: 3, sticks: 2}, output: {type: 'wooden_pickaxe', count: 1}, pattern: ['planks', 'planks', 'planks', null, 'sticks', null, null, 'sticks', null]},
             {id: 'stone_pickaxe', label: 'Stone Pickaxe', ingredients: {stone: 3, sticks: 2}, output: {type: 'stone_pickaxe', count: 1}, pattern: ['stone', 'stone', 'stone', null, 'sticks', null, null, 'sticks', null]},
             {id: 'wooden_axe', label: 'Wooden Axe', ingredients: {planks: 3, sticks: 2}, output: {type: 'wooden_axe', count: 1}, pattern: ['planks', 'planks', 'planks', 'sticks', null, 'sticks']},
@@ -3731,7 +3557,7 @@
         let activePalettePage = 'blocks';
 
         function hasRecipeIngredients(recipe) {
-            return Object.entries(recipe.ingredients).every(([type, count]) => itemCount(type) >= (isPlayerAdmin ? 1 : count));
+            return Object.entries(recipe.ingredients).every(([type, count]) => itemCount(type) >= (creativeActive ? 1 : count));
         }
 
         function craftRecipe(recipe) {
@@ -3879,6 +3705,26 @@
         }
 
         function moveInventoryStack(drag, containerName, index) {
+            if (drag.containerName === 'equipment') {
+                if (equippedItems[drag.index] !== drag.stack) return;
+                const destinationContainer = getInventoryContainer(containerName);
+                const destination = destinationContainer[index];
+                if (!destination) {
+                    destinationContainer[index] = drag.stack;
+                    equippedItems[drag.index] = null;
+                } else if (destination.type === drag.stack.type && destination.count < 99) {
+                    destination.count++;
+                    equippedItems[drag.index] = null;
+                } else if (destination.count === 1 && PixameEquipment.definitions[destination.type]?.slot === drag.index) {
+                    destinationContainer[index] = drag.stack;
+                    equippedItems[drag.index] = destination;
+                } else return;
+                selectedInventoryItem = {container: containerName, index};
+                if (containerName === 'hotbar') selectedHotbarIndex = index;
+                updateEquipmentAppearance();
+                updateHotbar();
+                return;
+            }
             const source = getInventoryContainer(drag.containerName);
             const destinationContainer = getInventoryContainer(containerName);
             if (source[drag.index] !== drag.stack || source === destinationContainer && drag.index === index) return;
@@ -3896,6 +3742,92 @@
             selectedInventoryItem = {container: containerName, index};
             if (containerName === 'hotbar') selectedHotbarIndex = index;
             updateHotbar();
+        }
+
+        function equipInventoryItem(containerName, index, slotIndex) {
+            if (furnacePending || furnaceSaveUncertain) return;
+            const container = getInventoryContainer(containerName);
+            const stack = container[index];
+            if (!stack || PixameEquipment.definitions[stack.type]?.slot !== slotIndex) {
+                document.getElementById('equipment-message').textContent = 'Select matching equipment first.';
+                return;
+            }
+            const previous = equippedItems[slotIndex];
+            if (previous && stack.count > 1 && !canStoreItems(previous.type, 1)) {
+                document.getElementById('equipment-message').textContent = 'Inventory is full.';
+                return;
+            }
+            stack.count--;
+            if (!stack.count) container[index] = null;
+            if (previous) storeItems(previous.type, 1);
+            equippedItems[slotIndex] = {type: stack.type, count: 1};
+            document.getElementById('equipment-message').textContent = '';
+            updateEquipmentAppearance();
+            updateHotbar();
+        }
+
+        function unequipItem(index) {
+            if (furnacePending || furnaceSaveUncertain || !equippedItems[index]) return;
+            if (!storeItems(equippedItems[index].type, 1)) {
+                document.getElementById('equipment-message').textContent = 'Inventory is full.';
+                return;
+            }
+            equippedItems[index] = null;
+            document.getElementById('equipment-message').textContent = '';
+            updateEquipmentAppearance();
+            updateHotbar();
+        }
+
+        function renderEquipmentSlots() {
+            const target = document.getElementById('equipment-slots');
+            target.replaceChildren();
+            PixameEquipment.slots.forEach((name, index) => {
+                const item = equippedItems[index];
+                const slot = document.createElement('button');
+                slot.type = 'button';
+                slot.className = 'inventory-slot';
+                slot.draggable = !!item;
+                slot.title = item ? `${itemDefinitions[item.type].label} - click to remove or drop replacement` : `Equip ${name}`;
+                slot.setAttribute('aria-label', slot.title);
+                if (item) {
+                    slot.innerHTML = '<canvas class="item-icon" width="36" height="36"></canvas>';
+                    drawItemIcon(slot.querySelector('.item-icon'), item.type);
+                } else {
+                    slot.textContent = ['H', 'C', 'L', 'B'][index];
+                }
+                slot.addEventListener('click', () => {
+                    const selected = getSelectedInventoryStack();
+                    mobileInventorySource = null;
+                    if (selected && PixameEquipment.definitions[selected.type]?.slot === index &&
+                        (!item || item.type !== selected.type)) {
+                        equipInventoryItem(selectedInventoryItem.container, selectedInventoryItem.index, index);
+                    } else if (item) unequipItem(index);
+                    else document.getElementById('equipment-message').textContent = 'Select matching equipment first.';
+                });
+                slot.addEventListener('contextmenu', event => { event.preventDefault(); unequipItem(index); });
+                slot.addEventListener('dragstart', event => {
+                    if (!item || furnacePending || furnaceSaveUncertain) return event.preventDefault();
+                    inventoryDrag = {containerName: 'equipment', index, stack: item};
+                    event.dataTransfer.effectAllowed = 'move';
+                    event.dataTransfer.setData('text/plain', 'pixame-inventory');
+                    slot.classList.add('dragging');
+                });
+                slot.addEventListener('dragover', event => {
+                    if (!inventoryDrag || inventoryDrag.containerName === 'equipment') return;
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = 'move';
+                });
+                slot.addEventListener('drop', event => {
+                    event.preventDefault();
+                    const drag = inventoryDrag;
+                    clearInventoryDrag();
+                    if (!drag || drag.containerName === 'equipment' ||
+                        getInventoryContainer(drag.containerName)[drag.index] !== drag.stack) return;
+                    equipInventoryItem(drag.containerName, drag.index, index);
+                });
+                slot.addEventListener('dragend', clearInventoryDrag);
+                target.appendChild(slot);
+            });
         }
 
         function normalizedPersonalCraftingGrid() {
@@ -3930,7 +3862,7 @@
                 if (stack) {
                     slot.innerHTML = '<canvas class="item-icon" width="36" height="36"></canvas><span class="item-count"></span>';
                     drawItemIcon(slot.querySelector('.item-icon'), stack.type);
-                    slot.querySelector('.item-count').textContent = isPlayerAdmin && placeableBlockTypes.has(stack.type) ? '∞' : stack.count;
+                    slot.querySelector('.item-count').textContent = creativeActive && placeableBlockTypes.has(stack.type) ? '∞' : stack.count;
                 }
                 slot.addEventListener('click', () => {
                     if (furnacePending || furnaceSaveUncertain) return;
@@ -3982,6 +3914,8 @@
         }
 
         function refreshPlayerInventoryUI() {
+            renderEquipmentSlots();
+            renderInventoryPreview();
             renderInventorySlots('backpack', backpackItems, backpackSlots);
             renderInventorySlots('hotbar', hotbarItems, inventoryHotbarSlots);
             playerCraftGrid.replaceChildren();
@@ -4006,7 +3940,7 @@
                     const stack = getSelectedInventoryStack();
                     if (!stack || stack.count < 1) return;
                     personalCraftingGrid[index] = stack.type;
-                    if (!isPlayerAdmin) {
+                    if (!creativeActive) {
                         stack.count--;
                         if (stack.count === 0) getInventoryContainer(selectedInventoryItem.container)[selectedInventoryItem.index] = null;
                     }
@@ -4024,12 +3958,17 @@
 
             const recipe = getPersonalCraftingRecipe();
             if (!recipe) {
-                playerCraftOutput.textContent = personalCraftingGrid.some(Boolean) ? 'No matching recipe' : 'Add materials';
+                playerCraftOutput.textContent = '';
+                playerCraftOutput.setAttribute('aria-label', personalCraftingGrid.some(Boolean) ? 'No matching recipe' : 'Crafting result: add materials');
+                playerCraftOutput.removeAttribute('title');
                 playerCraftOutput.disabled = true;
                 return;
             }
             playerCraftOutput.disabled = !canStoreItems(recipe.output.type, recipe.output.count);
-            playerCraftOutput.innerHTML = `<canvas class="item-icon" width="40" height="40"></canvas><strong>${itemDefinitions[recipe.output.type].label} ×${recipe.output.count}</strong>`;
+            const resultLabel = `${itemDefinitions[recipe.output.type].label} ×${recipe.output.count}`;
+            playerCraftOutput.setAttribute('aria-label', resultLabel);
+            playerCraftOutput.title = resultLabel;
+            playerCraftOutput.innerHTML = `<canvas class="item-icon" width="40" height="40"></canvas>${recipe.output.count > 1 ? `<span class="item-count">${recipe.output.count}</span>` : ''}`;
             drawItemIcon(playerCraftOutput.querySelector('.item-icon'), recipe.output.type);
         }
 
@@ -4043,6 +3982,7 @@
         });
 
         function setPlayerInventoryOpen(isOpen) {
+            if (isOpen && (blockEditPending || blockEditUncertain)) return;
             mobileInventorySource = null;
             if (isOpen) resetMobileInput();
             if (isOpen) setBlockPaletteOpen(false);
@@ -4115,6 +4055,7 @@
         workbenchOutput.addEventListener('click', () => collectManualCraft(getManualRecipe()));
 
         function setWorkbenchOpen(isOpen) {
+            if (isOpen && (blockEditPending || blockEditUncertain)) return;
             mobileInventorySource = null;
             if (isOpen) resetMobileInput();
             if (isOpen && furnaceOpen) setFurnaceOpen(false);
@@ -4236,6 +4177,7 @@
         }
 
         function setFurnaceOpen(isOpen, position = null) {
+            if (isOpen && (blockEditPending || blockEditUncertain)) return;
             if (furnacePending || furnaceSaveUncertain) return;
             mobileInventorySource = null;
             if (isOpen) resetMobileInput();
@@ -4276,7 +4218,7 @@
         document.querySelector('[data-close-furnace]').addEventListener('click', () => setFurnaceOpen(false));
 
         function addPaletteBlock(type) {
-            if (!isPlayerAdmin || !placeableBlockTypes.has(type)) return;
+            if (!creativeActive || !placeableBlockTypes.has(type)) return;
             const existingIndex = hotbarItems.findIndex(slot => slot?.type === type && slot.count < 99);
             const emptyIndex = hotbarItems.findIndex(slot => slot === null);
             const slotIndex = existingIndex >= 0 ? existingIndex : emptyIndex;
@@ -4304,7 +4246,7 @@
             if (itemDefinitions[previous]) adminItemSelect.value = previous;
         });
         document.getElementById('admin-item-add').addEventListener('click', () => {
-            if (!isPlayerAdmin) return;
+            if (!creativeActive) return;
             const type = adminItemSelect.value;
             if (!itemDefinitions[type]) {
                 adminItemMessage.textContent = 'Select an item.';
@@ -4332,53 +4274,6 @@
         blockPalette.querySelectorAll('[data-block-type]').forEach(button => {
             button.addEventListener('click', () => addPaletteBlock(button.dataset.blockType));
         });
-        const sparkBlockSearch = document.getElementById('spark-block-search');
-        const sparkBlockCategory = document.getElementById('spark-block-category');
-        const sparkBlockGrid = document.getElementById('spark-block-grid');
-        const sparkBlockPageStatus = document.getElementById('spark-block-page-status');
-        const sparkBlockPrevious = document.getElementById('spark-block-previous');
-        const sparkBlockNext = document.getElementById('spark-block-next');
-
-        function renderSparkBlockPalette() {
-            if (!sparkBlockGrid) return;
-            const query = sparkBlockSearch.value.trim().toLowerCase();
-            const category = sparkBlockCategory.value;
-            const filtered = [...sparkBlockDefinitions.values()]
-                .filter(definition => (category === 'all' || definition.category === category) &&
-                    (!query || `${definition.category}/${definition.label}`.toLowerCase().includes(query)))
-                .sort((a, b) => a.category.localeCompare(b.category) || a.label.localeCompare(b.label));
-            const pageCount = Math.ceil(filtered.length / sparkBlocksPerPage);
-            sparkBlockPage = Math.max(0, Math.min(sparkBlockPage, pageCount - 1));
-            const start = sparkBlockPage * sparkBlocksPerPage;
-            sparkBlockGrid.replaceChildren();
-            for (const definition of filtered.slice(start, start + sparkBlocksPerPage)) {
-                const button = document.createElement('button');
-                button.type = 'button';
-                button.className = 'palette-block';
-                button.dataset.blockType = definition.type;
-                button.title = `${definition.category} / ${definition.label}`;
-                const icon = document.createElement('canvas');
-                icon.className = 'item-icon';
-                icon.width = 40;
-                icon.height = 40;
-                drawItemIcon(icon, definition.type);
-                const label = document.createElement('span');
-                label.textContent = definition.label;
-                button.append(icon, label);
-                button.addEventListener('click', () => addPaletteBlock(definition.type));
-                sparkBlockGrid.appendChild(button);
-            }
-            sparkBlockPageStatus.textContent = filtered.length
-                ? `${start + 1}-${Math.min(start + sparkBlocksPerPage, filtered.length)} of ${filtered.length} · page ${sparkBlockPage + 1}/${pageCount}`
-                : 'No matching blocks';
-            sparkBlockPrevious.disabled = sparkBlockPage === 0;
-            sparkBlockNext.disabled = pageCount === 0 || sparkBlockPage >= pageCount - 1;
-        }
-
-        sparkBlockSearch.addEventListener('input', () => { sparkBlockPage = 0; renderSparkBlockPalette(); });
-        sparkBlockCategory.addEventListener('change', () => { sparkBlockPage = 0; renderSparkBlockPalette(); });
-        sparkBlockPrevious.addEventListener('click', () => { sparkBlockPage--; renderSparkBlockPalette(); });
-        sparkBlockNext.addEventListener('click', () => { sparkBlockPage++; renderSparkBlockPalette(); });
         blockPalette.querySelectorAll('[data-palette-page]').forEach(button => {
             button.addEventListener('click', () => setPalettePage(button.dataset.palettePage));
         });
@@ -4489,7 +4384,6 @@
             return null;
         }
 
-        let furnaceBreakPending = false;
         function minedItemType(type, tool) {
             if (type === 'coal_ore') return tool === 'wooden_pickaxe' || tool === 'stone_pickaxe' ? 'coal' : null;
             if (type === 'diamond_ore') return tool === 'stone_pickaxe' ? 'diamond' : null;
@@ -4497,7 +4391,31 @@
             return type;
         }
 
-        function performBlockAction(button, targetOverride = null, furnaceApproved = false) {
+        function submitBlockEdit(edit, onSuccess) {
+            if (!socket.connected || blockEditPending || blockEditUncertain || furnacePending || furnaceSaveUncertain) {
+                roomMessage.textContent = 'Wait for the connection and pending operations before editing.';
+                return;
+            }
+            blockEditPending = true;
+            socket.timeout(5000).emit('blockEdit', {...edit, expected: currentWorldEdit(edit.x, edit.y, edit.z)}, (error, result) => {
+                blockEditPending = false;
+                if (error) {
+                    blockEditUncertain = true;
+                    roomMessage.textContent = 'World edit confirmation was lost. Reload to synchronize before continuing.';
+                    window.alert(roomMessage.textContent);
+                    return;
+                }
+                if (!result?.ok || !result.edit) {
+                    roomMessage.textContent = result?.error || 'World edit failed.';
+                    return;
+                }
+                applyWorldEdit(result.edit);
+                onSuccess();
+            });
+        }
+
+        function performBlockAction(button, targetOverride = null) {
+            if (blockEditPending || blockEditUncertain) return;
             const target = targetOverride || findAimedBlock();
             if (!target) return;
             if (button === 0) {
@@ -4509,37 +4427,12 @@
                 const tool = hotbarItems[selectedHotbarIndex]?.type;
                 const inventoryType = minedItemType(minedType, tool);
                 if (inventoryType && !canStoreItem(inventoryType)) return;
-                if (placedType === 'furnace' && !furnaceApproved) {
-                    if (furnaceBreakPending) return;
-                    furnaceBreakPending = true;
-                    socket.timeout(5000).emit('blockEdit', {
-                        x: target.x, y: target.y, z: target.z, removed: removedBlocks.has(key), placedType: null
-                    }, (error, result) => {
-                        furnaceBreakPending = false;
-                        if (error || !result?.ok) {
-                            window.alert(result?.error || 'Could not break the furnace. Check your connection.');
-                            return;
-                        }
-                        performBlockAction(0, target, true);
-                    });
-                    return;
-                }
-                if (placedType) {
-                    placedBlocks.delete(key);
-                    const columnKey = terrainColumnKey(target.x, target.z);
-                    const column = placedColumns.get(columnKey);
-                    if (column) {
-                        column.delete(target.y);
-                        if (column.size === 0) placedColumns.delete(columnKey);
-                    }
-                } else {
-                    removedBlocks.add(key);
-                }
-                if (inventoryType) storeItem(inventoryType);
-                updateHotbar();
-                showItemNotification();
-                rebuildTerrainAroundEdit(target.x, target.y, target.z);
-                if (!furnaceApproved) socket.emit('blockEdit', currentWorldEdit(target.x, target.y, target.z));
+                submitBlockEdit({x: target.x, y: target.y, z: target.z,
+                    removed: placedType ? removedBlocks.has(key) : true, placedType: null}, () => {
+                    if (inventoryType) storeItem(inventoryType);
+                    updateHotbar();
+                    showItemNotification();
+                });
                 return;
             }
 
@@ -4572,19 +4465,17 @@
             );
             if (selected.type !== 'short_grass' && boxesOverlapStrict(playerBox, newBlockBox)) return;
 
-            startHeldItemSwing('place');
-            if (replaceGrass || selected.type === 'short_grass') removedBlocks.add(key);
-            placedBlocks.set(key, selected.type);
-            const columnKey = terrainColumnKey(x, z);
-            if (!placedColumns.has(columnKey)) placedColumns.set(columnKey, new Map());
-            placedColumns.get(columnKey).set(y, selected.type);
-            if (!isPlayerAdmin) {
-                selected.count--;
-                if (selected.count === 0) hotbarItems[selectedHotbarIndex] = null;
-            }
-            updateHotbar();
-            rebuildTerrainAroundEdit(x, y, z);
-            socket.emit('blockEdit', currentWorldEdit(x, y, z));
+            const selectedIndex = selectedHotbarIndex;
+            const consume = !creativeActive;
+            submitBlockEdit({x, y, z, removed: removedBlocks.has(key) || replaceGrass || selected.type === 'short_grass',
+                placedType: selected.type}, () => {
+                startHeldItemSwing('place');
+                if (consume) {
+                    selected.count--;
+                    if (selected.count === 0) hotbarItems[selectedIndex] = null;
+                }
+                updateHotbar();
+            });
         }
 
         renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
@@ -4592,6 +4483,8 @@
         // ==========================================
         // 🌐 【联机核心第二步】连接服务器 & 渲染其他玩家
         // ==========================================
+        let tribeMemberIds = new Set();
+        const tribeLocations = document.getElementById('tribe-locations');
         const socket = io({autoConnect: false, query: {room: roomId}});
         const social = createSocialUI({
             socket, currentRoom: roomId, joinRoom: leaveRoomAndGo,
@@ -4601,7 +4494,17 @@
                 look.dragging = false;
                 if (document.pointerLockElement === renderer.domElement) document.exitPointerLock();
             },
-            onDisconnect: () => { for (const id of Object.keys(otherPlayers)) removeRemotePlayer(id); },
+            onDisconnect: () => {
+                isRoomCreative = false;
+                setAdminStatus(isPlayerAdmin);
+                setBlockPaletteOpen(false);
+                tribeMemberIds.clear();
+                tribeLocations.replaceChildren();
+                for (const id of Object.keys(otherPlayers)) removeRemotePlayer(id);
+            },
+            onTribeUpdate: tribe => {
+                tribeMemberIds = new Set((tribe?.members || []).map(member => member.id));
+            },
             onRenamed: username => {
                 if (!accountSession) return;
                 accountSession.username = username;
@@ -4611,6 +4514,14 @@
                     document.getElementById('friends-message').textContent = 'Could not save updated name locally.';
                 }
             }
+        });
+        socket.on('roomPermissions', permissions => {
+            if (!permissions || !['member', 'admin', 'co-owner', 'owner'].includes(permissions.role) ||
+                typeof permissions.creative !== 'boolean') return;
+            isRoomCreative = permissions.creative;
+            roomSettings.hidden = !['owner', 'co-owner'].includes(permissions.role);
+            setAdminStatus(isPlayerAdmin);
+            if (!creativeActive) setBlockPaletteOpen(false);
         });
         socket.on('moderationAction', ({message}) => {
             accountReady = false;
@@ -4645,12 +4556,17 @@
             tag.position.set(0, 2.08, 0);
             tag.scale.set(1.25, 0.235, 1);
             avatar.root.add(tag);
-            otherPlayers[id] = { avatar, lastPosition: null, animation: {}, tag, nameCanvas, nameTexture, username: null };
+            const location = document.createElement('span');
+            location.className = 'tribe-location';
+            location.hidden = true;
+            tribeLocations.appendChild(location);
+            otherPlayers[id] = { avatar, lastPosition: null, animation: {}, tag, nameCanvas, nameTexture, username: null, location, accountId: null };
             scene.add(avatar.root);
         }
 
         function updateRemotePlayer(remotePlayer, playerData) {
             const username = typeof playerData.username === 'string' ? playerData.username : 'Player';
+            remotePlayer.accountId = playerData.accountId;
             if (remotePlayer.username !== username) {
                 remotePlayer.username = username;
                 const ctx = remotePlayer.nameCanvas.getContext('2d');
@@ -4664,7 +4580,9 @@
                 ctx.fillText(username, 256, 48, 492);
                 remotePlayer.nameTexture.needsUpdate = true;
             }
+
             const remoteEyeHeight = playerData.crouching ? crouchedPlayerEyeHeight : standingPlayerEyeHeight;
+            avatarFactory.setEquipment(remotePlayer.avatar, playerData.equipment);
             const position = new THREE.Vector3(playerData.x, playerData.y - remoteEyeHeight, playerData.z);
             const isMoving = typeof playerData.moving === 'boolean' ? playerData.moving : !!(remotePlayer.lastPosition &&
                 Math.hypot(remotePlayer.lastPosition.x - position.x, remotePlayer.lastPosition.z - position.z) > 0.01);
@@ -4691,6 +4609,34 @@
             };
         }
 
+        function updateTribeLocations(renderCamera) {
+            renderCamera.updateMatrixWorld();
+            for (const player of Object.values(otherPlayers)) {
+                if (!player.lastPosition || !tribeMemberIds.has(player.accountId)) {
+                    player.location.hidden = true;
+                    continue;
+                }
+                const target = player.lastPosition.clone().add(new THREE.Vector3(0, 2.2, 0));
+                const distance = Math.round(camera.position.distanceTo(target));
+                const cameraPoint = target.clone().applyMatrix4(renderCamera.matrixWorldInverse);
+                const projected = target.project(renderCamera);
+                let x = projected.x, y = projected.y;
+                if (!Number.isFinite(x) || !Number.isFinite(y)) { x = 0; y = -1; }
+                if (cameraPoint.z > 0) {
+                    x = -x; y = -y;
+                    const direction = Math.max(Math.abs(x), Math.abs(y));
+                    if (direction < 0.001) y = -1;
+                    else { x /= direction; y /= direction; }
+                }
+                const limit = Math.max(1, Math.abs(x) / 0.8, Math.abs(y) / 0.8);
+                x /= limit; y /= limit;
+                player.location.style.left = `${(x + 1) * 50}%`;
+                player.location.style.top = `${(1 - y) * 50}%`;
+                player.location.textContent = `${player.username} ${distance}m`;
+                player.location.hidden = false;
+            }
+        }
+
         socket.on('state', (serverPlayers) => {
             for (let id in serverPlayers) {
                 if (id === socket.id) continue;
@@ -4702,19 +4648,33 @@
             }
         });
 
+        const playerHealth = document.getElementById('player-health');
+        const playerHealthFill = document.getElementById('player-health-fill');
+        const playerHealthValue = document.getElementById('player-health-value');
+        socket.on('combatHealth', data => {
+            if (!data || !Number.isFinite(data.health)) return;
+            const health = Math.min(20, Math.max(0, data.health));
+            playerHealth.hidden = false;
+            playerHealth.setAttribute('aria-valuenow', String(health));
+            playerHealthFill.style.width = `${health / 20 * 100}%`;
+            playerHealthValue.textContent = `${Number(health.toFixed(2))} / 20`;
+            if (!data.dead) return;
+            restorePlayerStance(false);
+            camera.position.copy(spawnPosition);
+            velocityY = 0;
+            grounded = true;
+            resetMobileInput();
+            stopMining();
+            schedulePlayerSave();
+            roomMessage.textContent = `Defeated by ${data.attacker || 'another player'}. Your items were kept.`;
+        });
+        socket.on('disconnect', () => { playerHealth.hidden = true; });
+
         socket.on('blockEdit', edit => {
-            if (!sparkBlocksReady) {
-                pendingWorldEdits.push(edit);
-                return;
-            }
             applyWorldEdit(edit);
         });
 
         socket.on('worldEdits', edits => {
-            if (!sparkBlocksReady) {
-                pendingWorldEdits.push(...edits);
-                return;
-            }
             const dirtyColumns = new Map();
             for (const edit of edits) {
                 if (!applyWorldEdit(edit, false)) continue;
@@ -4723,12 +4683,15 @@
                 dirtyColumns.set(key, [edit.x, edit.z, previous ? Math.min(previous[2], edit.y) : edit.y]);
             }
             for (const [x, z, y] of dirtyColumns.values()) rebuildTerrainAroundEdit(x, y, z);
+            worldEditsReceived = true;
+            needsPlayerCollisionRecovery = true;
         });
 
         function removeRemotePlayer(id) {
             if (otherPlayers[id]) {
                 if (otherPlayers[id].avatar) scene.remove(otherPlayers[id].avatar.root);
                 otherPlayers[id].nameTexture.dispose();
+                otherPlayers[id].location.remove();
                 otherPlayers[id].tag.material.dispose();
                 delete otherPlayers[id];
             }
@@ -4784,7 +4747,6 @@
         const mobileControlSizeValue = document.getElementById('mobile-control-size-value');
         const highRenderRadiusInput = document.getElementById('high-render-radius');
         const highRenderRadiusValue = document.getElementById('high-render-radius-value');
-        const mediumRenderRadiusValue = document.getElementById('medium-render-radius-value');
         const lowRenderRadiusInput = document.getElementById('low-render-radius');
         const lowRenderRadiusValue = document.getElementById('low-render-radius-value');
         const renderScaleSelect = document.getElementById('render-scale');
@@ -4911,7 +4873,6 @@
             highRenderRadiusInput.max = String(Math.min(maxHighRenderRadius, low - 1));
             lowRenderRadiusInput.min = String(Math.max(minLowRenderRadius, high + 1));
             highRenderRadiusValue.textContent = `${high} CHUNKS`;
-            mediumRenderRadiusValue.textContent = `${mediumRenderRadius(high, low)} CHUNKS`;
             lowRenderRadiusValue.textContent = `${low} CHUNKS`;
         }
         function renderSettings() {
@@ -5121,6 +5082,7 @@
 
         function canUseMobileControls() {
             return mobileMode && accountReady && authScreen.hidden && !roomSwitching &&
+                !social.isOpen() &&
                 !playerInventoryOpen && !workbenchOpen && !furnaceOpen && blockPalette.hidden &&
                 settingsScreen.hidden && document.getElementById('admin-screen').hidden;
         }
@@ -5186,6 +5148,37 @@
         function startMining() {
             startHeldItemSwing();
             aimedBlock = findAimedBlock();
+            let target = null;
+            let nearest = aimedBlock ? blockRaycaster.ray.origin.distanceTo(aimedBlock.aimPoint) : Infinity;
+            for (const [id, player] of Object.entries(otherPlayers)) {
+                player.avatar.root.updateWorldMatrix(true, true);
+                const hit = blockRaycaster.intersectObject(player.avatar.pose, true)[0];
+                if (hit && hit.distance < nearest && hit.point.distanceTo(camera.position) <= blockReach) {
+                    nearest = hit.distance;
+                    target = id;
+                }
+            }
+            if (target) {
+                stopMining();
+                if (!socket.connected) {
+                    roomMessage.textContent = 'Cannot attack while disconnected.';
+                    return;
+                }
+                saveAccountProfile().then(() => {
+                    socket.timeout(4000).emit('attackPlayer', target, (error, result) => {
+                        if (error || !result) {
+                            roomMessage.textContent = 'Attack failed. Check your connection.';
+                        } else if (result.error && result.error !== 'Attack is cooling down.' &&
+                            result.error !== 'Target is protected after respawning.') {
+                            roomMessage.textContent = result.error;
+                        }
+                    });
+                }).catch(error => {
+                    console.error('Could not save player data before attacking:', error);
+                    roomMessage.textContent = 'Could not save your equipment before attacking.';
+                });
+                return;
+            }
             miningActive = !!aimedBlock && aimedBlock.type !== 'bedrock';
             miningTargetKey = aimedBlock ? blockKey(aimedBlock.x, aimedBlock.y, aimedBlock.z) : null;
             miningElapsed = 0;
@@ -5216,7 +5209,7 @@
             if (canUseMobileControls()) performBlockAction(2);
         });
         function toggleAdminFlight() {
-            if (!isPlayerAdmin || !accountReady || !authScreen.hidden || roomSwitching) return;
+            if (!creativeActive || !accountReady || !authScreen.hidden || roomSwitching) return;
             flying = !flying;
             velocityY = 0;
             grounded = false;
@@ -5489,9 +5482,16 @@
                 e.preventDefault();
                 return;
             }
-            if (social.isOpen()) return;
+            if (social.isOpen()) {
+                if (e.code === 'Enter' && !e.isComposing && !e.repeat &&
+                    (e.target === document.body || e.target === renderer.domElement)) {
+                    e.preventDefault();
+                    social.openChat();
+                }
+                return;
+            }
             if ((e.code === 'KeyT' || (e.code === 'Enter' && (e.target === document.body || e.target === renderer.domElement))) &&
-                !e.repeat && !isTextInputTarget(e.target) &&
+                !e.repeat && !e.isComposing && !isTextInputTarget(e.target) &&
                 settingsScreen.hidden && document.getElementById('admin-screen').hidden &&
                 !playerInventoryOpen && !workbenchOpen && !furnaceOpen && blockPalette.hidden) {
                 e.preventDefault();
@@ -5555,7 +5555,7 @@
         });
 
         renderer.domElement.addEventListener('mousedown', e => {
-            if (mobileMode) return;
+            if (mobileMode || social.isOpen()) return;
             if (e.button === 0) {
                 if (!authScreen.hidden || playerInventoryOpen || workbenchOpen || furnaceOpen || !blockPalette.hidden) return;
                 startMining();
@@ -5672,6 +5672,12 @@
             requestAnimationFrame(animate);
             if (roomSwitching) return;
             const dt = Math.min(clock.getDelta(), 0.05);
+            if (needsPlayerCollisionRecovery) {
+                needsPlayerCollisionRecovery = false;
+                if (!recoverEmbeddedPlayer(camera.position)) {
+                    console.warn('Player position overlaps solid blocks and could not be safely recovered.');
+                }
+            }
             updateThirdPersonFollow(dt);
             updateCameraMotionBlur(dt);
             playerSaveElapsed += dt;
@@ -5780,7 +5786,7 @@
                 if ((!sprintBrake.x && !sprintBrake.z) || sprintBrake.elapsed >= sprintBrakeDuration) sprintBrake = null;
             }
 
-            if (flying && isPlayerAdmin) {
+            if (flying && creativeActive) {
                 grounded = false;
                 velocityY = speed * ((move.flyUp ? 1 : 0) - (move.flyDown ? 1 : 0));
             }
@@ -5832,7 +5838,7 @@
                 moving: animationMoving, horizontalSpeed, forwardMove, strafeMove, mining: miningActive,
                 hand: gameSettings.dominantHand, sprinting: move.sprint && !crouching,
                 crouching,
-                swimming, floating, flying: flying && isPlayerAdmin, grounded, verticalSpeed: velocityY,
+                swimming, floating, flying: flying && creativeActive, grounded, verticalSpeed: velocityY,
                 facingYaw: avatarYaw,
                 headHit: headHitTimer > 0, braking, aimDirection: localAimDirection
             }, dt);
@@ -5855,7 +5861,7 @@
                 hand: gameSettings.dominantHand,
                 swimming,
                 floating,
-                flying: flying && isPlayerAdmin,
+                flying: flying && creativeActive,
                 grounded,
                 verticalSpeed: velocityY,
                 headHit: headHitTimer > 0,
@@ -5864,6 +5870,7 @@
 
             updateSunForPlayer();
             const renderCamera = updatePerspectiveCamera();
+            updateTribeLocations(renderCamera);
             atmosphere.visible = !!lighting && camera.position.y >= 0;
             atmosphere.position.copy(renderCamera.position);
             atmosphere.userData.updateClouds(renderCamera.position);
@@ -6013,8 +6020,47 @@
                 roomMessage.textContent = error.message;
             }
         });
+        async function roomManagement(action) {
+            if (!accountReady || !socket.connected) {
+                roomMessage.textContent = 'Connect to the room before managing players.';
+                return;
+            }
+            try {
+                const response = await fetch('/api/rooms/management', {
+                    method: action ? 'POST' : 'GET',
+                    headers: {'Content-Type': 'application/json', Authorization: `Bearer ${accountSession.token}`, 'X-Pixame-Room': roomId},
+                    ...(action ? {body: JSON.stringify(action)} : {})
+                });
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.error || 'Could not manage room players.');
+                if (action) return roomManagement(null);
+                const list = document.getElementById('room-management-list');
+                list.replaceChildren();
+                for (const player of result.players) {
+                    const row = document.createElement('div');
+                    row.textContent = `${player.username}: ${player.role}${player.creative ? ' / CREATIVE' : ''}`;
+                    list.appendChild(row);
+                }
+                roomMessage.textContent = '';
+            } catch (error) {
+                console.error('Room management failed:', error);
+                roomMessage.textContent = error.message;
+            }
+        }
+        document.getElementById('room-management-form').addEventListener('submit', event => {
+            event.preventDefault();
+            roomManagement({action: 'role', username: document.getElementById('room-management-player').value,
+                role: document.getElementById('room-management-role').value});
+        });
+        for (const [id, creative] of [['room-creative-on', true], ['room-creative-off', false]]) {
+            document.getElementById(id).addEventListener('click', () => roomManagement({
+                action: 'mode', username: document.getElementById('room-management-player').value, creative
+            }));
+        }
+        document.getElementById('room-management-refresh').addEventListener('click', () => roomManagement(null));
+        roomSettings.addEventListener('toggle', () => { if (roomSettings.open) roomManagement(null); });
         async function leaveRoomAndGo(nextRoom = null) {
-            if (accountInitializing || authSubmit.disabled || furnacePending || furnaceSaveUncertain) {
+            if (accountInitializing || authSubmit.disabled || furnacePending || furnaceSaveUncertain || blockEditPending || blockEditUncertain) {
                 roomMessage.textContent = 'Wait for the current operation to finish before switching rooms.';
                 return;
             }

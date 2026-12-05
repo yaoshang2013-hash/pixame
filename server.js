@@ -5,6 +5,8 @@ const path = require('path');
 const crypto = require('crypto');
 const { Server } = require('socket.io');
 const { OAuth2Client } = require('google-auth-library');
+const equipment = require('./equipment.js');
+const { chunkSize } = require('./biomes.js');
 
 const app = express();
 const server = http.createServer(app);
@@ -22,6 +24,7 @@ app.use((request, response, next) => {
     return response.sendStatus(400);
   }
   const requestedPath = path.resolve(__dirname, `.${pathname.replace(/\\/g, '/')}`);
+  if (!path.relative(path.join(__dirname, 'chat.json'), requestedPath)) return response.sendStatus(404);
   try {
     const saved = fs.existsSync(saveDirectory) ? fs.realpathSync(saveDirectory) : saveDirectory;
     const requested = fs.existsSync(requestedPath) ? fs.realpathSync(requestedPath) : requestedPath;
@@ -35,100 +38,14 @@ app.use((request, response, next) => {
   }
   next();
 });
-const sparkBlockDirectory = path.join(__dirname, 'spark', 'block');
-const sparkBlockDefinitions = new Map();
-const sparkBlockModelDirectory = path.join(__dirname, 'models', 'blocks');
-const sparkBlockModelFamilies = new Set(['armchair', 'chair', 'stool', 'table', 'balustrade', 'picket_fence']);
-const sparkBlockModels = new Map();
-const sparkNamedBlockModels = new Map();
-function discoverSparkBlocks(directory = sparkBlockDirectory, relativeDirectory = '') {
-  if (!fs.existsSync(directory)) return;
-  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-    const relativePath = path.join(relativeDirectory, entry.name);
-    if (entry.isDirectory()) {
-      discoverSparkBlocks(path.join(directory, entry.name), relativePath);
-      continue;
-    }
-    if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.png') || relativePath.toLowerCase() === 'empty.png') continue;
-    const relativeName = relativePath.replace(/\.png$/i, '').split(path.sep).join('/');
-    const type = `spark:${relativeName}`;
-    const parts = relativeName.split('/');
-    const category = parts[0];
-    const label = parts.slice(1).join(' / ').replace(/[_-]+/g, ' ').replace(/\b\w/g, char => char.toUpperCase()) || category;
-    sparkBlockDefinitions.set(type, {
-      type,
-      category,
-      label,
-      textureUrl: `/spark/block/${relativeName.split('/').map(encodeURIComponent).join('/')}.png`
-    });
-  }
-}
-discoverSparkBlocks();
-function discoverSparkBlockModels(directory = sparkBlockModelDirectory) {
-  if (!fs.existsSync(directory)) return;
-  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-    const filePath = path.join(directory, entry.name);
-    if (entry.isDirectory()) {
-      discoverSparkBlockModels(filePath);
-      continue;
-    }
-    if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.json')) continue;
-    let modelFile;
-    try {
-      modelFile = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    } catch (error) {
-      console.error(`Failed to load Spark block model ${filePath}:`, error);
-      continue;
-    }
-    for (const geometry of modelFile['minecraft:geometry'] || []) {
-      const identifier = geometry.description?.identifier;
-      const family = identifier?.match(/^geometry\.spark\.(armchair|chair|stool|table|balustrade|picket_fence)$/)?.[1];
-      if (family && sparkBlockModelFamilies.has(family)) sparkBlockModels.set(family, geometry);
-      if (typeof identifier !== 'string') continue;
-      if (sparkNamedBlockModels.has(identifier)) sparkNamedBlockModels.set(identifier, null);
-      else sparkNamedBlockModels.set(identifier, geometry);
-    }
-  }
-}
-discoverSparkBlockModels();
-function discoverNamedSparkModels() {
-  const matched = [];
-  for (const definition of sparkBlockDefinitions.values()) {
-    const parts = definition.type.slice('spark:'.length).split('/');
-    if (parts.length !== 2) continue;
-    const names = [`geometry.spark.realism.${parts[1]}`, `geometry.spark.${parts[1]}`];
-    const candidates = names.filter(name => sparkNamedBlockModels.has(name));
-    if (candidates.length !== 1) continue;
-    const geometry = sparkNamedBlockModels.get(candidates[0]);
-    if (!geometry || !Array.isArray(geometry.bones)) continue;
-    const cubes = geometry.bones.flatMap(bone => bone.cubes || []);
-    if (cubes.length === 0 || cubes.some(cube => cube.uv && !Array.isArray(cube.uv) &&
-      Object.values(cube.uv).some(face => face.material_instance && face.material_instance !== 'default'))) continue;
-    const file = path.join(sparkBlockDirectory, parts[0], `${parts[1]}.png`);
-    const header = Buffer.alloc(24);
-    const fd = fs.openSync(file, 'r');
-    let bytesRead;
-    try {
-      bytesRead = fs.readSync(fd, header, 0, header.length, 0);
-    } finally {
-      fs.closeSync(fd);
-    }
-    if (bytesRead !== 24 || header.toString('hex', 0, 8) !== '89504e470d0a1a0a' ||
-      header.readUInt32BE(16) !== geometry.description.texture_width ||
-      header.readUInt32BE(20) !== geometry.description.texture_height) continue;
-    matched.push({ type: definition.type, geometry });
-  }
-  return matched;
-}
-const namedSparkModels = discoverNamedSparkModels();
 app.use(express.static(__dirname));
 
 const treeSpecies = ['spruce', 'jungle', 'acacia', 'cherry', 'birch', 'dark_oak'];
 const treeWoodTypes = new Set(['wood', ...treeSpecies.map(species => `${species}_wood`)]);
 const blockTypes = new Set(['grass', 'short_grass', 'dirt', 'sand', 'snow', 'stone', 'iron_ore', 'coal_ore', 'gold_ore', 'diamond_ore', 'wood', 'leaves', 'planks', 'crafting_table', 'furnace',
-  'moss_block', 'packed_ice', 'glow_mushroom', 'mushroom_stem', 'relic_stone', 'prism_tile',
-  ...treeSpecies.flatMap(species => [`${species}_wood`, `${species}_leaves`]), ...sparkBlockDefinitions.keys()]);
-const itemTypes = new Set([...blockTypes, 'iron_ingot', 'gold_ingot', 'coal', 'diamond', 'sticks', 'wooden_pickaxe', 'stone_pickaxe', 'wooden_axe', 'stone_axe', 'wooden_sword', 'stone_sword', 'torch']);
+  'moss_block', 'packed_ice', 'glow_mushroom', 'mushroom_stem', 'relic_stone', 'prism_tile', 'protector',
+  ...treeSpecies.flatMap(species => [`${species}_wood`, `${species}_leaves`])]);
+const itemTypes = new Set([...blockTypes, 'iron_ingot', 'gold_ingot', 'coal', 'diamond', 'sticks', 'wooden_pickaxe', 'stone_pickaxe', 'wooden_axe', 'stone_axe', 'wooden_sword', 'stone_sword', 'torch', ...Object.keys(equipment.definitions)]);
 const accountSavePath = path.join(saveDirectory, 'accounts.json');
 const playerSavePath = path.join(saveDirectory, 'players.json');
 const furnaceSavePath = path.join(saveDirectory, 'furnace-state.json');
@@ -146,14 +63,6 @@ app.get('/api/auth/google-config', (request, response) => {
   response.json({ clientId: googleClientId });
 });
 
-app.get('/api/spark-blocks', (request, response) => {
-  response.set('Cache-Control', 'no-store');
-  response.json(Array.from(sparkBlockDefinitions.values()));
-});
-app.get('/api/spark-block-models', (request, response) => {
-  response.set('Cache-Control', 'no-store');
-  response.json([...Array.from(sparkBlockModels, ([family, geometry]) => ({ family, geometry })), ...namedSparkModels]);
-});
 app.get('/api/legacy-block-textures', (request, response) => {
   response.json({ available: fs.existsSync(path.join(__dirname, 'block', 'stone.png')) });
 });
@@ -261,6 +170,7 @@ function validSlots(slots, expectedLength) {
 
 function validPlayerProfile(profile) {
   return profile && validSlots(profile.hotbarItems, 8) && validSlots(profile.backpackItems, 27) &&
+    (profile.equipment === undefined || equipment.validEquipment(profile.equipment)) &&
     Number.isInteger(profile.selectedHotbarIndex) && profile.selectedHotbarIndex >= 0 && profile.selectedHotbarIndex < 8 &&
     profile.position && ['x', 'y', 'z'].every(axis => Number.isFinite(profile.position[axis]) && Math.abs(profile.position[axis]) < 100000);
 }
@@ -436,14 +346,16 @@ app.post('/api/player-profile', (request, response) => {
   if (!validPlayerProfile(request.body)) return response.status(400).json({ error: 'Invalid player profile.' });
   const revision = profileRevisions[account.id] || 0;
   if (request.get('x-profile-revision') !== String(revision)) return response.status(409).json({ error: 'Player data changed in another session. Sign in again.' });
+  const profile = request.body.equipment === undefined && equipment.validEquipment(playerProfiles[account.id]?.equipment)
+    ? { ...request.body, equipment: playerProfiles[account.id].equipment } : request.body;
   const nextRevisions = { ...profileRevisions, [account.id]: revision + 1 };
   try {
-    saveJson(furnaceSavePath, { profiles: { ...playerProfiles, [account.id]: request.body }, furnaces, revisions: nextRevisions });
+    saveJson(furnaceSavePath, { profiles: { ...playerProfiles, [account.id]: profile }, furnaces, revisions: nextRevisions });
   } catch (error) {
     console.error('Failed to save player profile:', error);
     return response.status(500).json({ error: 'Could not save the player profile.' });
   }
-  playerProfiles[account.id] = request.body;
+  playerProfiles[account.id] = profile;
   profileRevisions[account.id] = revision + 1;
   return response.json({ revision: revision + 1 });
 });
@@ -451,26 +363,58 @@ app.post('/api/player-profile', (request, response) => {
 function isValidWorldEdit(edit) {
   return edit && Number.isInteger(edit.x) && Number.isInteger(edit.y) && Number.isInteger(edit.z)
     && typeof edit.removed === 'boolean'
-    && (edit.placedType === null || blockTypes.has(edit.placedType));
+    && (edit.placedType === null || blockTypes.has(edit.placedType))
+    && (edit.placedType === 'protector'
+      ? typeof edit.protectorTribe === 'string' && /^[a-f0-9-]{36}$/i.test(edit.protectorTribe)
+      : edit.protectorTribe === undefined);
+}
+
+function isRetiredBlockType(type) {
+  return typeof type === 'string' && type.startsWith('spark:');
 }
 
 function loadWorldEdits(worldSavePath, strict = false) {
   if (!fs.existsSync(worldSavePath)) return new Map();
+  let edits;
+  let removedCount = 0;
   try {
     const savedEdits = JSON.parse(fs.readFileSync(worldSavePath, 'utf8'));
     if (!Array.isArray(savedEdits)) throw new Error('World save must contain an array of edits.');
-    const edits = new Map();
+    edits = new Map();
     for (const edit of savedEdits) {
-      if (!isValidWorldEdit(edit)) throw new Error('World save contains an invalid edit.');
-      edits.set(`${edit.x},${edit.y},${edit.z}`, edit);
+      const retired = isRetiredBlockType(edit?.placedType);
+      const migrated = retired ? { ...edit, placedType: null } : edit;
+      if (!isValidWorldEdit(migrated)) throw new Error('World save contains an invalid edit.');
+      if (retired) removedCount++;
+      edits.set(`${migrated.x},${migrated.y},${migrated.z}`, migrated);
     }
     console.log(`Loaded ${edits.size} world edits from ${worldSavePath}`);
-    return edits;
   } catch (error) {
     console.error(`Failed to load world save at ${worldSavePath}:`, error);
     if (strict) throw error;
     return new Map();
   }
+  if (removedCount) {
+    saveJson(worldSavePath, Array.from(edits.values()));
+    console.log(`Removed ${removedCount} retired blocks from ${worldSavePath}`);
+  }
+  return edits;
+}
+
+function removeRetiredInventoryItems(profiles) {
+  let removedCount = 0;
+  for (const profile of Object.values(profiles)) {
+    if (!profile || typeof profile !== 'object') continue;
+    for (const key of ['hotbarItems', 'backpackItems']) {
+      if (!Array.isArray(profile[key])) continue;
+      profile[key] = profile[key].map(slot => {
+        if (!isRetiredBlockType(slot?.type)) return slot;
+        removedCount++;
+        return null;
+      });
+    }
+  }
+  return removedCount;
 }
 
 function loadTribes(filePath) {
@@ -490,7 +434,15 @@ function loadTribes(filePath) {
             !tribe.members.every(id => typeof id === 'string' && uuid.test(id) && !members.has(id) && !!members.add(id)) ||
             !tribe.invited.every(id => typeof id === 'string' && uuid.test(id)) ||
             new Set(tribe.invited).size !== tribe.invited.length ||
-            tribe.invited.some(id => tribe.members.includes(id))) return false;
+            tribe.invited.some(id => tribe.members.includes(id)) ||
+            (tribe.roles !== undefined && (!tribe.roles || typeof tribe.roles !== 'object' || Array.isArray(tribe.roles) ||
+              !Object.entries(tribe.roles).every(([id, value]) => id !== tribe.owner && tribe.members.includes(id) &&
+                value && ['co-owner', 'admin'].includes(value.role) &&
+                typeof value.title === 'string' && value.title.length <= 24))) ||
+            (tribe.removed !== undefined && (!Array.isArray(tribe.removed) ||
+              new Set(tribe.removed).size !== tribe.removed.length ||
+              !tribe.removed.every(id => typeof id === 'string' && uuid.test(id) && !tribe.members.includes(id)))) ||
+            (tribe.announcement !== undefined && (typeof tribe.announcement !== 'string' || tribe.announcement.length > 200))) return false;
         ids.add(tribe.id);
         names.add(tribe.name.toLowerCase());
         return true;
@@ -512,17 +464,37 @@ function createRoom(id) {
       throw new Error(`Invalid room state for ${id}; refusing to overwrite player data.`);
     }
   }
+  const worldEdits = loadWorldEdits(worldPath, !legacy);
+  const playerProfiles = state ? state.profiles : legacy ? loadJson(playerSavePath, {}) : {};
+  const removedItems = removeRetiredInventoryItems(playerProfiles);
+  if (removedItems) {
+    const profilePath = state ? furnacePath : playerSavePath;
+    saveJson(profilePath, state ? { ...state, profiles: playerProfiles } : playerProfiles);
+    console.log(`Removed ${removedItems} retired inventory stacks from ${profilePath}`);
+  }
+  const tribes = loadTribes(path.join(directory, 'tribes.json'));
+  const claims = new Map();
+  for (const edit of worldEdits.values()) {
+    if (edit.placedType !== 'protector') continue;
+    const key = `${Math.floor(edit.x / chunkSize)},${Math.floor(edit.z / chunkSize)}`;
+    if (claims.has(key) || !tribes.some(tribe => tribe.id === edit.protectorTribe)) {
+      throw new Error(`Invalid protected chunk in ${worldPath}; refusing to load the room.`);
+    }
+    claims.set(key, edit);
+  }
   return {
     id,
     worldSavePath: worldPath,
     furnaceSavePath: furnacePath,
     tribeSavePath: path.join(directory, 'tribes.json'),
-    tribes: loadTribes(path.join(directory, 'tribes.json')),
-    worldEdits: loadWorldEdits(worldPath, !legacy),
-    playerProfiles: state ? state.profiles : legacy ? loadJson(playerSavePath, {}) : {},
+    tribes,
+    claims,
+    worldEdits,
+    playerProfiles,
     furnaces: state ? state.furnaces : {},
     profileRevisions: state?.revisions || {},
-    players: {}
+    players: {},
+    combat: new Map()
   };
 }
 const initialRoomRegistry = {
@@ -538,6 +510,15 @@ if (!roomRegistry || typeof roomRegistry !== 'object' || Array.isArray(roomRegis
         typeof room.owner === 'string' && /^[a-f0-9-]{36}$/i.test(room.owner) &&
         typeof room.private === 'boolean' && Array.isArray(room.invited) &&
         room.invited.every(id => typeof id === 'string' && /^[a-f0-9-]{36}$/i.test(id)) &&
+        (room.staff === undefined || room.staff && typeof room.staff === 'object' && !Array.isArray(room.staff) &&
+          Object.entries(room.staff).every(([id, role]) => /^[a-f0-9-]{36}$/i.test(id) && id !== room.owner &&
+            (role === 'co-owner' || role === 'admin'))) &&
+        (room.creative === undefined || Array.isArray(room.creative) &&
+          new Set(room.creative).size === room.creative.length &&
+          room.creative.every(id => typeof id === 'string' && /^[a-f0-9-]{36}$/i.test(id))) &&
+        (room.invitedBy === undefined || room.invitedBy && typeof room.invitedBy === 'object' &&
+          !Array.isArray(room.invitedBy) && Object.entries(room.invitedBy).every(([id, issuer]) =>
+            room.invited.includes(id) && typeof issuer === 'string' && /^[a-f0-9-]{36}$/i.test(issuer))) &&
         Number.isSafeInteger(room.accessVersion) && room.accessVersion >= 0 &&
         ((room.passwordSalt === null && room.passwordHash === null) ||
           (!room.private && /^[a-f0-9]{32}$/.test(room.passwordSalt) && /^[a-f0-9]{128}$/.test(room.passwordHash))))) ||
@@ -548,6 +529,23 @@ const rooms = new Map([['legacy', createRoom('legacy')]]);
 const roomPasswordGrants = new Map();
 const roomGrandfathered = new Map();
 const roomAttempts = new Map();
+function roomRank(entry, accountId) {
+  if (!entry?.owner || !accountId) return 0;
+  if (entry.owner === accountId) return 3;
+  return entry.staff?.[accountId] === 'co-owner' ? 2 : entry.staff?.[accountId] === 'admin' ? 1 : 0;
+}
+function roomCreative(roomId, account) {
+  return isAdmin(account) || !!roomRegistry[roomId]?.creative?.includes(account.id);
+}
+function validRoomInvitation(entry, accountId, relationships = friends) {
+  if (!entry.invited.includes(accountId)) return false;
+  const issuer = entry.invitedBy?.[accountId] || entry.owner;
+  return roomRank(entry, issuer) >= 1 &&
+    relationships.friendships.some(pair => pair.includes(issuer) && pair.includes(accountId)) &&
+    !relationships.blocks.some(([a, b]) =>
+      (a === issuer && b === accountId) || (a === accountId && b === issuer) ||
+      (a === entry.owner && b === accountId) || (a === accountId && b === entry.owner));
+}
 function getRoom(id) {
   if (id !== 'legacy' && (!Object.hasOwn(roomRegistry, id) || !roomRegistry[id].active)) return null;
   if (!rooms.has(id)) rooms.set(id, createRoom(id));
@@ -560,11 +558,10 @@ function roomAccessAllowed(id, account, token, allowExisting = false) {
   if (!entry?.active) return false;
   if (!entry.owner) return true;
   if (!account) return false;
-  if (entry.owner === account.id) return true;
+  if (roomRank(entry, account.id)) return !blockedBetween(entry.owner, account.id);
   if (allowExisting && roomGrandfathered.get(id)?.has(account.id) &&
       Array.from(io.sockets.sockets.values()).some(socket => socket.data.room?.id === id && socket.data.account.id === account.id)) return true;
-  if (entry.private) return entry.invited.includes(account.id) && areFriends(entry.owner, account.id) &&
-    !blockedBetween(entry.owner, account.id);
+  if (entry.private) return validRoomInvitation(entry, account.id);
   if (!entry.passwordHash) return true;
   return roomPasswordGrants.get(token)?.get(id) === entry.accessVersion;
 }
@@ -611,7 +608,10 @@ app.get('/api/rooms/current', requireAccount, (request, response) => {
   if (typeof id !== 'string' || !roomAccessAllowed(id, request.account, requestToken(request), true)) {
     return response.status(403).json({error: 'Room access is required.'});
   }
-  response.json({...roomDescription(id, roomRegistry[id]), isOwner: roomRegistry[id].owner === request.account.id});
+  const entry = roomRegistry[id];
+  response.json({...roomDescription(id, entry), isOwner: entry.owner === request.account.id,
+    role: ['member', 'admin', 'co-owner', 'owner'][roomRank(entry, request.account.id)],
+    creative: roomCreative(id, request.account)});
 });
 
 app.post('/api/rooms/join', requireAccount, async (request, response) => {
@@ -623,7 +623,8 @@ app.post('/api/rooms/join', requireAccount, async (request, response) => {
     if (!roomRateLimit(`create:${request.account.id}`, 5, 60000) ||
         !roomRateLimit(`create-ip:${request.ip}`, 20, 60000)) return response.status(429).json({error: 'Please wait before creating more rooms.'});
     if (Object.keys(roomRegistry).length >= 10000) return response.status(503).json({error: 'The server room limit has been reached.'});
-    entry = {seed: crypto.randomInt(1, 2147483647), active: true};
+    entry = {seed: crypto.randomInt(1, 2147483647), active: true, owner: request.account.id,
+      private: false, invited: [], passwordSalt: null, passwordHash: null, accessVersion: 0};
     try {
       saveJson(roomRegistryPath, {...roomRegistry, [id]: entry});
       roomRegistry = {...roomRegistry, [id]: entry};
@@ -671,7 +672,7 @@ app.post('/api/rooms/create', requireAccount, (request, response) => {
 app.post('/api/rooms/settings', requireAccount, async (request, response) => {
   const {id, private: isPrivate, password} = request.body || {};
   const entry = typeof id === 'string' && Object.hasOwn(roomRegistry, id) ? roomRegistry[id] : null;
-  if (!entry?.active || entry.owner !== request.account.id) return response.status(403).json({error: 'Only the room owner can change its settings.'});
+  if (!entry?.active || roomRank(entry, request.account.id) < 2) return response.status(403).json({error: 'Only the room owner or co-owner can change its settings.'});
   if (!Array.from(io.sockets.sockets.values()).some(socket => socket.data.room?.id === id && socket.data.account.id === request.account.id)) {
     return response.status(403).json({error: 'Enter the room to change its settings.'});
   }
@@ -700,6 +701,75 @@ app.post('/api/rooms/settings', requireAccount, async (request, response) => {
       .filter(socket => socket.data.room?.id === id).map(socket => socket.data.account.id)));
   }
   response.json(roomDescription(id, updated));
+});
+
+app.get('/api/rooms/management', requireAccount, (request, response) => {
+  const entry = roomRegistry[request.room.id];
+  const rank = roomRank(entry, request.account.id);
+  if (rank < 1) return response.status(403).json({error: 'Room staff access is required.'});
+  const ids = new Set([entry.owner, ...Object.keys(entry.staff || {}), ...(entry.creative || [])]);
+  for (const socket of io.sockets.sockets.values()) {
+    if (socket.data.room === request.room) ids.add(socket.data.account.id);
+  }
+  const players = Array.from(ids, id => {
+    const account = Object.values(accounts).find(item => item.id === id);
+    return account ? {id, username: account.username,
+      role: ['member', 'admin', 'co-owner', 'owner'][roomRank(entry, id)],
+      creative: !!entry.creative?.includes(id)} : null;
+  }).filter(Boolean);
+  response.json({players, role: ['member', 'admin', 'co-owner', 'owner'][rank]});
+});
+
+app.post('/api/rooms/management', requireAccount, (request, response) => {
+  const room = request.room;
+  const entry = roomRegistry[room.id];
+  const rank = roomRank(entry, request.account.id);
+  if (rank < 2) return response.status(403).json({error: 'Only the room owner or co-owner can manage roles and modes.'});
+  const name = typeof request.body?.username === 'string' ? request.body.username.trim().toLowerCase() : '';
+  const target = Object.values(accounts).find(item => item.id === request.body?.id ||
+    name && (item.username.toLowerCase() === name || item.id.toLowerCase() === name));
+  if (!target) return response.status(404).json({error: 'Player not found.'});
+  const targetRank = roomRank(entry, target.id);
+  const updated = {...entry, staff: {...entry.staff}, creative: [...(entry.creative || [])]};
+  if (request.body.action === 'role') {
+    const role = request.body.role;
+    const newRank = role === 'co-owner' ? 2 : role === 'admin' ? 1 : role === 'member' ? 0 : -1;
+    if (newRank < 0) return response.status(400).json({error: 'Invalid room role.'});
+    if (target.id === request.account.id || targetRank >= rank || newRank >= rank) {
+      return response.status(403).json({error: 'You can only manage lower room roles.'});
+    }
+    if (newRank) updated.staff[target.id] = role;
+    else delete updated.staff[target.id];
+  } else if (request.body.action === 'mode') {
+    if (typeof request.body.creative !== 'boolean') return response.status(400).json({error: 'Invalid game mode.'});
+    if (target.id !== request.account.id && targetRank >= rank) {
+      return response.status(403).json({error: 'You can only change the mode of a lower-ranked player.'});
+    }
+    updated.creative = updated.creative.filter(id => id !== target.id);
+    if (request.body.creative) updated.creative.push(target.id);
+  } else return response.status(400).json({error: 'Invalid room management action.'});
+  try {
+    saveJson(roomRegistryPath, {...roomRegistry, [room.id]: updated});
+    roomRegistry = {...roomRegistry, [room.id]: updated};
+  } catch (error) {
+    console.error('Failed to save room permissions:', error);
+    return response.status(500).json({error: 'Could not save room permissions.'});
+  }
+  for (const socket of io.sockets.sockets.values()) {
+    if (socket.data.room !== room) continue;
+    socket.emit('roomPermissions', {
+      role: ['member', 'admin', 'co-owner', 'owner'][roomRank(updated, socket.data.account.id)],
+      creative: roomCreative(room.id, socket.data.account)
+    });
+    if (updated.private && request.body.action === 'role' &&
+        (socket.data.account.id === target.id || updated.invitedBy?.[socket.data.account.id] === target.id) &&
+        !roomAccessAllowed(room.id, socket.data.account, socket.handshake.auth?.token, true)) {
+      roomGrandfathered.get(room.id)?.delete(socket.data.account.id);
+      socket.emit('roomAccessRevoked', {message: 'Room access ended after a role change.'});
+      socket.disconnect(true);
+    }
+  }
+  response.json({ok: true});
 });
 
 function requireAdmin(request, response, next) {
@@ -790,13 +860,23 @@ app.post('/api/admin/moderation', requireAdmin, (request, response) => {
   response.json({ ok: true });
 });
 
+function tribeRank(tribe, accountId) {
+  if (!tribe?.members.includes(accountId)) return 0;
+  if (tribe.owner === accountId) return 3;
+  return tribe.roles?.[accountId]?.role === 'co-owner' ? 2 : tribe.roles?.[accountId]?.role === 'admin' ? 1 : 0;
+}
+
 function tribeView(room, accountId) {
   const accountName = id => Object.values(accounts).find(account => account.id === id)?.username || 'Unknown player';
   const tribe = room.tribes.find(entry => entry.members.includes(accountId));
   return {
     tribe: tribe ? {
       id: tribe.id, name: tribe.name, isLeader: tribe.owner === accountId,
-      members: tribe.members.map(id => ({id, username: accountName(id), isLeader: id === tribe.owner}))
+      role: ['member', 'admin', 'co-owner', 'owner'][tribeRank(tribe, accountId)],
+      announcement: tribe.announcement || '',
+      removed: tribeRank(tribe, accountId) >= 2 ? (tribe.removed || []).map(id => ({id, username: accountName(id)})) : [],
+      members: tribe.members.map(id => ({id, username: accountName(id), isLeader: id === tribe.owner,
+        role: ['member', 'admin', 'co-owner', 'owner'][tribeRank(tribe, id)], title: tribe.roles?.[id]?.title || ''}))
     } : null,
     invites: room.tribes.filter(entry => entry.invited.includes(accountId))
       .map(entry => ({id: entry.id, name: entry.name, leader: accountName(entry.owner)}))
@@ -813,7 +893,9 @@ app.post('/api/tribe', requireAccount, (request, response) => {
   const action = request.body?.action;
   const tribes = structuredClone(room.tribes);
   const own = tribes.find(entry => entry.members.includes(accountId));
+  let invitationTarget = null;
   const leaderOnly = () => own && own.owner === accountId;
+  const rank = tribeRank(own, accountId);
   if (action === 'create') {
     const name = typeof request.body.name === 'string' ? request.body.name.trim() : '';
     if (own) return response.status(409).json({error: 'You already belong to a tribe in this room.'});
@@ -824,9 +906,9 @@ app.post('/api/tribe', requireAccount, (request, response) => {
       return response.status(409).json({error: 'That tribe name is already in use.'});
     }
     for (const entry of tribes) entry.invited = entry.invited.filter(id => id !== accountId);
-    tribes.push({id: crypto.randomUUID(), name, owner: accountId, members: [accountId], invited: []});
+    tribes.push({id: crypto.randomUUID(), name, owner: accountId, members: [accountId], invited: [], roles: {}, removed: [], announcement: ''});
   } else if (action === 'invite' || action === 'remove') {
-    if (!leaderOnly()) return response.status(403).json({error: 'Only the tribe leader can manage members.'});
+    if (rank < 1) return response.status(403).json({error: 'Only tribe staff can manage members.'});
     const name = typeof request.body.username === 'string' ? request.body.username.trim().toLowerCase() : '';
     const target = action === 'remove'
       ? Object.values(accounts).find(entry => entry.id === request.body.id)
@@ -839,10 +921,48 @@ app.post('/api/tribe', requireAccount, (request, response) => {
       }
       if (own.invited.includes(target.id)) return response.status(409).json({error: 'That player is already invited.'});
       own.invited.push(target.id);
+      invitationTarget = target.id;
     } else {
       if (!own.members.includes(target.id)) return response.status(404).json({error: 'That player is not a tribe member.'});
+      if (tribeRank(own, target.id) >= rank) return response.status(403).json({error: 'You can only remove lower-ranked members.'});
       own.members = own.members.filter(id => id !== target.id);
+      if (own.roles) delete own.roles[target.id];
+      own.removed = [...new Set([...(own.removed || []), target.id])];
     }
+  } else if (action === 'role') {
+    if (rank < 2) return response.status(403).json({error: 'Only tribe leaders can manage roles.'});
+    const target = request.body.id;
+    const role = request.body.role;
+    const newRank = role === 'co-owner' ? 2 : role === 'admin' ? 1 : role === 'member' ? 0 : -1;
+    if (!own.members.includes(target)) return response.status(404).json({error: 'That player is not a tribe member.'});
+    if (newRank < 0) return response.status(400).json({error: 'Invalid tribe role.'});
+    if (target === accountId || tribeRank(own, target) >= rank || newRank >= rank) {
+      return response.status(403).json({error: 'You can only manage lower tribe roles.'});
+    }
+    own.roles ||= {};
+    if (newRank) own.roles[target] = {role, title: newRank === 1 ? own.roles[target]?.title || '' : ''};
+    else delete own.roles[target];
+  } else if (action === 'title') {
+    if (rank < 2) return response.status(403).json({error: 'Only tribe leaders can set administrator titles.'});
+    const target = request.body.id;
+    const title = typeof request.body.title === 'string' ? request.body.title.trim() : null;
+    if (tribeRank(own, target) !== 1) return response.status(400).json({error: 'Choose a tribe administrator.'});
+    if (title === null || title.length > 24 || /[\u0000-\u001f\u007f]/.test(title)) return response.status(400).json({error: 'Title must be at most 24 characters on one line.'});
+    own.roles[target].title = title;
+  } else if (action === 'announce') {
+    if (rank < 2) return response.status(403).json({error: 'Only tribe leaders can post announcements.'});
+    const text = typeof request.body.text === 'string' ? request.body.text.trim() : null;
+    if (!text || text.length > 200 || /[\u0000-\u001f\u007f]/.test(text)) return response.status(400).json({error: 'Announcement must contain 1-200 characters on one line.'});
+    own.announcement = text;
+  } else if (action === 'restore') {
+    if (rank < 2) return response.status(403).json({error: 'Only tribe leaders can restore members.'});
+    const target = request.body.id;
+    if (!(own.removed || []).includes(target)) return response.status(404).json({error: 'Player is not on the removed list.'});
+    if (tribes.some(entry => entry.members.includes(target))) return response.status(409).json({error: 'That player already belongs to a tribe in this room.'});
+    if (blockedBetween(own.owner, target) || blockedBetween(accountId, target)) return response.status(403).json({error: 'That player cannot be restored.'});
+    own.members.push(target);
+    own.removed = own.removed.filter(id => id !== target);
+    for (const entry of tribes) entry.invited = entry.invited.filter(id => id !== target);
   } else if (action === 'accept' || action === 'decline') {
     const invited = tribes.find(entry => entry.id === request.body.tribeId && entry.invited.includes(accountId));
     if (!invited) return response.status(404).json({error: 'Invitation not found.'});
@@ -850,14 +970,19 @@ app.post('/api/tribe', requireAccount, (request, response) => {
       if (own) return response.status(409).json({error: 'You already belong to a tribe in this room.'});
       if (blockedBetween(invited.owner, accountId)) return response.status(403).json({error: 'This invitation is no longer available.'});
       invited.members.push(accountId);
+      if (invited.removed) invited.removed = invited.removed.filter(id => id !== accountId);
       for (const entry of tribes) entry.invited = entry.invited.filter(id => id !== accountId);
     } else invited.invited = invited.invited.filter(id => id !== accountId);
   } else if (action === 'leave') {
     if (!own) return response.status(404).json({error: 'You are not in a tribe.'});
     if (leaderOnly()) return response.status(403).json({error: 'The leader must disband the tribe instead.'});
     own.members = own.members.filter(id => id !== accountId);
+    if (own.roles) delete own.roles[accountId];
   } else if (action === 'disband') {
     if (!leaderOnly()) return response.status(403).json({error: 'Only the tribe leader can disband the tribe.'});
+    if ([...room.claims.values()].some(claim => claim.protectorTribe === own.id)) {
+      return response.status(409).json({error: 'Remove your tribe protectors before disbanding.'});
+    }
     tribes.splice(tribes.indexOf(own), 1);
   } else {
     return response.status(400).json({error: 'Invalid tribe action.'});
@@ -870,6 +995,9 @@ app.post('/api/tribe', requireAccount, (request, response) => {
   }
   room.tribes = tribes;
   io.to(room.id).emit('tribeChanged');
+  if (invitationTarget) {
+    emitToAccount(invitationTarget, 'tribeInvitation', {room: room.id, name: own.name, leader: request.account.username});
+  }
   response.json(tribeView(room, accountId));
 });
 
@@ -908,12 +1036,25 @@ function emptyFurnace() {
   return { input: null, fuel: null, output: null, endAt: null };
 }
 
+function claimAt(room, x, z) {
+  return room.claims.get(`${Math.floor(x / chunkSize)},${Math.floor(z / chunkSize)}`);
+}
+
+function canEditClaim(room, accountId, x, z) {
+  const claim = claimAt(room, x, z);
+  if (!claim) return true;
+  return room.tribes.some(tribe => tribe.id === claim.protectorTribe && tribe.owner === accountId);
+}
+
 app.post('/api/furnace', (request, response) => {
   const { worldEdits, furnaces, playerProfiles, profileRevisions, furnaceSavePath } = request.room;
   const account = getAccountFromRequest(request);
   if (!account) return response.status(401).json({ error: 'Sign in is required.' });
   const key = getFurnaceKey(request.body);
   if (!key || worldEdits.get(key)?.placedType !== 'furnace') return response.status(404).json({ error: 'Furnace no longer exists.' });
+  if (!canEditClaim(request.room, account.id, request.body.x, request.body.z)) {
+    return response.status(403).json({error: 'This chunk is protected by a tribe.'});
+  }
   const furnace = structuredClone(furnaces[key] || emptyFurnace());
   advanceFurnace(furnace, Date.now());
   let profile = null;
@@ -922,6 +1063,9 @@ app.post('/api/furnace', (request, response) => {
     if (!validPlayerProfile(request.body.profile)) return response.status(400).json({ error: 'Invalid player profile.' });
     if (request.body.revision !== (profileRevisions[account.id] || 0)) return response.status(409).json({ error: 'Player data changed in another session. Sign in again.' });
     profile = structuredClone(request.body.profile);
+    if (profile.equipment === undefined && equipment.validEquipment(playerProfiles[account.id]?.equipment)) {
+      profile.equipment = structuredClone(playerProfiles[account.id].equipment);
+    }
     const slot = request.body.slot;
     if (!['input', 'fuel', 'output'].includes(slot)) return response.status(400).json({ error: 'Invalid furnace slot.' });
     if (action === 'insert') {
@@ -937,7 +1081,7 @@ app.post('/api/furnace', (request, response) => {
       }
       if (furnace[slot]) furnace[slot].count++;
       else furnace[slot] = { type: source.type, count: 1 };
-      if (!isAdmin(account) && --source.count === 0) profile[request.body.container][request.body.index] = null;
+      if (!roomCreative(request.room.id, account) && --source.count === 0) profile[request.body.container][request.body.index] = null;
     } else if (action === 'take') {
       const source = furnace[slot];
       if (!source) return response.status(400).json({ error: 'The furnace slot is empty.' });
@@ -1081,15 +1225,59 @@ io.on('connection', socket => {
 
   // send current players to the new client
   if (room) {
+    if (!room.combat.has(account.id)) room.combat.set(account.id, {health: 20, protectedUntil: 0});
+    socket.emit('combatHealth', {health: room.combat.get(account.id).health});
     socket.emit('state', players);
     socket.emit('worldEdits', Array.from(worldEdits.values()));
+    socket.emit('roomPermissions', {
+      role: ['member', 'admin', 'co-owner', 'owner'][roomRank(roomRegistry[room.id], account.id)],
+      creative: roomCreative(room.id, account)
+    });
   }
 
   socket.on('move', pos => {
     if (!room) return;
     if (!pos || typeof pos !== 'object' ||
         !['x', 'y', 'z'].every(axis => Number.isFinite(pos[axis]))) return;
-    players[socket.id] = {...pos, username: account.username};
+    const savedEquipment = room.playerProfiles[account.id]?.equipment;
+    players[socket.id] = {...pos, username: account.username, accountId: account.id,
+      equipment: equipment.validEquipment(savedEquipment) ? savedEquipment : [null, null, null, null]};
+  });
+
+  let lastAttackAt = 0;
+  socket.on('attackPlayer', (targetId, acknowledge) => {
+    const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
+    if (!room || typeof targetId !== 'string' || targetId === socket.id) return reply({error: 'Invalid target.'});
+    const target = io.sockets.sockets.get(targetId);
+    const sourcePosition = players[socket.id];
+    const targetPosition = players[targetId];
+    if (!target || target.data.room !== room || target.data.account.id === account.id || !sourcePosition || !targetPosition) {
+      return reply({error: 'Target is unavailable.'});
+    }
+    if (Math.hypot(sourcePosition.x - targetPosition.x, sourcePosition.y - targetPosition.y, sourcePosition.z - targetPosition.z) > 5) {
+      return reply({error: 'Target is out of reach.'});
+    }
+    const now = Date.now();
+    if (now - lastAttackAt < 600) return reply({error: 'Attack is cooling down.'});
+    const health = room.combat.get(target.data.account.id);
+    if (!health || health.protectedUntil > now) return reply({error: 'Target is protected after respawning.'});
+    if (roomCreative(room.id, target.data.account)) return reply({error: 'Target is in creative mode.'});
+    lastAttackAt = now;
+    const attackerProfile = room.playerProfiles[account.id];
+    const weapon = attackerProfile?.hotbarItems?.[attackerProfile.selectedHotbarIndex]?.type;
+    const targetProfile = room.playerProfiles[target.data.account.id];
+    health.health = Math.max(0, Math.round((health.health - equipment.damage(weapon, targetProfile?.equipment)) * 100) / 100);
+    const dead = health.health <= 0;
+    if (dead) {
+      health.health = 20;
+      health.protectedUntil = now + 2000;
+    }
+    for (const recipient of io.sockets.sockets.values()) {
+      if (recipient.data.room === room && recipient.data.account.id === target.data.account.id) {
+        recipient.emit('combatHealth', {health: health.health, dead, attacker: account.username});
+      }
+    }
+    reply({ok: true});
   });
 
   let lastChatAt = 0;
@@ -1195,10 +1383,11 @@ io.on('connection', socket => {
       const updatedRooms = {...roomRegistry};
       let changed = false;
       for (const [id, entry] of Object.entries(roomRegistry)) {
-        if (!entry.owner || !pair.includes(entry.owner)) continue;
-        const other = entry.owner === account.id ? target.id : account.id;
-        if (!entry.invited.includes(other)) continue;
-        updatedRooms[id] = {...entry, invited: entry.invited.filter(id => id !== other)};
+        if (!entry.owner) continue;
+        const invited = entry.invited.filter(invitee => validRoomInvitation(entry, invitee, next));
+        if (invited.length === entry.invited.length) continue;
+        const invitedBy = Object.fromEntries(Object.entries(entry.invitedBy || {}).filter(([invitee]) => invited.includes(invitee)));
+        updatedRooms[id] = {...entry, invited, invitedBy};
         changed = true;
       }
       if (changed) {
@@ -1223,8 +1412,8 @@ io.on('connection', socket => {
     if (payload.action === 'remove' || payload.action === 'block') {
       for (const other of io.sockets.sockets.values()) {
         const entry = roomRegistry[other.data.room?.id];
-        if (!entry?.private || !pair.includes(entry.owner) || other.data.account.id === entry.owner ||
-            !pair.includes(other.data.account.id)) continue;
+        if (!entry?.private || !pair.includes(other.data.account.id) ||
+            roomAccessAllowed(other.data.room.id, other.data.account, other.handshake.auth?.token)) continue;
         roomGrandfathered.get(other.data.room.id)?.delete(other.data.account.id);
         other.emit('roomAccessRevoked', {message: 'Room access ended because the friendship was removed or blocked.'});
         other.disconnect(true);
@@ -1344,7 +1533,7 @@ io.on('connection', socket => {
     const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
     if (!room) return reply({error: 'Enter a room before inviting a friend.'});
     const entry = roomRegistry[room.id];
-    if (entry?.private && entry.owner !== account.id) return reply({error: 'Only the owner can invite players to this private room.'});
+    if (entry?.private && roomRank(entry, account.id) < 1) return reply({error: 'Only room staff can invite players to this private room.'});
     const target = Object.values(accounts).find(item => item.id === targetId);
     if (!target || !areFriends(account.id, target.id) || blockedBetween(account.id, target.id) ||
         !Array.from(io.sockets.sockets.values()).some(other => other.data.account.id === target.id)) {
@@ -1369,10 +1558,11 @@ io.on('connection', socket => {
       return reply({error: 'This invitation is no longer available.'});
     }
     if (entry.private) {
-      if (entry.owner !== invite.from) return reply({error: 'Only the room owner can invite players.'});
-      if (!entry.invited.includes(account.id)) {
+      if (roomRank(entry, invite.from) < 1 || blockedBetween(entry.owner, account.id)) return reply({error: 'This invitation is no longer available.'});
+      if (!validRoomInvitation(entry, account.id)) {
         if (entry.invited.length >= 500) return reply({error: 'This room has reached its invitation limit.'});
-        const updated = {...entry, invited: [...entry.invited, account.id]};
+        const updated = {...entry, invited: [...new Set([...entry.invited, account.id])],
+          invitedBy: {...entry.invitedBy, [account.id]: invite.from}};
         try {
           saveJson(roomRegistryPath, {...roomRegistry, [invite.room]: updated});
           roomRegistry = {...roomRegistry, [invite.room]: updated};
@@ -1389,15 +1579,35 @@ io.on('connection', socket => {
   });
 
   socket.on('blockEdit', (edit, acknowledge) => {
+    const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
     if (!room) {
-      if (typeof acknowledge === 'function') acknowledge({error: 'Enter a room before editing the world.'});
+      return reply({error: 'Enter a room before editing the world.'});
+    }
+    if (!edit || !Number.isInteger(edit.x) || !Number.isInteger(edit.y) || !Number.isInteger(edit.z) ||
+        edit.y === -32 || typeof edit.removed !== 'boolean' ||
+        (edit.placedType !== null && !blockTypes.has(edit.placedType))) {
+      return reply({error: 'Invalid world edit.'});
+    }
+    const key = `${edit.x},${edit.y},${edit.z}`;
+    if (!canEditClaim(room, account.id, edit.x, edit.z)) {
+      if (typeof acknowledge === 'function') acknowledge({error: 'This chunk is protected by a tribe.'});
       return;
     }
-    if (!edit || !Number.isInteger(edit.x) || !Number.isInteger(edit.y) || !Number.isInteger(edit.z)) return;
-    if (edit.y === -32) return;
-    if (typeof edit.removed !== 'boolean') return;
-    if (edit.placedType !== null && !blockTypes.has(edit.placedType)) return;
-    const key = `${edit.x},${edit.y},${edit.z}`;
+    const previousEdit = worldEdits.get(key);
+    if (edit.expected && (edit.expected.removed !== (previousEdit?.removed || false) ||
+        edit.expected.placedType !== (previousEdit?.placedType || null))) {
+      return reply({error: 'This block changed. Try again.'});
+    }
+    const claimKey = `${Math.floor(edit.x / chunkSize)},${Math.floor(edit.z / chunkSize)}`;
+    let protectorTribe;
+    if (edit.placedType === 'protector') {
+      const tribe = room.tribes.find(entry => entry.owner === account.id);
+      if (!tribe || room.claims.has(claimKey)) {
+        if (typeof acknowledge === 'function') acknowledge({error: 'Only a tribe leader can place one protector in an unclaimed chunk.'});
+        return;
+      }
+      protectorTribe = tribe.id;
+    }
     if (worldEdits.get(key)?.placedType === 'furnace' && edit.placedType !== 'furnace') {
       const furnace = furnaces[key];
       if (furnace && (furnace.input || furnace.fuel || furnace.output || furnace.endAt)) {
@@ -1411,9 +1621,9 @@ io.on('connection', socket => {
       y: edit.y,
       z: edit.z,
       removed: edit.removed,
-      placedType: edit.placedType
+      placedType: edit.placedType,
+      ...(protectorTribe ? {protectorTribe} : {})
     };
-    const previousEdit = worldEdits.get(key);
     worldEdits.set(key, worldEdit);
     try {
       saveWorldEdits(room);
@@ -1426,8 +1636,10 @@ io.on('connection', socket => {
       return;
     }
     if (previousEdit?.placedType === 'furnace' && edit.placedType !== 'furnace') delete furnaces[key];
+    if (previousEdit?.placedType === 'protector') room.claims.delete(claimKey);
+    if (protectorTribe) room.claims.set(claimKey, worldEdit);
     socket.broadcast.to(room.id).emit('blockEdit', worldEdit);
-    if (typeof acknowledge === 'function') acknowledge({ ok: true });
+    reply(edit.expected ? {ok: true, edit: worldEdit} : {ok: true});
   });
 
   socket.on('disconnect', () => {

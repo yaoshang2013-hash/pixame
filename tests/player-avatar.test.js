@@ -36,6 +36,11 @@ test('first-person arm reuses the player skin and sleeve overlay', () => {
   for (const mesh of arm.children) {
     assert.equal(mesh.material.map.image.width, 64);
   }
+  avatars.setFirstPersonEquipment(arm, [null, {type: 'gold_chestplate', count: 1}, null, null]);
+  assert.equal(arm.children.length, 3);
+  assert.equal(arm.children[2].material.color.getHex(), 0xe5b72d);
+  avatars.setFirstPersonEquipment(arm, [null, null, null, null]);
+  assert.equal(arm.children.length, 2);
 });
 
 test('first-person avatar writes neither color nor depth but still casts shadows', () => {
@@ -51,6 +56,24 @@ test('first-person avatar writes neither color nor depth but still casts shadows
   assert.equal(mesh.material.map, original.map);
   avatars.setShadowOnly(avatar, false);
   assert.equal(mesh.material, original);
+});
+
+test('equipped armor follows limbs, changes material and preserves first-person shadows', () => {
+  const avatars = factory();
+  const avatar = avatars.create();
+  const equipment = [{type: 'diamond_helmet', count: 1}, {type: 'iron_chestplate', count: 1}, null, null];
+  avatars.setEquipment(avatar, equipment);
+  assert.ok(avatar.armor[0].every(mesh => mesh.visible && mesh.parent === avatar.limbs.head));
+  assert.ok(avatar.armor[1].every(mesh => mesh.visible && mesh.parent));
+  assert.ok(avatar.armor[2].every(mesh => !mesh.parent));
+  const helmet = avatar.armor[0][0];
+  const original = helmet.material;
+  avatars.setShadowOnly(avatar, true);
+  assert.equal(helmet.material.colorWrite, false);
+  avatars.setShadowOnly(avatar, false);
+  assert.equal(helmet.material, original);
+  avatars.setEquipment(avatar, [null, null, null, null]);
+  assert.ok(avatar.armor[0].every(mesh => !mesh.parent));
 });
 
 test('player model faces the same direction as the camera yaw', () => {

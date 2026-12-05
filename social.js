@@ -1,7 +1,8 @@
 'use strict';
 
-function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, onDisconnect, onRenamed}) {
+function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, onDisconnect, onRenamed, onTribeUpdate = () => {}}) {
     const socialPanel = document.getElementById('social-panel');
+    const chatOpen = document.getElementById('chat-open');
     const chatWindow = document.getElementById('chat-window');
     const chatLog = document.getElementById('chat-log');
     const chatForm = document.getElementById('chat-form');
@@ -27,6 +28,8 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
     let socialGeneration = 0;
     let friendsRequest = 0;
     let tribeRequest = 0;
+    let knownTribeInvites = new Set();
+    let knownAnnouncement = null;
     const privateSeen = new Set();
     function addChatLine(text) {
         const line = document.createElement('div');
@@ -34,6 +37,10 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
         chatLog.appendChild(line);
         while (chatLog.children.length > 100) chatLog.firstElementChild.remove();
         chatLog.scrollTop = chatLog.scrollHeight;
+        if (chatWindow.hidden) {
+            chatOpen.classList.add('has-unread');
+            chatOpen.title = 'New chat activity';
+        }
     }
     function openSocialInput() {
         prepareInput();
@@ -43,6 +50,9 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
         openSocialInput();
         chatWindow.hidden = false;
         socialPanel.classList.add('social-page-open');
+        chatOpen.classList.remove('has-unread');
+        chatOpen.title = '';
+        chatOpen.setAttribute('aria-expanded', 'true');
         showNormal();
     }
     function closePrivate() {
@@ -53,8 +63,14 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
         privatePending = [];
         privatePanel.hidden = true;
     }
+    function selectSocialTab(selected) {
+        for (const id of ['chat-normal', 'chat-friends', 'chat-tribe']) {
+            document.getElementById(id).setAttribute('aria-pressed', String(id === selected));
+        }
+    }
     function showNormal() {
         closePrivate();
+        selectSocialTab('chat-normal');
         chatLog.hidden = false;
         chatForm.hidden = false;
         friendsPanel.hidden = true;
@@ -65,15 +81,17 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
         closePrivate();
         chatWindow.hidden = true;
         socialPanel.classList.remove('social-page-open');
+        chatOpen.setAttribute('aria-expanded', 'false');
         chatForm.hidden = true;
         friendsPanel.hidden = true;
         tribePanel.hidden = true;
         chatLog.hidden = false;
     }
-    document.getElementById('chat-open').addEventListener('click', openChat);
+    chatOpen.addEventListener('click', openChat);
     document.getElementById('chat-close').addEventListener('click', closeChat);
     document.getElementById('chat-normal').addEventListener('click', showNormal);
     document.getElementById('chat-friends').addEventListener('click', () => {
+        selectSocialTab('chat-friends');
         chatLog.hidden = true;
         chatForm.hidden = true;
         friendsPanel.hidden = false;
@@ -83,6 +101,7 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
     });
     tribeButton.addEventListener('click', () => {
         closePrivate();
+        selectSocialTab('chat-tribe');
         chatLog.hidden = true;
         chatForm.hidden = true;
         friendsPanel.hidden = true;
@@ -111,9 +130,11 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
     socket.on('connect', () => {
         socialPanel.hidden = !canOpen();
         if (!friendsPanel.hidden) refreshFriends();
+        if (currentRoom) refreshTribe();
         if (privateTarget) openPrivateChat(privateTarget);
     });
     socket.on('disconnect', () => {
+        tribeRequest++;
         chatLog.replaceChildren();
         addChatLine('Disconnected from server.');
         if (!friendsPanel.hidden) friendsMessage.textContent = 'Disconnected from server.';
@@ -226,10 +247,13 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
         const generation = socialGeneration;
         try {
             const data = await tribeRequestJson();
-            if (request === tribeRequest && generation === socialGeneration) renderTribe(data);
+            if (request === tribeRequest && generation === socialGeneration) updateTribe(data);
         } catch (error) {
             console.error('Could not load tribe:', error);
-            if (request === tribeRequest && generation === socialGeneration) tribeMessage.textContent = error.message;
+            if (request === tribeRequest && generation === socialGeneration) {
+                tribeMessage.textContent = error.message;
+                if (tribePanel.hidden) addChatLine(`Could not load tribe invitations: ${error.message}`);
+            }
         }
     }
     async function tribeAction(body) {
@@ -242,7 +266,7 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
             const data = await tribeRequestJson(body);
             if (generation === socialGeneration) {
                 tribeMessage.textContent = 'Saved.';
-                renderTribe(data);
+                updateTribe(data);
             }
         } catch (error) {
             console.error('Tribe action failed:', error);
@@ -251,8 +275,25 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
             }
         } finally {
             tribeBusy = false;
-            if (generation === socialGeneration && !tribePanel.hidden) refreshTribe();
+            if (generation === socialGeneration) refreshTribe();
         }
+    }
+    function updateTribe(data) {
+        onTribeUpdate(data.tribe);
+        const announcement = data.tribe?.announcement || '';
+        if (announcement && knownAnnouncement !== null && announcement !== knownAnnouncement) {
+            addChatLine(`Tribe announcement: ${announcement}`);
+        }
+        knownAnnouncement = announcement;
+        const nextInvites = new Set(data.invites.map(invite => invite.id));
+        if (data.invites.some(invite => !knownTribeInvites.has(invite.id))) {
+            addChatLine('Tribe invitation received. Open CHAT → TRIBE to respond.');
+        }
+        knownTribeInvites = nextInvites;
+        const count = data.invites.length;
+        tribeButton.textContent = count ? `TRIBE (${count})` : 'TRIBE';
+        document.getElementById('chat-open').textContent = count ? `CHAT [T] (${count})` : 'CHAT [T]';
+        renderTribe(data);
     }
     function renderTribe(data) {
         const details = document.getElementById('tribe-details');
@@ -287,19 +328,68 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
             const heading = document.createElement('strong');
             heading.textContent = `TRIBE: ${data.tribe.name}`;
             details.appendChild(heading);
+            const ranks = {member: 0, admin: 1, 'co-owner': 2, owner: 3};
+            const rank = ranks[data.tribe.role] || 0;
+            if (data.tribe.announcement) {
+                const announcement = document.createElement('p');
+                announcement.textContent = `ANNOUNCEMENT: ${data.tribe.announcement}`;
+                details.appendChild(announcement);
+            }
+            if (rank >= 2) {
+                const form = document.createElement('form');
+                const input = document.createElement('input');
+                input.placeholder = 'Tribe announcement';
+                input.setAttribute('aria-label', 'Tribe announcement');
+                input.maxLength = 200;
+                input.required = true;
+                form.appendChild(input);
+                button('ANNOUNCE', () => form.requestSubmit(), form);
+                form.addEventListener('submit', event => {
+                    event.preventDefault();
+                    tribeAction({action: 'announce', text: input.value});
+                });
+                details.appendChild(form);
+            }
             for (const member of data.tribe.members) {
                 const row = document.createElement('div');
                 row.className = 'friend-row';
                 const name = document.createElement('span');
-                name.textContent = `${member.username}${member.isLeader ? ' (LEADER)' : ''}`;
+                name.textContent = `${member.username} (${member.title || member.role})`;
                 row.appendChild(name);
-                if (data.tribe.isLeader && !member.isLeader) {
+                const memberRank = ranks[member.role] || 0;
+                if (rank >= 1 && rank > memberRank) {
                     button('REMOVE', () => tribeAction({action: 'remove', id: member.id}), row);
+                }
+                if (rank >= 2 && rank > memberRank) {
+                    for (const [role, label] of [['member', 'MEMBER'], ['admin', 'ADMIN'], ['co-owner', 'CO-OWNER']]) {
+                        if (ranks[role] < rank && role !== member.role) {
+                            button(label, () => tribeAction({action: 'role', id: member.id, role}), row);
+                        }
+                    }
+                    if (member.role === 'admin') {
+                        button('TITLE', () => {
+                            const title = window.prompt('Administrator title (up to 24 characters):', member.title || '');
+                            if (title !== null) tribeAction({action: 'title', id: member.id, title});
+                        }, row);
+                    }
                 }
                 details.appendChild(row);
             }
-            if (data.tribe.isLeader) {
+            if (rank >= 1) {
                 nameForm('Player username', 'invite');
+            }
+            if (rank >= 2) {
+                for (const removed of data.tribe.removed) {
+                    const row = document.createElement('div');
+                    row.className = 'friend-row';
+                    const name = document.createElement('span');
+                    name.textContent = `REMOVED: ${removed.username}`;
+                    row.appendChild(name);
+                    button('RESTORE', () => tribeAction({action: 'restore', id: removed.id}), row);
+                    details.appendChild(row);
+                }
+            }
+            if (data.tribe.isLeader) {
                 button('DISBAND', () => {
                     if (window.confirm('Disband this tribe?')) tribeAction({action: 'disband'});
                 }, details);
@@ -316,7 +406,12 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
             invitations.appendChild(row);
         }
     }
-    socket.on('tribeChanged', () => { if (!tribePanel.hidden && !tribeBusy) refreshTribe(); });
+    socket.on('tribeChanged', () => { if (currentRoom && !tribeBusy) refreshTribe(); });
+    socket.on('tribeInvitation', invitation => {
+        if (invitation.room !== currentRoom) {
+            addChatLine(`${invitation.leader} invited you to tribe ${invitation.name} in room ${invitation.room}. Enter that room and open CHAT → TRIBE to respond.`);
+        }
+    });
     document.getElementById('friend-form').addEventListener('submit', event => {
         event.preventDefault();
         const generation = socialGeneration;
@@ -462,6 +557,11 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
     function reset() {
         socialGeneration++;
         tribeRequest++;
+        knownTribeInvites.clear();
+        tribeButton.textContent = 'TRIBE';
+        document.getElementById('chat-open').textContent = 'CHAT [T]';
+        chatOpen.classList.remove('has-unread');
+        chatOpen.title = '';
         closeChat();
         mySocialId = null;
         chatLog.replaceChildren();

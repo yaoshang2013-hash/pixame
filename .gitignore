@@ -1,8 +1,10 @@
 /save-data/*
 /参考资料/*
-/social.js/*
 /node_modules/
+/chat.json
 .env
 .env.*
 !.env.example
 npm-debug.log*
+.DS_Store
+Thumbs.db

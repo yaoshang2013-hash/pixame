@@ -6,6 +6,7 @@
     <title>pixame</title>
     <link rel="stylesheet" href="/style.css">
     <script src="/node_modules/three/build/three.min.js"></script>
+    <script src="/equipment.js"></script>
     <script src="/player-avatar.js"></script>
     <script src="/sun-raytrace.js"></script>
     <script src="/godrays.js"></script>
@@ -24,23 +25,24 @@
                 <label>PUBLIC PASSWORD <input id="room-new-password" type="password" maxlength="128" autocomplete="new-password" placeholder="Blank = no password"></label>
                 <button type="submit">SAVE SETTINGS</button>
             </form>
+            <form id="room-management-form">
+                <label>PLAYER <input id="room-management-player" maxlength="36" placeholder="Username or friend code" required></label>
+                <label>ROLE <select id="room-management-role"><option value="member">MEMBER</option><option value="admin">ADMIN</option><option value="co-owner">CO-OWNER</option></select></label>
+                <button type="submit">SET ROLE</button>
+                <button type="button" id="room-creative-on">CREATIVE ON</button>
+                <button type="button" id="room-creative-off">CREATIVE OFF</button>
+                <button type="button" id="room-management-refresh">REFRESH PLAYERS</button>
+            </form>
+            <div id="room-management-list"></div>
         </details>
         <span id="room-message" role="status"></span>
     </div>
 <div id="room-switching" hidden>Saving room...</div>
     <aside id="auth-screen" aria-label="Pixame main menu">
         <div class="title-screen-layout">
-            <header class="title-screen-brand">
-                <p class="title-screen-kicker">YOUR WORLD AWAITS</p>
-                <h1>PIXAME</h1>
-                <p class="title-screen-tagline">EXPLORE / BUILD / SURVIVE</p>
-                <p class="title-screen-intro">Make a world of your own.<br>Explore it together.</p>
-            </header>
             <div class="auth-card">
                 <div id="main-menu" hidden>
                     <section class="menu-home" data-menu-section="home">
-                    <p class="menu-eyebrow">PIXAME</p>
-                    <h2>YOUR ADVENTURE</h2>
                     <p id="menu-player">Connecting...</p>
                     <button id="start-game" type="button" data-menu-open="play">START GAME</button>
                     <button class="menu-page-link" type="button" data-menu-open="rename">CHANGE PLAYER NAME</button>
@@ -49,7 +51,6 @@
                     <button id="menu-logout" type="button" hidden>LOG OUT</button>
                     </section>
                     <section class="menu-subpage" data-menu-section="play" hidden>
-                        <h2>START GAME</h2>
                         <form id="join-room-form" class="auth-form">
                             <label>JOIN SERVER
                                 <input id="menu-room" list="available-rooms" maxlength="24" autocomplete="off" placeholder="Number or public room ID" required>
@@ -60,19 +61,16 @@
                             </label>
                             <button id="menu-play" type="submit" disabled>JOIN SERVER</button>
                         </form>
-                        <p>Enter a positive number to join or create a public server, or enter an existing room ID.</p>
                         <details class="menu-extra">
                             <summary>CREATE LOBBY</summary>
                             <form id="create-room-form" class="auth-form">
-                                <label>LOBBY ID<input id="create-room-id" maxlength="24" placeholder="Letters, numbers, _ or -" required></label>
-                                <p>Creates a private lobby. You can make it public in room settings.</p>
+                                <label>PRIVATE LOBBY ID<input id="create-room-id" maxlength="24" placeholder="Letters, numbers, _ or -" required></label>
                                 <button type="submit">CREATE AND ENTER</button>
                             </form>
                         </details>
                         <button type="button" data-menu-open="home">BACK</button>
                     </section>
                     <section class="menu-subpage" data-menu-section="rename" hidden>
-                        <h2>PLAYER NAME</h2>
                         <form id="rename-form" class="auth-form">
                             <label>NEW NAME<input id="rename-name" minlength="3" maxlength="24" autocomplete="off" required></label>
                             <button type="submit">CHANGE NAME</button>
@@ -82,7 +80,7 @@
                 </div>
                 <div id="account-options">
                 <h2 id="auth-title">SIGN IN</h2>
-                <p id="auth-description">Sign in to start and restore this player's saved inventory and position.</p>
+                <p id="auth-description" hidden>Sign in to start and restore this player's saved inventory and position.</p>
                 <form id="auth-form" class="auth-form">
                     <label>USERNAME<input id="auth-username" name="username" autocomplete="username" minlength="3" maxlength="24" required></label>
                     <label>PASSWORD<input id="auth-password" name="password" type="password" autocomplete="current-password" minlength="8" maxlength="128" required></label>
@@ -97,17 +95,22 @@
         </div>
     </aside>
     <div id="crosshair" aria-hidden="true"></div>
+    <div id="player-health" role="progressbar" aria-label="Health" aria-valuemin="0" aria-valuemax="20" aria-valuenow="20" hidden>
+        <div id="player-health-track" aria-hidden="true"><div id="player-health-fill"></div></div>
+        <span id="player-health-value" aria-hidden="true">20 / 20</span>
+    </div>
+    <div id="tribe-locations" aria-label="Teammate locations"></div>
     <section id="social-panel" aria-label="Chat and friends" hidden>
         <div id="chat-log" role="log" aria-live="polite"></div>
         <div class="social-controls">
-            <button id="chat-open" type="button">CHAT [T]</button>
+            <button id="chat-open" type="button" aria-expanded="false" aria-controls="chat-window">CHAT [T]</button>
         </div>
         <div id="chat-window" hidden>
         <div class="social-controls">
             <button id="chat-normal" type="button">GENERAL</button>
             <button id="chat-friends" type="button">FRIENDS</button>
             <button id="chat-tribe" type="button" hidden>TRIBE</button>
-            <button id="chat-close" type="button">X</button>
+            <button id="chat-close" type="button" aria-label="Close chat">X</button>
         </div>
         <form id="chat-form" hidden>
             <input id="chat-input" aria-label="Chat message" maxlength="200" autocomplete="off" placeholder="Message (Enter to send)">
@@ -136,7 +139,7 @@
             <div id="friends-message" role="status"></div>
         </div>
         <section id="tribe-panel" aria-label="Tribe" hidden>
-            <p>Tribes are unique to this room. Territory protection is not available yet.</p>
+            <p>Tribes are unique to this room. A protector reserves its chunk for the tribe leader.</p>
             <div id="tribe-details"></div>
             <div id="tribe-invitations"></div>
             <div id="tribe-message" role="status"></div>
@@ -172,13 +175,9 @@
             </label>
             <label class="settings-row" for="high-render-radius">
                 <span>HIGH QUALITY RADIUS</span>
-                <output id="high-render-radius-value" for="high-render-radius">8 CHUNKS</output>
+                <output id="high-render-radius-value" for="high-render-radius">15 CHUNKS</output>
                 <input id="high-render-radius" type="range" min="3" max="16" step="1">
             </label>
-            <div class="settings-row">
-                <span>MEDIUM QUALITY RADIUS (AUTO)</span>
-                <output id="medium-render-radius-value">20 CHUNKS</output>
-            </div>
             <label class="settings-row" for="low-render-radius">
                 <span>LOW QUALITY RADIUS</span>
                 <output id="low-render-radius-value" for="low-render-radius">128 CHUNKS</output>
@@ -260,7 +259,6 @@
             </div>
             <details class="keybindings-settings">
                 <summary>KEYBOARD CONTROLS</summary>
-                <p>Click a key, then press a new one. Escape cancels.</p>
                 <div id="keybindings-list"></div>
             </details>
             <div class="settings-footer">
@@ -271,14 +269,14 @@
     </aside>
     <div id="selected-item-label" aria-live="polite" hidden></div>
     <aside id="block-palette" aria-label="Inventory and crafting" hidden>
-        <div class="palette-header"><span>INVENTORY</span><button class="palette-close" type="button" aria-label="Close inventory">X</button></div>
+        <div class="palette-header"><button class="palette-close" type="button" aria-label="Close inventory">X</button></div>
         <div class="palette-tabs" role="tablist" aria-label="Inventory pages">
             <button class="palette-tab" type="button" role="tab" aria-selected="true" data-palette-page="blocks">BLOCKS</button>
             <button class="palette-tab" type="button" role="tab" aria-selected="false" data-palette-page="craft">CRAFT</button>
         </div>
         <div class="palette-page" data-palette-page-content="blocks">
         <div id="admin-creative-items" hidden>
-            <label for="admin-item-select">ADMIN ITEMS</label>
+            <label for="admin-item-select">CREATIVE ITEMS</label>
             <select id="admin-item-select"></select>
             <button id="admin-item-add" type="button">ADD</button>
             <span id="admin-item-message" role="status"></span>
@@ -292,49 +290,53 @@
             <button class="palette-block" type="button" data-block-type="wood"><canvas class="item-icon" data-block-icon="wood" width="40" height="40"></canvas><span>Wood</span></button>
             <button class="palette-block" type="button" data-block-type="leaves"><canvas class="item-icon" data-block-icon="leaves" width="40" height="40"></canvas><span>Leaves</span></button>
         </div>
-        <section id="spark-block-browser" aria-label="Spark texture blocks">
-            <h2 class="craft-section-title">SPARK BLOCKS</h2>
-            <div class="spark-block-filters">
-                <input id="spark-block-search" type="search" placeholder="Search blocks..." aria-label="Search Spark blocks">
-                <select id="spark-block-category" aria-label="Spark block category"><option value="all">All categories</option></select>
-            </div>
-            <div class="palette-grid spark-block-grid" id="spark-block-grid"></div>
-            <div class="spark-block-pagination"><button id="spark-block-previous" type="button">PREVIOUS</button><span id="spark-block-page-status">Loading Spark blocks...</span><button id="spark-block-next" type="button">NEXT</button></div>
-        </section>
         </div>
         <div class="palette-page" data-palette-page-content="craft" hidden>
             <div class="craft-layout">
-                <section><h2 class="craft-section-title">RECIPES</h2><div id="recipe-list" class="recipe-list"></div></section>
-                <section><h2 class="craft-section-title">WORKBENCH 3×3</h2><div id="craft-grid" class="craft-grid"></div><div id="craft-output" class="craft-output">Add materials</div></section>
+                <section aria-label="Recipes"><div id="recipe-list" class="recipe-list"></div></section>
+                <section aria-label="Crafting"><div id="craft-grid" class="craft-grid"></div><div id="craft-output" class="craft-output">Add materials</div></section>
             </div>
         </div>
     </aside>
     <aside id="player-inventory" aria-label="Player inventory" hidden>
         <div class="inventory-window">
-            <div class="inventory-window-header"><span>PLAYER INVENTORY</span><div><button class="palette-close" type="button" data-open-blocks hidden>BLOCKS</button> <button class="palette-close" type="button" data-close-player-inventory aria-label="Close player inventory">X</button></div></div>
-            <div class="inventory-content">
-                <section><h2 class="craft-section-title">BACKPACK</h2><div id="backpack-slots" class="inventory-slot-grid"></div></section>
-                <section><h2 class="craft-section-title">CRAFTING 2×2</h2><div id="player-craft-grid" class="inventory-craft-grid"></div><button id="player-craft-output" class="craft-output inventory-craft-output" type="button">Add materials</button></section>
+            <div class="inventory-window-header"><div><button class="palette-close" type="button" data-open-blocks hidden>BLOCKS</button> <button class="palette-close" type="button" data-close-player-inventory aria-label="Close player inventory">X</button></div></div>
+            <div class="inventory-feature personal-craft">
+                <div class="inventory-character">
+                    <div id="equipment-slots" aria-label="Equipment"></div>
+                    <div class="inventory-preview"><canvas id="inventory-avatar" aria-label="Player preview"></canvas></div>
+                </div>
+                <div class="personal-crafting">
+                    <section aria-label="Personal crafting"><div id="player-craft-grid" class="inventory-craft-grid"></div></section>
+                    <div class="workbench-arrow" aria-hidden="true">→</div>
+                    <button id="player-craft-output" class="craft-output inventory-craft-output" type="button" aria-label="Crafting result: add materials" disabled></button>
+                </div>
             </div>
-            <section class="inventory-hotbar"><h2 class="craft-section-title">HOTBAR</h2><div id="inventory-hotbar-slots" class="inventory-slot-grid"></div></section>
+            <div id="equipment-message" role="status"></div>
+            <div class="inventory-storage">
+                <section aria-label="Backpack"><div id="backpack-slots" class="inventory-slot-grid"></div></section>
+                <section class="inventory-hotbar" aria-label="Hotbar"><div id="inventory-hotbar-slots" class="inventory-slot-grid"></div></section>
+            </div>
         </div>
     </aside>
     <aside id="workbench-screen" aria-label="Crafting table" hidden>
         <div class="inventory-window workbench-window">
-            <div class="inventory-window-header"><span>CRAFTING TABLE</span><button class="palette-close" type="button" data-close-workbench aria-label="Close crafting table">X</button></div>
-            <div class="workbench-main">
-                <section><h2 class="craft-section-title">CRAFTING</h2><div id="workbench-craft-grid" class="craft-grid workbench-craft-grid"></div></section>
+            <div class="inventory-window-header"><button class="palette-close" type="button" data-close-workbench aria-label="Close crafting table">X</button></div>
+            <div class="inventory-feature workbench-main">
+                <section aria-label="Crafting"><div id="workbench-craft-grid" class="craft-grid workbench-craft-grid"></div></section>
                 <div class="workbench-arrow" aria-hidden="true">→</div>
-                <section><h2 class="craft-section-title">RESULT</h2><button id="workbench-output" class="craft-output workbench-output" type="button">Add materials</button></section>
+                <section aria-label="Crafting result"><button id="workbench-output" class="craft-output workbench-output" type="button">Add materials</button></section>
             </div>
-            <section><h2 class="craft-section-title">BACKPACK</h2><div id="workbench-backpack-slots" class="inventory-slot-grid"></div></section>
-            <section class="inventory-hotbar"><h2 class="craft-section-title">HOTBAR</h2><div id="workbench-hotbar-slots" class="inventory-slot-grid"></div></section>
+            <div class="inventory-storage">
+                <section aria-label="Backpack"><div id="workbench-backpack-slots" class="inventory-slot-grid"></div></section>
+                <section class="inventory-hotbar" aria-label="Hotbar"><div id="workbench-hotbar-slots" class="inventory-slot-grid"></div></section>
+            </div>
         </div>
     </aside>
     <aside id="furnace-screen" aria-label="Furnace" hidden>
         <div class="inventory-window">
-            <div class="inventory-window-header"><span>FURNACE</span><button class="palette-close" type="button" data-close-furnace aria-label="Close furnace">X</button></div>
-            <div class="furnace-main">
+            <div class="inventory-window-header"><button class="palette-close" type="button" data-close-furnace aria-label="Close furnace">X</button></div>
+            <div class="inventory-feature furnace-main">
                 <div class="furnace-inputs">
                     <div><h2 class="craft-section-title">ORE</h2><button id="furnace-input" class="craft-cell furnace-slot" type="button"></button></div>
                     <div><h2 class="craft-section-title">FUEL</h2><button id="furnace-fuel" class="craft-cell furnace-slot" type="button"></button></div>
@@ -342,8 +344,10 @@
                 <div><div class="workbench-arrow" aria-hidden="true">→</div><div id="furnace-status" role="status">Loading...</div></div>
                 <div><h2 class="craft-section-title">INGOT</h2><button id="furnace-output" class="craft-cell furnace-slot" type="button"></button></div>
             </div>
-            <section><h2 class="craft-section-title">BACKPACK</h2><div id="furnace-backpack-slots" class="inventory-slot-grid"></div></section>
-            <section class="inventory-hotbar"><h2 class="craft-section-title">HOTBAR</h2><div id="furnace-hotbar-slots" class="inventory-slot-grid"></div></section>
+            <div class="inventory-storage">
+                <section aria-label="Backpack"><div id="furnace-backpack-slots" class="inventory-slot-grid"></div></section>
+                <section class="inventory-hotbar" aria-label="Hotbar"><div id="furnace-hotbar-slots" class="inventory-slot-grid"></div></section>
+            </div>
         </div>
     </aside>
     <div id="hotbar-container">
@@ -354,7 +358,6 @@
     <button id="admin-open" type="button" hidden>ADMIN</button>
     <aside id="admin-screen" aria-label="Administrator controls" hidden>
         <div class="auth-card">
-            <h1>ADMIN</h1>
             <button id="admin-close" type="button">CLOSE</button>
             <button id="admin-refresh" type="button">REFRESH</button>
             <h2>ROOMS</h2>
@@ -372,6 +375,7 @@
     <script src="/biomes.js"></script>
     <script src="/caves.js"></script>
     <script src="/ruins.js"></script>
+    <script src="/bitmap-text.js"></script>
     <script>
         fetch('/api/rooms').then(response => {
             if (!response.ok) throw new Error('Could not load rooms.');

@@ -29,6 +29,20 @@
   const shadowOnlyMaterial = material.clone();
   shadowOnlyMaterial.colorWrite = false;
   shadowOnlyMaterial.depthWrite = false;
+  const armorMaterials = {};
+  for (const [name, color] of Object.entries({iron: 0xc9d1d1, gold: 0xe5b72d, diamond: 0x51d6d2})) {
+    const normal = new THREE.MeshLambertMaterial({color});
+    const shadow = normal.clone();
+    shadow.colorWrite = false;
+    shadow.depthWrite = false;
+    armorMaterials[name] = {normal, shadow};
+  }
+  const armorGeometries = new Map();
+  function armorBox(width, height, depth) {
+    const key = `${width},${height},${depth}`;
+    if (!armorGeometries.has(key)) armorGeometries.set(key, new THREE.BoxGeometry(width, height, depth));
+    return armorGeometries.get(key);
+  }
   const geometries = new Map();
   for (const name of required) {
     const part = parts.get(name);
@@ -97,6 +111,26 @@
     return arm;
   }
 
+  function setFirstPersonEquipment(arm, items) {
+    const type = items?.[1]?.type;
+    const match = typeof type === 'string' ? /^(iron|gold|diamond)_chestplate$/.exec(type) : null;
+    let mesh = arm.userData.armorMesh;
+    if (!match) {
+      if (mesh?.parent) mesh.parent.remove(mesh);
+      return;
+    }
+    if (!mesh) {
+      const base = arm.children[0];
+      const dimensions = base.geometry.parameters;
+      mesh = new THREE.Mesh(armorBox(dimensions.width / 16 + 0.06, dimensions.height / 16 + 0.06,
+        dimensions.depth / 16 + 0.06), armorMaterials[match[1]].normal);
+      mesh.position.copy(base.position);
+      arm.userData.armorMesh = mesh;
+    }
+    mesh.material = armorMaterials[match[1]].normal;
+    if (!mesh.parent) arm.add(mesh);
+  }
+
   function create() {
     const root = new THREE.Group();
     const pose = new THREE.Group();
@@ -109,11 +143,54 @@
     ]) {
       limbs[base] = createLimb(base, overlay, pose);
     }
+    const armor = [[], [], [], []];
+    function addArmor(slot, limb, width, height, depth, x, y, z) {
+      const mesh = new THREE.Mesh(armorBox(width, height, depth), armorMaterials.iron.normal);
+      mesh.position.set(x, y, z);
+      mesh.visible = false;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.userData.armor = true;
+      mesh.userData.armorParent = limbs[limb];
+      armor[slot].push(mesh);
+    }
+    const headY = limbs.head.children[0].position.y;
+    addArmor(0, 'head', 0.55, 0.12, 0.55, 0, headY + 0.22, 0);
+    addArmor(0, 'head', 0.06, 0.48, 0.55, -0.245, headY, 0);
+    addArmor(0, 'head', 0.06, 0.48, 0.55, 0.245, headY, 0);
+    addArmor(0, 'head', 0.44, 0.48, 0.06, 0, headY, 0.245);
+    for (const limb of ['body', 'right_arm', 'left_arm']) {
+      const base = limbs[limb].children[0];
+      const dimensions = base.geometry.parameters;
+      addArmor(1, limb, dimensions.width / 16 + 0.06, dimensions.height / 16 + 0.06,
+        dimensions.depth / 16 + 0.06, base.position.x, base.position.y, base.position.z);
+    }
+    for (const limb of ['right_leg', 'left_leg']) {
+      addArmor(2, limb, 0.31, 0.50, 0.31, 0, -0.25, 0);
+      addArmor(3, limb, 0.32, 0.27, 0.34, 0, -0.62, 0);
+    }
     const armRestX = [limbs.right_arm.position.x, limbs.left_arm.position.x];
     return {
-      root, pose, limbs, armRestX, armTargetX: armRestX.slice(),
+      root, pose, limbs, armor, armRestX, armTargetX: armRestX.slice(),
       phase: 0, miningPhase: 0, moveStrength: 0
     };
+  }
+
+  function setEquipment(avatar, items) {
+    const names = ['helmet', 'chestplate', 'leggings', 'boots'];
+    avatar.armor.forEach((meshes, index) => {
+      const match = typeof items?.[index]?.type === 'string'
+        ? /^(iron|gold|diamond)_(helmet|chestplate|leggings|boots)$/.exec(items[index].type) : null;
+      const materialSet = match && match[2] === names[index] ? armorMaterials[match[1]] : null;
+      meshes.forEach(mesh => {
+        mesh.visible = !!materialSet;
+        if (materialSet) {
+          if (!mesh.parent) mesh.userData.armorParent.add(mesh);
+          mesh.userData.armorMaterials = materialSet;
+          mesh.material = avatar.shadowOnly ? materialSet.shadow : materialSet.normal;
+        } else if (mesh.parent) mesh.parent.remove(mesh);
+      });
+    });
   }
 
   function update(avatar, state, dt) {
@@ -250,10 +327,15 @@
   function setShadowOnly(avatar, shadowOnly) {
     if (avatar.shadowOnly === shadowOnly) return;
     avatar.root.traverse(object => {
-      if (object.isMesh) object.material = shadowOnly ? shadowOnlyMaterial : material;
+      if (object.isMesh) {
+        const armorMaterial = object.userData.armorMaterials;
+        object.material = object.userData.armor
+          ? armorMaterial ? (shadowOnly ? armorMaterial.shadow : armorMaterial.normal) : object.material
+          : shadowOnly ? shadowOnlyMaterial : material;
+      }
     });
     avatar.shadowOnly = shadowOnly;
   }
 
-  return { create, createFirstPersonArm, setFacingYaw, setShadowOnly, constrainArms, update, waterPose: createPlayerAvatarFactory.waterPose };
+  return { create, createFirstPersonArm, setEquipment, setFirstPersonEquipment, setFacingYaw, setShadowOnly, constrainArms, update, waterPose: createPlayerAvatarFactory.waterPose };
 });

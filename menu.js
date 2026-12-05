@@ -43,6 +43,16 @@ const social = createSocialUI({
         catch (error) { console.error('Could not save updated name:', error); message.textContent = 'Could not save updated name locally.'; }
     }
 });
+window.addEventListener('keydown', event => {
+    if (event.isComposing) return;
+    if (event.key === 'Escape' && social.isOpen()) {
+        social.closeChat();
+        event.preventDefault();
+    } else if (event.code === 'Enter' && !event.repeat && event.target === document.body && session && !menu.hidden) {
+        event.preventDefault();
+        social.openChat();
+    }
+});
 socket.on('connect_error', error => { message.textContent = `Chat connection failed: ${error.message}`; });
 socket.on('moderationAction', ({message: reason}) => {
     socket.disconnect();

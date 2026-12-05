@@ -8,12 +8,16 @@ const biomes = require('../biomes.js');
 const caves = require('../caves.js');
 const ruins = require('../ruins.js');
 
-test('underground ores form deterministic irregular veins at their allowed depths', () => {
+test('ordinary and cave ore veins have different sizes and frequencies', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
-  const start = source.indexOf('        function undergroundBlockType(');
+  const start = source.indexOf('        const oreVeinCache =');
   const end = source.indexOf('        function addGroupedBlock(', start);
   assert.ok(start !== -1 && end !== -1);
-  const context = vm.createContext({worldBottomY: -32, roomId: 'room', roomSeeds: {room: 1}});
+  const context = vm.createContext({
+    worldBottomY: -32, roomId: 'room', roomSeeds: {room: 1},
+    caveProfileAt: x => x >= 0 ? {floor: -28, ceiling: -5} : null,
+    mountainProfileAt: () => null
+  });
   vm.runInContext(source.slice(start, end), context);
   const counts = new Map(), veins = new Map();
   for (let x = -32; x < 32; x++) for (let z = -32; z < 32; z++) for (let y = -31; y < 0; y++) {
@@ -28,7 +32,28 @@ test('underground ores form deterministic irregular veins at their allowed depth
     assert.equal(context.undergroundBlockType(x, y, z), type);
   }
   for (const type of ['iron_ore', 'coal_ore', 'gold_ore', 'diamond_ore']) assert.ok(counts.get(type) > 10, type);
-  assert.ok(new Set(veins.values()).size >= 4);
+  let ordinaryVeins = 0, caveVeins = 0;
+  for (let vx = -16; vx < 16; vx++) for (let vy = -6; vy <= -3; vy++) for (let vz = -8; vz < 8; vz++) {
+    const blocks = [];
+    for (let x = vx * 4; x < vx * 4 + 4; x++) for (let y = vy * 4; y < vy * 4 + 4; y++) {
+      for (let z = vz * 4; z < vz * 4 + 4; z++) {
+        if (context.undergroundBlockType(x, y, z) !== 'stone') blocks.push([x, y, z]);
+      }
+    }
+    if (!blocks.length) continue;
+    assert.equal(blocks.length, vx < 0 ? 8 : 3);
+    if (vx < 0) ordinaryVeins++; else caveVeins++;
+    const connected = new Set([blocks[0].join(',')]);
+    for (let previous = 0; previous !== connected.size;) {
+      previous = connected.size;
+      for (const [x, y, z] of blocks) {
+        if ([[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]]
+          .some(([dx,dy,dz]) => connected.has(`${x + dx},${y + dy},${z + dz}`))) connected.add(`${x},${y},${z}`);
+      }
+    }
+    assert.equal(connected.size, blocks.length);
+  }
+  assert.ok(caveVeins > ordinaryVeins * 1.8);
   assert.equal(context.undergroundBlockType(-1, -32, -1), 'bedrock');
   const firstRoom = context.undergroundBlockType(6, -20, -9);
   context.roomSeeds.room = 2;
@@ -60,6 +85,74 @@ test('ruins are deterministic, stay away from spawn and avoid unsuitable terrain
   assert.deepEqual(ruins.blocksForChunk(site.x, site.z, 1, () => ({height: 1, isWater: true})), []);
 });
 
+test('new ruins have varied layouts, terrain materials and supported foundations', () => {
+  const land = () => ({height: 12, isWater: false, surfaceType: 'grass', snowWeight: 0});
+  const sites = [[-15, -10], [-15, 1], [-15, 10], [-14, -15]];
+  const layouts = sites.map(([x, z]) => ruins.blocksForChunk(x, z, 1, land));
+  const shapes = layouts.map(blocks => {
+    const minX = Math.min(...blocks.map(block => block[0]));
+    const minZ = Math.min(...blocks.map(block => block[2]));
+    return blocks.map(([x, y, z]) => `${x - minX},${y - 12},${z - minZ}`).sort().join(';');
+  });
+  assert.equal(new Set(shapes).size, 4);
+  for (const [index, [x, z]] of sites.entries()) {
+    const blocks = layouts[index];
+    assert.ok(blocks.length > 40);
+    assert.deepEqual(blocks, ruins.blocksForChunk(x, z, 1, land));
+    assert.ok(blocks.every(([bx, , bz]) => Math.floor(bx / 32) === x && Math.floor(bz / 32) === z));
+    assert.equal(new Set(blocks.map(([bx, y, bz]) => `${bx},${y},${bz}`)).size, blocks.length);
+    const desert = ruins.blocksForChunk(x, z, 1, () => ({...land(), surfaceType: 'sand'}));
+    const snow = ruins.blocksForChunk(x, z, 1, () => ({...land(), snowWeight: 1}));
+    assert.ok(desert.some(block => block[3] === 'sand'));
+    assert.ok(snow.some(block => block[3] === 'stone'));
+    const sloped = (bx, bz) => ({...land(), height: 12 + Math.abs((bx + bz) % 3)});
+    const supported = ruins.blocksForChunk(x, z, 1, sloped);
+    const floorColumns = new Set(blocks.filter(([, y]) => y === 12)
+      .map(([bx, , bz]) => `${bx},${bz}`));
+    const lowest = new Map();
+    for (const [bx, y, bz] of supported) {
+      const key = `${bx},${bz}`;
+      lowest.set(key, Math.min(lowest.get(key) ?? Infinity, y));
+    }
+    assert.ok(lowest.size > 0);
+    for (const [key, y] of lowest) {
+      if (!floorColumns.has(key)) continue;
+      const [bx, bz] = key.split(',').map(Number);
+      assert.equal(y, sloped(bx, bz).height);
+    }
+    assert.deepEqual(ruins.blocksForChunk(x, z, 1, (bx, bz) => ({
+      ...land(), isWater: bx === blocks[0][0] && bz === blocks[0][2]
+    })), []);
+    assert.deepEqual(ruins.blocksForChunk(x, z, 1, (bx, bz) => ({
+      ...land(), height: bx === blocks[0][0] && bz === blocks[0][2] ? 20 : 12
+    })), []);
+  }
+  const shelter = layouts[2];
+  const centerX = (Math.min(...shelter.map(block => block[0])) + Math.max(...shelter.map(block => block[0]))) / 2;
+  const centerZ = (Math.min(...shelter.map(block => block[2])) + Math.max(...shelter.map(block => block[2]))) / 2;
+  const raised = ruins.blocksForChunk(sites[2][0], sites[2][1], 1, (x, z) => ({
+    ...land(), height: Math.abs(x - centerX) <= 3 && Math.abs(z - centerZ) <= 3 ? 14 : 12
+  }));
+  const steps = new Map();
+  for (const [x, y, z] of raised) {
+    if (Math.abs(x - centerX) <= 3 && Math.abs(z - centerZ) <= 3) continue;
+    const key = `${x},${z}`;
+    steps.set(key, Math.max(steps.get(key) ?? -Infinity, y));
+  }
+  assert.deepEqual([...steps.values()].sort((a, b) => a - b), [12, 13]);
+  assert.deepEqual(ruins.blocksForChunk(-15, -12, 1, land), [
+    [-473,12,-363], [-473,13,-363], [-473,14,-363], [-469,12,-363], [-469,13,-363],
+    [-473,12,-359], [-473,13,-359], [-469,12,-359], [-469,13,-359], [-469,14,-359], [-471,12,-361]
+  ]);
+  for (const seed of [1, 2, 3]) {
+    let count = 0;
+    for (let x = -20; x <= 20; x++) for (let z = -20; z <= 20; z++) {
+      if (ruins.blocksForChunk(x, z, seed, land).length) count++;
+    }
+    assert.ok(count > 400 && count < 800, `seed ${seed}: ${count}`);
+  }
+});
+
 test('biome regions span multiple 32-block chunks, including negative coordinates', () => {
   assert.equal(biomes.chunkSize, 32);
   assert.equal(biomes.regionSize, 128);
@@ -71,7 +164,7 @@ test('biome regions span multiple 32-block chunks, including negative coordinate
   for (const count of counts.values()) assert.ok(count >= 4);
 });
 
-test('terrain LOD uses configurable high, automatic medium and low radii', () => {
+test('terrain LOD switches directly from full-resolution surface to distant terrain', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
   const start = source.indexOf('        const fullDetailRadius = 80;');
   const end = source.indexOf('        function removeTerrainChunk(', start);
@@ -79,19 +172,17 @@ test('terrain LOD uses configurable high, automatic medium and low radii', () =>
   const projection = { updateProjectionMatrix() {} };
   const context = vm.createContext({
     chunkSize: 32, camera: {...projection}, viewCamera: {...projection},
-    gameSettings: {highRenderRadius: 8, lowRenderRadius: 128}
+    gameSettings: {highRenderRadius: 15, lowRenderRadius: 128}
   });
-  vm.runInContext(`${source.slice(start, end)}\nglobalThis.lodApi = {terrainLodAtDistance, selectTerrainChunkLods, mediumRenderRadius};`, context);
-  const distances = [0, 80, 80.1, 256, 256.1, 640, 640.1, 4096, 4096.1];
+  vm.runInContext(`${source.slice(start, end)}\nglobalThis.lodApi = {terrainLodAtDistance, selectTerrainChunkLods};`, context);
+  const distances = [0, 80, 80.1, 480, 480.1, 4096, 4096.1];
   const candidates = distances.map((distance, index) => ({key: String(index), chunkX: index, chunkZ: 0, distance}));
   const selected = context.lodApi.selectTerrainChunkLods(candidates);
   assert.deepEqual(Array.from(selected, chunk => chunk.lod),
-    ['high', 'high', 'surface', 'surface', 'medium', 'medium']);
-  assert.equal(context.lodApi.terrainLodAtDistance(640.1), 'far');
+    ['high', 'high', 'surface', 'surface']);
+  assert.equal(context.lodApi.terrainLodAtDistance(480.1), 'far');
   assert.equal(context.lodApi.terrainLodAtDistance(4096), 'far');
   assert.equal(context.lodApi.terrainLodAtDistance(4096.1), null);
-  assert.equal(context.lodApi.mediumRenderRadius(3, 4), 3);
-  assert.equal(context.lodApi.mediumRenderRadius(10, 256), 35);
 });
 
 test('old and invalid saved render settings preserve other preferences', () => {
@@ -109,7 +200,7 @@ test('old and invalid saved render settings preserve other preferences', () => {
     return {settings: context.result, error: context.error, warnings};
   }
   const old = load({cameraSensitivity: 1.5, cameraView: 'thirdBack'});
-  assert.equal(old.settings.highRenderRadius, 8);
+  assert.equal(old.settings.highRenderRadius, 15);
   assert.equal(old.settings.lowRenderRadius, 128);
   assert.equal(old.settings.renderScale, 1);
   assert.equal(old.settings.cameraSensitivity, 1.5);
@@ -130,6 +221,11 @@ test('old and invalid saved render settings preserve other preferences', () => {
   const valid = load({highRenderRadius: 4, lowRenderRadius: 20});
   assert.equal(valid.settings.highRenderRadius, 4);
   assert.equal(valid.settings.lowRenderRadius, 20);
+  assert.equal(load({highRenderRadius: 8, lowRenderRadius: 128}).settings.highRenderRadius, 8);
+  const partial = load({lowRenderRadius: 12});
+  assert.equal(partial.settings.highRenderRadius, 11);
+  assert.equal(partial.settings.lowRenderRadius, 12);
+  assert.equal(partial.error, '');
   assert.equal(load({sunRaytrace: true}).settings.sunRaytrace, true);
   assert.equal(load({lightingQuality: 'ultra', godrays: true}).settings.lightingQuality, 'ultra');
   assert.equal(load({thirdPersonFacing: 'movement'}).settings.thirdPersonFacing, 'movement');
@@ -143,7 +239,7 @@ test('old and invalid saved render settings preserve other preferences', () => {
   for (const bad of [{highRenderRadius: 4.5, lowRenderRadius: 20}, {highRenderRadius: 8, lowRenderRadius: 8},
     {highRenderRadius: 2, lowRenderRadius: 20}, {highRenderRadius: 8, lowRenderRadius: 257}]) {
     const result = load({...bad, cameraSensitivity: 1.5});
-    assert.equal(result.settings.highRenderRadius, 8);
+    assert.equal(result.settings.highRenderRadius, 15);
     assert.equal(result.settings.lowRenderRadius, 128);
     assert.equal(result.settings.cameraSensitivity, 1.5);
     assert.ok(result.error);
@@ -190,8 +286,8 @@ test('lower render distances unload chunks and cancel obsolete far terrain gener
   assert.ok(start !== -1 && end !== -1);
   const scheduled = [], removed = [];
   let samples = 0, geometryDisposed = 0, materialDisposed = 0;
-  const oldMesh = {geometry: {dispose: () => geometryDisposed++}, material: {dispose: () => materialDisposed++}};
-  const oldChunk = {group: {traverse() {}}, waterKeys: ['water'], treeKeys: ['tree'], lod: 'medium', caveDetail: false};
+  const oldMesh = {traverse() {}, geometry: {dispose: () => geometryDisposed++}, material: {dispose: () => materialDisposed++}};
+  const oldChunk = {group: {traverse() {}}, waterKeys: ['water'], treeKeys: ['tree'], lod: 'surface', caveDetail: false};
   const context = vm.createContext({
     THREE, chunkSize: 32, gameSettings: {highRenderRadius: 8, lowRenderRadius: 128},
     camera: {position: {x: 0, y: 2, z: 0}, updateProjectionMatrix() {}},
@@ -199,10 +295,17 @@ test('lower render distances unload chunks and cancel obsolete far terrain gener
     scene: {background: {setHex() {}}},
     terrainChunks: new Map([['20,0', oldChunk]]), activeWaterCells: new Set(['water']), activeTreeBlocks: new Set(['tree']),
     floorGroup: {add() {}, remove: object => removed.push(object)},
-    disposeSparkModelGeometries() {}, updateBlockShadowCasting() {},
+    disposeTerrainGeometries() {}, updateBlockShadowCasting() {},
     requestAnimationFrame: callback => scheduled.push(callback), performance: {now: () => 0},
-    sampleTerrainColumn: () => { samples++; return {isWater: false, height: 0, color: [1, 1, 1]}; },
-    waterLevel: 0, roomId: 'test', lastTerrainLodX: 0, lastTerrainLodZ: 0,
+    sampleTerrainColumn: (x, z) => {
+      samples++;
+      const tree = x >= 320 && x < 328 && z >= 8 && z < 16;
+      return {isWater: false, height: x < 0 ? 2 : 10, surfaceType: 'grass',
+        treeSpecies: tree ? 'oak' : null, treeDensity: tree ? 1 : 0};
+    },
+    treeGeometries: {}, woodGeo: new THREE.BoxGeometry(), leavesGeo: new THREE.BoxGeometry(),
+    blockMat: new THREE.MeshBasicMaterial(), leavesMaterial: new THREE.MeshBasicMaterial(),
+    waterLevel: 0, blockTexture: new THREE.Texture(), atlasTileCount: 48, roomId: 'test', lastTerrainLodX: 0, lastTerrainLodZ: 0,
     currentTerrainChunkX: 0, currentTerrainChunkZ: 0, lastCaveView: false
   });
   vm.runInContext(`${source.slice(start, end)}\nglobalThis.setMesh = mesh => { distantTerrainMesh = mesh; };
@@ -220,8 +323,8 @@ test('lower render distances unload chunks and cancel obsolete far terrain gener
   assert.equal(context.terrainChunks.size, 0);
   assert.equal(context.activeWaterCells.size, 0);
   assert.equal(context.activeTreeBlocks.size, 0);
-  assert.equal(context.getState().chunkSearchRadius, 5);
-  assert.ok(context.getState().pendingTerrainChunks.every(chunk => chunk.distance <= 4 * 32));
+  assert.equal(context.getState().chunkSearchRadius, 4);
+  assert.ok(context.getState().pendingTerrainChunks.every(chunk => chunk.distance <= 3 * 32));
   assert.equal(context.camera.far, 20 * 32);
   assert.equal(context.viewCamera.far, context.camera.far);
   assert.equal(context.scene.fog.far, 12 * 32);
@@ -229,12 +332,41 @@ test('lower render distances unload chunks and cancel obsolete far terrain gener
   obsolete();
   assert.equal(samples, currentSamples);
   while (!context.getState().distantTerrainMesh) {
-    const rowIndex = scheduled.findIndex(callback => callback.name === 'buildRows');
+    const rowIndex = scheduled.findIndex(callback => callback.name === 'buildRows' || callback.name === 'buildCells');
     assert.notEqual(rowIndex, -1);
     scheduled.splice(rowIndex, 1)[0]();
   }
   const mesh = context.getState().distantTerrainMesh;
-  assert.equal(mesh.geometry.getAttribute('position').count, (2 * (12 + 10) + 1) ** 2);
+  const grid = mesh.userData.terrainGrid;
+  assert.equal(mesh.geometry.getAttribute('position').count, grid.offsets[grid.offsets.length - 1] * 12);
+  const positions = mesh.geometry.getAttribute('position');
+  let verticalSide = false, fineCell = false;
+  for (let vertex = 0; vertex < positions.count; vertex += 12) {
+    assert.equal(positions.getY(vertex), positions.getY(vertex + 1));
+    assert.equal(positions.getY(vertex), positions.getY(vertex + 2));
+    assert.equal(positions.getY(vertex), positions.getY(vertex + 3));
+    for (const side of [4, 6, 8, 10]) {
+      assert.ok(positions.getY(vertex + side) <= positions.getY(vertex));
+      if (positions.getY(vertex + side) < positions.getY(vertex)) verticalSide = true;
+    }
+    if (positions.getX(vertex + 1) - positions.getX(vertex) === 4) fineCell = true;
+  }
+  assert.ok(verticalSide && fineCell);
+  assert.equal(mesh.geometry.getAttribute('terrainType').count, positions.count);
+  const shader = {uniforms: {}, vertexShader: '#include <common>\n#include <begin_vertex>',
+    fragmentShader: '#include <common>\n#include <color_fragment>'};
+  mesh.material.onBeforeCompile(shader);
+  assert.equal(shader.uniforms.terrainAtlas.value, context.blockTexture);
+  assert.match(shader.fragmentShader, /texture2D\(terrainAtlas/);
+  assert.equal(mesh.userData.terrainTrees.length, 1);
+  const treeCount = mesh.userData.terrainTrees[0].trunks.count;
+  assert.ok(treeCount > 0);
+  context.camera.position.x = 320;
+  context.updateDistantTerrainIndices(mesh);
+  assert.equal(mesh.userData.terrainTrees[0].trunks.count, 0);
+  context.camera.position.x = 0;
+  context.updateDistantTerrainIndices(mesh);
+  assert.equal(mesh.userData.terrainTrees[0].trunks.count, treeCount);
   context.camera.position.y = -1;
   context.updateTerrainChunks();
   context.gameSettings.lowRenderRadius = 4;
@@ -243,29 +375,35 @@ test('lower render distances unload chunks and cancel obsolete far terrain gener
   assert.equal(context.scene.fog.far, 55);
 });
 
-test('medium terrain atlas downsamples every texture tile to 4 by 4', () => {
+test('distant terrain cells match chunk boundaries after player movement', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
-  const start = source.indexOf('        const mediumTile = 4;');
-  const end = source.indexOf('        updateMediumAtlas();', start);
+  const start = source.indexOf('        function updateDistantTerrainIndices(');
+  const end = source.indexOf('        function updateDistantTerrain(', start);
   assert.ok(start !== -1 && end !== -1);
-  const draws = [];
-  const canvas = {
-    getContext: () => ({clearRect() {}, drawImage: (...args) => draws.push(args)})
-  };
-  class CanvasTexture { constructor(image) { this.image = image; } }
-  const original = {};
   const context = vm.createContext({
-    document: {createElement: () => canvas}, THREE: {CanvasTexture, NearestFilter: 1},
-    atlasTileCount: 3, tile: 16, blockTexture: {image: original}
+    camera: {position: {x: 0, z: 0}}, chunkSize: 32,
+    highQualityRadius: 15 * 32, distantTerrainRadius: 128 * 32
   });
-  vm.runInContext(`${source.slice(start, end)}\nupdateMediumAtlas();`, context);
-  assert.equal(canvas.width, 12);
-  assert.equal(canvas.height, 4);
-  assert.deepEqual(draws, [
-    [original, 0, 0, 16, 16, 0, 0, 4, 4],
-    [original, 16, 0, 16, 16, 4, 0, 4, 4],
-    [original, 32, 0, 16, 16, 8, 0, 4, 4]
-  ]);
+  vm.runInContext(source.slice(start, end), context);
+  const gridIntervals = 40, startX = -20 * 32, startZ = -20 * 32;
+  const geometry = new THREE.BufferGeometry();
+  const offsets = new Uint32Array(gridIntervals ** 2 + 1);
+  for (let i = 0; i < offsets.length - 1; i++) offsets[i + 1] = offsets[i] + (i % 3 === 0 ? 16 : 1);
+  geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(offsets[offsets.length - 1] * 30), 1));
+  const mesh = {geometry, userData: {terrainGrid: {startX, startZ, gridIntervals, offsets}}};
+  for (const [x, z] of [[0, 0], [17, -29], [250, 190]]) {
+    context.camera.position = {x, z};
+    context.updateDistantTerrainIndices(mesh);
+    const actual = new Set();
+    for (let i = 0; i < geometry.drawRange.count; i += 30) actual.add(geometry.index.array[i] / 12);
+    for (let row = 0; row < gridIntervals; row++) for (let col = 0; col < gridIntervals; col++) {
+      const minX = startX + col * 32, minZ = startZ + row * 32;
+      const dx = Math.max(minX - x, 0, x - minX - 32);
+      const dz = Math.max(minZ - z, 0, z - minZ - 32);
+      const distance = Math.hypot(dx, dz);
+      assert.equal(actual.has(offsets[row * gridIntervals + col]), distance > 480 && distance <= 4096);
+    }
+  }
 });
 
 test('relic textures use the active atlas stone tile as their base', () => {
@@ -285,6 +423,40 @@ test('relic textures use the active atlas stone tile as their base', () => {
   }
 });
 
+test('protector texture places four diamonds inside the active stone texture', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
+  const start = source.indexOf('        function drawProtectorTexture(context)');
+  const end = source.indexOf('        drawProtectorTexture(actx);', start);
+  assert.ok(start !== -1 && end !== -1);
+  const context = vm.createContext({tile: 16, protectorTile: 50});
+  vm.runInContext(source.slice(start, end), context);
+  for (const stone of ['fallback stone', 'texture pack stone']) {
+    const pixels = Array.from({length: 16}, () => Array(16).fill(null));
+    const canvas = {};
+    const drawing = {
+      canvas,
+      drawImage(...args) {
+        assert.deepEqual(args, [canvas, 192, 0, 16, 16, 800, 0, 16, 16]);
+        for (const row of pixels) row.fill(stone);
+      },
+      fillRect(x, y, width, height) {
+        for (let dy = 0; dy < height; dy++) {
+          for (let dx = 0; dx < width; dx++) pixels[y + dy][x - 800 + dx] = this.fillStyle;
+        }
+      }
+    };
+    context.drawProtectorTexture(drawing);
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        if (x < 4 || x >= 12 || y < 4 || y >= 12) assert.equal(pixels[y][x], stone);
+      }
+    }
+    for (const y of [5, 9]) {
+      for (const x of [5, 9]) assert.equal(pixels[y][x], '#c1ffff');
+    }
+  }
+});
+
 test('terrain builds are batched and discard superseded pending chunks', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
   const start = source.indexOf('        function removeTerrainChunk(');
@@ -297,7 +469,7 @@ test('terrain builds are batched and discard superseded pending chunks', () => {
     pendingTerrainChunks: [], terrainBuildScheduled: false, terrainChunks: new Map(),
     activeWaterCells: new Set(), activeTreeBlocks: new Set(),
     floorGroup: {add() {}, remove() {}},
-    disposeSparkModelGeometries() {}, updateBlockShadowCasting() {},
+    disposeTerrainGeometries() {}, updateBlockShadowCasting() {},
     performance: {now: () => (time += 10)},
     requestAnimationFrame: callback => scheduled.push(callback),
     buildTerrainChunk: (x, z, lod, caveDetail) => {
@@ -306,7 +478,7 @@ test('terrain builds are batched and discard superseded pending chunks', () => {
     }
   });
   vm.runInContext(source.slice(start, end), context);
-  const candidate = x => ({key: `${x},0`, chunkX: x, chunkZ: 0, lod: 'medium', caveDetail: false});
+  const candidate = x => ({key: `${x},0`, chunkX: x, chunkZ: 0, lod: 'surface', caveDetail: false});
   context.pendingTerrainChunks = [candidate(1), candidate(2)];
   context.buildPendingTerrainChunks();
   assert.deepEqual(built, [1]);
@@ -327,8 +499,8 @@ test('terrain visibility retains nearby shadow casters and culls off-screen chun
   const chunk = (x, z, lod, min, max) => ({
     chunkX: x, chunkZ: z, lod, group: {}, bounds: new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max))
   });
-  const front = chunk(0, -2, 'medium', [-1, 0, -64], [1, 5, -63]);
-  const behind = chunk(0, 2, 'medium', [-1, 0, 63], [1, 5, 64]);
+  const front = chunk(0, -2, 'surface', [-1, 0, -64], [1, 5, -63]);
+  const behind = chunk(0, 2, 'surface', [-1, 0, 63], [1, 5, 64]);
   const nearbyShadow = chunk(0, 0, 'high', [-1, 0, 1], [1, 5, 2]);
   const distantShadow = chunk(0, 2, 'high', [-1, 0, 64], [1, 5, 65]);
   const caster = {userData: {blockShadowCaster: true}};
@@ -496,7 +668,7 @@ test('water does not replace solid riverbanks or expand from stale active water'
 test('placed short grass does not create solid terrain or raise its height', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
   const solidStart = source.indexOf('        function isSolidBlockAt(');
-  const solidEnd = source.indexOf('        function disposeSparkModelGeometries(', solidStart);
+  const solidEnd = source.indexOf('        function disposeTerrainGeometries(', solidStart);
   const heightStart = source.indexOf('        function sampleTerrainHeight(');
   const heightEnd = source.indexOf('        function isWaterAt(', heightStart);
   assert.ok(solidStart !== -1 && solidEnd !== -1 && heightStart !== -1 && heightEnd !== -1);
@@ -553,7 +725,7 @@ test('water mesh hides internal faces and preserves exposed sides and occupied c
 test('raycasting a raised terrain span returns the actual block height', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
   const start = source.indexOf('        function findAimedBlock()');
-  const end = source.indexOf('        let furnaceBreakPending', start);
+  const end = source.indexOf('        function minedItemType(', start);
   const mesh = {isInstancedMesh: true, material: {}, matrixWorld: new THREE.Matrix4(),
     userData: {blockType: 'stone', blockRecords: [[2, 7, 3, 5]]}};
   const context = vm.createContext({
@@ -603,7 +775,6 @@ test('natural trees are rendered and tracked in both near and distant chunks', (
     roomId: 'test', roomSeeds: {test: 1}, gameSettings: {highRenderRadius: 8, lowRenderRadius: 128},
     chunkSize: 32, worldBottomY: -32, waterSpreadRadius: 0,
     removedBlocks: new Set(), placedBlocks: new Map(), placedColumns: new Map(),
-    sparkBlockDefinitions: new Map(),
     PixameCaves: caves, PixameRuins: ruins,
     caveBlockTypes: ['moss_block', 'packed_ice', 'glow_mushroom', 'mushroom_stem'],
     extraOreTypes: ['coal_ore', 'gold_ore', 'diamond_ore'],
@@ -633,9 +804,8 @@ test('natural trees are rendered and tracked in both near and distant chunks', (
     woodGeo: {}, leavesGeo: {}, leavesMaterial: {}, blockMat: {}, planksGeo: {},
     craftingTableGeo: {}, furnaceGeo: {},
     treeGeometries: { spruce: { log: {}, leaves: {} } },
-    caveGeometries: {}, relicGeometries: {relic_stone: {}, prism_tile: {}}, mediumBlockMat: {}, mediumLeavesMaterial: {},
-    mediumGrassMaterials: {}, mediumGrassOverlayMaterial: {},
-    shortGrassGeometry: {}, shortGrassMaterial: {}, mediumShortGrassMaterial: {}
+    caveGeometries: {}, relicGeometries: {relic_stone: {}, prism_tile: {}},
+    shortGrassGeometry: {}, shortGrassMaterial: {}
   });
   vm.runInContext(source.slice(start, end), context);
   for (const [index, type] of context.extraOreTypes.entries()) {
@@ -643,7 +813,7 @@ test('natural trees are rendered and tracked in both near and distant chunks', (
     context.placedBlocks.set(`${x},${y},${z}`, type);
     context.placedColumns.set(`${x},${z}`, new Map([[y, type]]));
   }
-  for (const lod of ['high', 'medium']) {
+  for (const lod of ['high', 'surface']) {
     const chunk = context.buildTerrainChunk(0, 0, lod);
     for (const type of context.extraOreTypes) {
       assert.ok(chunk.group.children.some(mesh => mesh.userData.blockType === type &&
@@ -662,12 +832,12 @@ test('natural trees are rendered and tracked in both near and distant chunks', (
       mesh.geometry === context.extraOreGeometries[type]), `exposed: ${type}`);
   }
   context.removedBlocks.clear();
-  for (const lod of ['high', 'surface', 'medium']) {
+  for (const lod of ['high', 'surface']) {
     const chunk = context.buildTerrainChunk(0, 0, lod);
     assert.ok(chunk.treeKeys.length > 0);
     const wood = chunk.group.children.find(mesh => mesh.userData.blockType === 'spruce_wood');
     assert.ok(wood);
-    assert.equal(wood.material, lod === 'medium' ? context.mediumBlockMat : context.blockMat);
+    assert.equal(wood.material, context.blockMat);
     assert.ok(chunk.group.children.some(mesh => mesh.userData.foliageSpecies === 'spruce'));
     const records = new Set(wood.userData.blockRecords.map(([x, y, z]) => `${x},${y},${z}`));
     assert.ok(wood.userData.blockRecords.some(([x, y, z]) => y > 3 && !records.has(`${x},${y - 1},${z}`)));
@@ -681,7 +851,7 @@ test('natural trees are rendered and tracked in both near and distant chunks', (
   })();
   assert.ok(ruinSite);
   const [rx, ry, rz] = ruinSite.blocks[0];
-  for (const lod of ['high', 'medium']) {
+  for (const lod of ['high', 'surface']) {
     const ruin = context.buildTerrainChunk(ruinSite.x, ruinSite.z, lod);
     assert.ok(ruin.group.children.some(mesh => mesh.userData.blockType === 'relic_stone'));
     assert.ok(ruin.treeKeys.includes(`${rx},${ry},${rz}`));
@@ -698,6 +868,54 @@ test('natural trees are rendered and tracked in both near and distant chunks', (
     mesh.userData.blockRecords.some(([x, y, z]) => x === rx && y === ry && z === rz)));
   context.placedBlocks.delete(`${rx},${ry},${rz}`);
   context.placedColumns.delete(`${rx},${rz}`);
+  const [siteX, siteZ] = [-15, 10];
+  const newRuin = ruins.blocksForChunk(siteX, siteZ, 1, () => column);
+  assert.ok(newRuin.some(block => block[3] === 'wood'));
+  assert.ok(newRuin.some(block => block[3] === 'planks'));
+  for (const lod of ['high', 'surface']) {
+    const built = context.buildTerrainChunk(siteX, siteZ, lod);
+    for (const type of ['wood', 'planks', 'relic_stone', 'prism_tile']) {
+      const [x, y, z] = newRuin.find(block => block[3] === type);
+      assert.ok(built.treeKeys.includes(`${x},${y},${z}`), `${lod}: collision ${type}`);
+      assert.ok(built.group.children.some(mesh => mesh.userData.blockType === type &&
+        mesh.userData.blockRecords.some(([bx, by, bz]) => bx === x && by === y && bz === z)), `${lod}: ${type}`);
+    }
+    const [x, y, z] = newRuin.find(block => block[3] === 'prism_tile');
+    context.removedBlocks.add(`${x},${y},${z}`);
+    assert.ok(!context.buildTerrainChunk(siteX, siteZ, lod).treeKeys.includes(`${x},${y},${z}`));
+    context.removedBlocks.clear();
+    context.placedBlocks.set(`${x},${y},${z}`, 'stone');
+    context.placedColumns.set(`${x},${z}`, new Map([[y, 'stone']]));
+    const edited = context.buildTerrainChunk(siteX, siteZ, lod);
+    assert.ok(!edited.treeKeys.includes(`${x},${y},${z}`));
+    assert.ok(edited.group.children.some(mesh => mesh.userData.blockType === 'stone' &&
+      mesh.userData.blockRecords.some(([bx, by, bz]) => bx === x && by === y && bz === z)));
+    context.placedBlocks.clear();
+    context.placedColumns.clear();
+    for (const [surfaceType, snowWeight, type] of [['sand', 0, 'sand'], ['grass', 1, 'stone']]) {
+      column.surfaceType = surfaceType;
+      column.snowWeight = snowWeight;
+      const adapted = ruins.blocksForChunk(siteX, siteZ, 1, () => column);
+      const [x, y, z] = adapted.find(block => block[3] === type);
+      const chunk = context.buildTerrainChunk(siteX, siteZ, lod);
+      assert.ok(chunk.treeKeys.includes(`${x},${y},${z}`));
+      assert.ok(chunk.group.children.some(mesh => mesh.userData.blockType === type &&
+        mesh.userData.blockRecords.some(([bx, by, bz]) => bx === x && by === y && bz === z)), `${lod}: ${type}`);
+    }
+    column.surfaceType = 'grass';
+    column.snowWeight = 0;
+  }
+  column.treeSpecies = 'spruce';
+  column.treeDensity = 1;
+  const withTrees = context.buildTerrainChunk(siteX, siteZ, 'high');
+  const minX = Math.min(...newRuin.map(block => block[0]));
+  const maxX = Math.max(...newRuin.map(block => block[0]));
+  const minZ = Math.min(...newRuin.map(block => block[2]));
+  const maxZ = Math.max(...newRuin.map(block => block[2]));
+  const trunks = withTrees.group.children.find(mesh => mesh.userData.blockType === 'spruce_wood');
+  assert.ok(trunks);
+  assert.ok(trunks.userData.blockRecords.filter(([, y]) => y === column.height).every(([x, , z]) =>
+    x < minX - 2 || x > maxX + 2 || z < minZ - 2 || z > maxZ + 2));
   column.treeSpecies = 'spruce';
   column.treeDensity = 0.03;
   for (const species of ['oak', 'spruce', 'jungle', 'acacia', 'cherry', 'birch', 'dark_oak']) {
@@ -718,18 +936,39 @@ test('natural trees are rendered and tracked in both near and distant chunks', (
   assert.ok(branchCounts.has(2) && branchCounts.has(3) && branchCounts.has(4) && branchCounts.has(5));
   context.sampleTerrainColumn = () => column;
   column.treeSpecies = null;
-  const naturalGrass = context.buildTerrainChunk(0, 0, 'medium').group.children
+  column.height = 12;
+  context.sampleTerrainColumn = (x, z) => ({...column, height: x === 6 && z === 5 ? 5 : 12});
+  const slope = context.buildTerrainChunk(0, 0, 'surface');
+  const slopeRecords = type => slope.group.children.filter(mesh => mesh.userData.blockType === type)
+    .flatMap(mesh => mesh.userData.blockRecords)
+    .filter(([x, , z]) => x === 5 && z === 5);
+  for (const [type, ys] of [['grass', [11]], ['dirt', [9, 10]], ['stone', [5, 6, 7, 8]]]) {
+    const records = slopeRecords(type);
+    assert.deepEqual([...new Set(records.map(([, y]) => y))].sort((a, b) => a - b), ys);
+    assert.ok(records.every(([, , , height = 1]) => height === 1), `${type} must not be stretched`);
+  }
+  context.sampleTerrainColumn = () => column;
+  context.removedBlocks.add('6,6,5');
+  const editedSurface = context.buildTerrainChunk(0, 0, 'surface');
+  assert.ok(editedSurface.group.children.some(mesh => mesh.userData.blockType === 'stone' &&
+    mesh.userData.blockRecords.some(([x, y, z]) => x === 5 && y === 6 && z === 5)));
+  assert.ok(!editedSurface.group.children.some(mesh =>
+    ['grass', 'dirt', 'stone'].includes(mesh.userData.blockType) &&
+    mesh.userData.blockRecords.some(([x, y, z]) => x === 6 && y === 6 && z === 5)));
+  context.removedBlocks.clear();
+  column.height = 3;
+  const naturalGrass = context.buildTerrainChunk(0, 0, 'surface').group.children
     .find(mesh => mesh.userData.blockType === 'short_grass');
   assert.ok(naturalGrass?.count > 0);
-  assert.equal(naturalGrass.material, context.mediumShortGrassMaterial);
+  assert.equal(naturalGrass.material, context.shortGrassMaterial);
   const [grassX, grassY, grassZ] = naturalGrass.userData.blockRecords[0];
   context.removedBlocks.add(`${grassX},${grassY},${grassZ}`);
-  const afterRemoval = context.buildTerrainChunk(0, 0, 'medium').group.children
+  const afterRemoval = context.buildTerrainChunk(0, 0, 'surface').group.children
     .find(mesh => mesh.userData.blockType === 'short_grass');
   assert.ok(!afterRemoval.userData.blockRecords.some(([x, y, z]) => x === grassX && y === grassY && z === grassZ));
   context.placedBlocks.set(`${grassX},${grassY},${grassZ}`, 'short_grass');
   context.placedColumns.set(`${grassX},${grassZ}`, new Map([[grassY, 'short_grass']]));
-  const replanted = context.buildTerrainChunk(0, 0, 'medium').group.children
+  const replanted = context.buildTerrainChunk(0, 0, 'surface').group.children
     .find(mesh => mesh.userData.blockType === 'short_grass');
   assert.ok(replanted.userData.blockRecords.some(([x, y, z]) => x === grassX && y === grassY && z === grassZ));
   const iceCave = { floor: -21, ceiling: -15, biome: 'ice', water: true };
@@ -743,6 +982,10 @@ test('natural trees are rendered and tracked in both near and distant chunks', (
   const iceChunk = context.buildTerrainChunk(0, 0, 'high', true);
   assert.ok(iceChunk.group.children.some(mesh => mesh.userData.blockType === 'packed_ice'));
   assert.ok(iceChunk.group.children.some(mesh => mesh.userData.blockType === 'cave_water'));
+  context.undergroundBlockType = () => 'coal_ore';
+  const oreInIce = context.buildTerrainChunk(0, 0, 'high', true);
+  assert.ok(oreInIce.group.children.some(mesh => mesh.userData.blockType === 'coal_ore'));
+  context.undergroundBlockType = () => 'stone';
   context.caveProfileAt = () => ({ floor: -21, ceiling: -15, biome: 'fungal', water: false });
   const fungalChunk = context.buildTerrainChunk(0, 0, 'high', true);
   assert.ok(fungalChunk.group.children.some(mesh => mesh.userData.blockType === 'glow_mushroom'));
@@ -752,7 +995,7 @@ test('natural trees are rendered and tracked in both near and distant chunks', (
     ? {floor: 4, ceiling: 6, support: x === 0, beam: x === 1} : null;
   context.mountainSupportAt = (profile, y) => !!profile &&
     (profile.support && y >= profile.floor && y <= profile.ceiling || profile.beam && y === profile.ceiling);
-  for (const lod of ['high', 'medium']) {
+  for (const lod of ['high', 'surface']) {
     const chunk = context.buildTerrainChunk(0, 0, lod);
     const records = type => chunk.group.children.filter(mesh => mesh.userData.blockType === type)
       .flatMap(mesh => mesh.userData.blockRecords);
@@ -806,7 +1049,7 @@ test('mountain tunnels include connected openings, varied natural caves and smal
   const context = vm.createContext({roomSeeds: {test: 1}, roomId: 'test', PixameBiomes: biomes, PixameCaves: caves});
   vm.runInContext(source.slice(start, end), context);
   const sizes = new Set(), entrances = {mine: 0, natural: 0};
-  let frames = 0;
+  let frames = 0, mineColumns = 0;
   for (let x = -384; x < 384; x += 2) for (let z = -384; z < 384; z += 2) {
     const profile = context.mountainProfileAt(x, z);
     if (!profile) continue;
@@ -814,6 +1057,7 @@ test('mountain tunnels include connected openings, varied natural caves and smal
     if (column.isWater || column.height <= profile.floor + 1) continue;
     assert.deepEqual(profile, context.mountainProfileAt(x, z));
     if (profile.mine) {
+      mineColumns++;
       assert.equal(profile.ceiling - profile.floor + 1, 3);
       if (profile.support || profile.beam) frames++;
     } else {
@@ -829,7 +1073,7 @@ test('mountain tunnels include connected openings, varied natural caves and smal
     }
   }
   assert.ok(sizes.size >= 3);
-  assert.ok(frames > 10);
+  assert.ok(frames > 10 && mineColumns > 60);
   assert.ok(entrances.mine > 0 && entrances.natural > 0);
 });
 
@@ -875,7 +1119,7 @@ test('seeded terrain includes flat building areas, rolling hills and curved ridg
     assert.ok(flatArea, `Seed ${seed} needs a flat 16×16 building area`);
     assert.ok(hills > 100, `Seed ${seed} needs rolling hills outside mountains`);
     assert.ok(maxHeight >= 40 && highMountains > 50, `Seed ${seed} needs frequent high mountains`);
-    assert.ok(deepCanyons >= 5 && pits >= 2, `Seed ${seed} needs deep canyons and small pits`);
+    assert.ok(deepCanyons >= 10 && pits >= 2, `Seed ${seed} needs deep canyons and small pits`);
     assert.ok(water > 0, `Seed ${seed} needs rivers`);
     const ridgePositions = [];
     for (let x = -192; x <= 192; x += 24) {

@@ -38,16 +38,24 @@ Return items from crafting grids before exiting. Room saves are stored under
 `save-data/rooms/`; the previous world and player saves are retained separately.
 
 Enter a positive number (up to 24 digits, without leading zeroes) to join or
-automatically create a numbered public room, or type the ID of an existing
+automatically create a numbered public room owned by your account, or type the ID of an existing
 public room. Password-protected rooms request their password when needed.
 CREATE LOBBY under START GAME creates a private named room owned
 by the current account; IDs start with a letter and use 3–24 lowercase letters,
-numbers, underscores or hyphens. The owner can change visibility in ROOM
+numbers, underscores or hyphens. Existing ownerless numbered rooms stay ownerless.
+The owner and co-owners can change visibility in ROOM
 SETTINGS while inside the room. A public room may have an optional password of
 8–128 characters; leaving the password field blank removes the password.
 
-Private rooms are joined through the owner's friend invitations. An accepted
-invitation remains valid while the friendship remains, including after a server
+The owner can appoint co-owners and administrators; co-owners can manage lower
+roles, and room administrators can invite friends. The owner and co-owners can
+switch themselves or lower-ranked players between survival and creative in
+ROOM SETTINGS. Creative players have flight, fast mining, infinite placement,
+crafting and furnace inputs, and PvP immunity; they share the same inventory
+with survival. Room creative mode does not grant server administrator access.
+
+Private rooms are joined through the room staff's friend invitations. An accepted
+invitation remains valid while the inviter remains staff and the friendship remains, including after a server
 restart. Removing or blocking the friendship revokes it; adding the friend again
 requires a new invitation. When a public room becomes private, existing visitors
 may stay until they leave; they cannot rejoin without an invitation. Password
@@ -78,24 +86,63 @@ storage and its files are no longer available, a new volume cannot recover them.
 ## Controls and pages
 
 The room options are separate main-menu pages. Settings, inventory, crafting,
-furnaces, the creative palette and chat open over the full screen. Chat's
-general and friends/private views keep their existing messaging behavior.
+furnaces and the creative palette open over the full screen. Chat opens as a
+collapsible panel on the left; its general and friends/private views keep their
+existing messaging behavior. The main menu and inventory windows use pixel-style
+lettering and stepped corners. Inventory, crafting table and furnace windows
+place their functional area above the backpack and hotbar. The personal crafting
+result appears as an item slot; its tooltip identifies the item and quantity.
+Decorative headings and explanatory text are kept to a minimum, while controls,
+input prompts, status messages and item counts remain visible.
+Supported browsers blur the scene behind open
+panels; devices requesting reduced transparency retain opaque panels.
 On a new default configuration, Tab or E opens the inventory, P changes
 camera, and T or Enter opens chat. Use E or Escape to close the inventory;
 Tab navigates controls while it is open. Existing saved key bindings are
 preserved and can be changed in settings.
 
+## Equipment and player combat
+
+The inventory shows the player and four equipment slots. Select a matching item
+and click its slot, or drag it there; click an equipped item to return it to the
+inventory. Iron, gold and diamond helmets, chestplates, leggings and boots are
+crafted at a crafting table using ingots or diamonds. Arrange the material as
+helmet (5), chestplate (8), leggings (7) or boots (4). Equipped items are saved
+with the room inventory and appear on the player.
+
+Player-versus-player combat is enabled in rooms. Aim at another player and use
+the mining/attack control; the server applies a 0.6-second attack cooldown.
+Players have 20 health. An unarmed hit deals 1 damage, a wooden sword 4 and a
+stone sword 5 before armor reduction. Armor reduces player damage by 4% per
+defense point, up to 80%. Fall and drowning damage are not enabled. Health does
+not regenerate and resets when the server restarts. The health bar shows the
+current and maximum health. On death players immediately
+respawn at the room spawn with their items and equipment intact and receive
+two seconds of respawn protection.
+
+Spark blocks and items are no longer supported. When an older room is loaded,
+its saved Spark blocks and inventory stacks are removed, while other blocks,
+items, and recorded terrain removals are kept. Local inventory saves also drop
+the retired items when opened.
+
 ## Relics
 
-Small relic sites generate deterministically in every room, including existing
-worlds, away from spawn. They can appear near older buildings; existing placed
-or removed block coordinates take precedence. Relic Stone and Prism Tiles use
+Relic sites generate deterministically in every room, including existing worlds,
+away from spawn. Alongside the original pillars, explorers can find ruined towers,
+arches, shelters and dry wells, with materials adapted to the local terrain. These are
+original designs inspired by the variety and biome-aware placement of the local
+structure references, not imported structures. Sites can appear near older
+buildings; existing placed or removed block coordinates take precedence. The
+structures contain no loot chests. Relic Stone and Prism Tiles use
 the current stone texture as their base, with weathered or carved details.
 Mine Relic Stone and arrange four in a 2×2 square to craft four Prism Tiles for building.
 
 ## Underground ores
 
-Coal, iron, gold and diamond generate as irregular veins. Gold occurs at
+Coal, iron, gold and diamond generate as connected irregular veins. Ordinary
+veins have about eight blocks; veins near natural caves and mountain tunnels
+are more frequent but have about three blocks before cave air or edits remove
+any. Gold occurs at
 Y ≤ -8 and diamond at Y ≤ -15; the bottom layer is bedrock. A wooden or stone
 pickaxe yields coal, while gold and diamond require a stone pickaxe. Gold ore
 can be smelted into gold ingots. Coal can fuel a furnace (one item per ore)
@@ -130,8 +177,10 @@ The friends tab shows online players in the current room, with an ADD button
 when no friendship or request exists. Players who have blocked each other are
 not listed. The room player list is not shown on the main menu.
 
-Open CHAT on the main menu or press T or click CHAT in a room. The GENERAL and
-FRIENDS tabs share the same interface in both places. General messages go to
+Chat starts closed. Click CHAT or press Enter to open it and focus the message
+field; T also opens it in a room. Press Enter to send a message or Escape to
+close the panel. The GENERAL and FRIENDS tabs share the same interface in
+both places. General messages go to
 all rooms. Messages and join/leave
 notices are temporary and are not replayed after reconnecting. Other players'
 names appear above their avatars. Open FRIENDS to search for players, send or
@@ -154,16 +203,33 @@ messages available on demand. Public chat still has no saved history.
 
 In a room, open CHAT → TRIBE to create a tribe, invite a player by username,
 accept or decline an invitation, or leave. Each player can belong to one tribe
-per room. Only its leader can invite or remove members, or disband it; a
-leader cannot leave without disbanding. Invitations remain until accepted,
+per room. Invitations can be accepted in the room where they were sent: the
+CHAT and TRIBE buttons show the pending count there, including after reconnect.
+An online invitee elsewhere sees a chat notice naming that room; private room
+access still requires a separate room invitation. The leader can appoint
+co-leaders, who can manage lower roles. Leaders and co-leaders can set a
+custom title for administrators, post an announcement, and restore removed
+members who have not joined another tribe. Administrators can invite players
+and remove ordinary members. A leader cannot leave without disbanding.
+Invitations remain until accepted,
 declined or the tribe is disbanded; joining or creating a tribe clears the
 player's other invitations in that room. Blocked players cannot be invited or
 accept an invitation. Tribe names may use letters, numbers, underscores and
 hyphens. Tribes and invitations are stored in the room's `tribes.json`;
 include it in server backups.
 
-**Territory protection and protector items are not implemented yet.** Tribe
-membership does not prevent other players from building or using containers.
+Online tribe members see teammate name and distance markers, including through
+terrain and at the screen edge when teammates are outside the view. Their
+positions are supplied by their clients.
+
+Craft a tribe protector at a workbench using eight stone around one diamond.
+Its texture has four diamonds in a 2×2 arrangement surrounded by stone.
+Only a tribe leader can place one, and only one can exist per 32×32 chunk;
+it protects the full height of that chunk. Only the tribe leader can edit
+blocks or use furnaces there, including the protector itself. Remove all
+protectors before disbanding the tribe. World edits wait for server confirmation;
+if confirmation is lost, reload before continuing and check the world and
+inventory, since the server may have saved the edit without confirming it.
 
 ## Administrator
 
@@ -242,13 +308,16 @@ original animation assets and conversion tool remain available as source files.
 ## Distant terrain
 
 Complete block and cave detail is kept within 80 blocks of the player. By default,
-surface textures remain full resolution within an 8-chunk radius, use 4×4-pixel
-textures out to 20 chunks, and switch to a coarse terrain mesh out to 128 chunks.
+surface textures remain full resolution within a 15-chunk radius, then switch
+directly to simplified textured terrain and tree silhouettes out to 128 chunks.
+Outside the fully detailed area, exposed slopes retain individual grass, dirt,
+stone and sand blocks rather than stretching one surface texture down a mountain.
+The low-quality mesh uses smaller terrain samples near the detailed boundary
+and progressively larger ones farther away; it is not individual blocks.
 In SETTINGS, the high-quality radius can be adjusted from 3 to 16 chunks and
 the low-quality radius from 4 to 256 chunks, always larger than the high radius.
-The medium radius is calculated automatically as the high radius plus 10% of
-the difference, rounded to the nearest chunk. Lower radii reduce terrain memory
-use; changes apply when the slider is released and are saved on this device.
+Lower radii reduce terrain memory use; changes apply when the slider is released
+and are saved on this device. Existing saved distances are preserved.
 
 The experimental **4K SUN RAY TRACING** setting is off by default. It renders
 at 3840×2160 with a 4096×4096 sun shadow map, and traces sunlight through
@@ -298,8 +367,8 @@ River water spreads only into open cells and does not replace solid riverbanks.
 Natural underground caves include mossy, icy and glowing mushroom areas.
 Frozen regions generate icy caves underneath, and some cave floors contain
 small 3–4-block depressions filled with water blocks. Mountain ranges also
-contain natural tunnels of varying sizes and narrower abandoned mine passages
-with wooden supports and exposed iron ore.
+contain natural tunnels of varying sizes and short abandoned mine passages
+with wooden supports and exposed ores.
 
 The terrain generator applies to all rooms. It produces more high mountains,
 deep winding canyons and small surface pits alongside flat areas, rounded hills
