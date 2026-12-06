@@ -23,6 +23,8 @@ const createRoomForm = document.getElementById('create-room-form');
 const menuAd = document.getElementById('menu-ad');
 const menuAdFrame = document.getElementById('menu-ad-frame');
 const adViewport = window.matchMedia('(min-width: 776px) and (min-height: 600px)');
+let adMarkup = null;
+let adLoading = false;
 let session = null;
 let signingUp = false;
 let busy = false;
@@ -76,7 +78,26 @@ function updateMenuAd() {
     const home = menu.querySelector('[data-menu-section="home"]');
     const visible = adViewport.matches && !menu.hidden && !home.hidden;
     menuAd.hidden = !visible;
-    if (visible && !menuAdFrame.hasAttribute('src')) menuAdFrame.src = '/menu-ad.html';
+    if (!visible || menuAdFrame.hasAttribute('src')) return;
+    if (adMarkup !== null) {
+        menuAdFrame.src = `data:text/html;charset=utf-8,${encodeURIComponent(adMarkup)}`;
+    } else if (!adLoading) {
+        loadMenuAd();
+    }
+}
+
+async function loadMenuAd() {
+    adLoading = true;
+    try {
+        const response = await fetch('/menu-ad.html');
+        if (!response.ok) throw new Error(`Advertisement template returned HTTP ${response.status}`);
+        adMarkup = await response.text();
+    } catch (error) {
+        console.error('Could not load advertisement template:', error);
+    } finally {
+        adLoading = false;
+    }
+    if (adMarkup !== null) updateMenuAd();
 }
 adViewport.addEventListener('change', updateMenuAd);
 updateMenuAd();

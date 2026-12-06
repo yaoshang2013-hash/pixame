@@ -96,7 +96,10 @@ files and their backups intact and inspect the server error before recovery.
 ### Main-menu advertisement
 
 The home menu can load a 728×90 Adsterra banner on viewports at least 776×600.
-The third-party script runs in a sandboxed iframe and is not loaded during play.
+The third-party script runs in a sandboxed data-URL iframe with an opaque origin
+and is not loaded during play. Do not replace its data URL with a same-origin
+page while allowing both scripts and same-origin access: that would allow the
+script to access the game page.
 Small screens do not load the banner. Before enabling this for real players,
 review the provider's age-appropriate content settings, privacy requirements and
 any required consent. Ad blockers or the iframe sandbox may prevent ads from

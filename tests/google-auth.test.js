@@ -314,7 +314,7 @@ async function stopServer(child) {
   await exited;
 }
 
-test('menu ads load only on a large home screen and hide on other screens', () => {
+test('menu ads load only on a large home screen and hide on other screens', async () => {
   const source = fs.readFileSync(path.join(root, 'menu.js'), 'utf8');
   const start = source.indexOf('function updateMenuAd()');
   const end = source.indexOf('function showMenuSection(', start);
@@ -327,29 +327,48 @@ test('menu ads load only on a large home screen and hide on other screens', () =
     hasAttribute: () => src !== undefined,
     set src(value) { src = value; }
   };
+  let resolveTemplate;
+  const fetch = () => new Promise(resolve => { resolveTemplate = resolve; });
   let onResize;
   const adViewport = {matches: false, addEventListener: (event, callback) => { onResize = callback; }};
-  const context = vm.createContext({home, menu, menuAd, menuAdFrame, adViewport});
+  const context = vm.createContext({home, menu, menuAd, menuAdFrame, adViewport, fetch, adMarkup: null, adLoading: false});
   vm.runInContext(source.slice(start, end), context);
   assert.equal(src, undefined);
   assert.equal(menuAd.hidden, true);
   adViewport.matches = true;
   onResize();
-  assert.equal(src, '/menu-ad.html');
   assert.equal(menuAd.hidden, false);
   home.hidden = true;
   context.updateMenuAd();
   assert.equal(menuAd.hidden, true);
+  resolveTemplate({ok: true, text: async () => '<p>test ad</p>'});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(src, undefined);
   home.hidden = false;
   menu.hidden = true;
   context.updateMenuAd();
   assert.equal(menuAd.hidden, true);
   menu.hidden = false;
   context.updateMenuAd();
+  assert.equal(src, `data:text/html;charset=utf-8,${encodeURIComponent('<p>test ad</p>')}`);
   assert.equal(menuAd.hidden, false);
   adViewport.matches = false;
   onResize();
   assert.equal(menuAd.hidden, true);
+  src = undefined;
+  context.adMarkup = null;
+  const errors = [];
+  context.console = {error: (...args) => errors.push(args)};
+  context.fetch = async () => ({ok: false, status: 503});
+  adViewport.matches = true;
+  onResize();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(src, undefined);
+  assert.equal(errors.length, 1);
+  context.fetch = async () => ({ok: true, text: async () => '<p>retry</p>'});
+  context.updateMenuAd();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(src, `data:text/html;charset=utf-8,${encodeURIComponent('<p>retry</p>')}`);
 });
 
 test('corrupt legacy saves prevent startup without changing the files', {timeout: 30000}, async t => {
