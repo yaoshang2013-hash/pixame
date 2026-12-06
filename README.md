@@ -347,8 +347,7 @@ and are saved on this device. Existing saved distances are preserved.
 GRAPHICS & DISPLAY also has SHADOWS and PIXELATED SHADOWS. Pixelated shadows
 align their sample grid to block faces and use stepped, partially shaded pixels
 around the edges; SHADOW PIXELS PER BLOCK adjusts the grid from 1 to 16 pixels
-per block. A small contact shadow beneath the local player helps connect their
-shadow to the ground. Pixelated edges add extra work to 4K sun ray tracing. Turning shadows off also
+per block. Pixelated edges add extra work to 4K sun ray tracing. Turning shadows off also
 disables ray-traced sun shadows and lighting-effects contact shadows. The
 ANTIALIASING setting is saved immediately but requires reloading the game; when
 lighting effects are enabled, antialiasing requires WebGL 2 and can use more

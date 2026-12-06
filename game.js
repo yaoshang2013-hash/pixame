@@ -3312,40 +3312,6 @@
         let playerAvatar = null;
         let avatarFactory = null;
         let inventoryPreview = null;
-        const playerContactShadow = new THREE.Group();
-        const contactShadowGeometry = new THREE.PlaneGeometry(1, 1);
-        const contactShadowMaterial = new THREE.MeshBasicMaterial({
-            color: 0x000000, transparent: true, opacity: 0.22, depthWrite: false
-        });
-        for (let i = 0; i < 4; i++) {
-            const patch = new THREE.Mesh(contactShadowGeometry, contactShadowMaterial);
-            patch.rotation.x = -Math.PI / 2;
-            playerContactShadow.add(patch);
-        }
-        playerContactShadow.visible = false;
-        scene.add(playerContactShadow);
-
-        function updatePlayerContactShadow(position, feetY, enabled, solidAt) {
-            playerContactShadow.visible = enabled;
-            if (!enabled) return;
-            const radius = 0.3;
-            const minX = position.x - radius, maxX = position.x + radius;
-            const minZ = position.z - radius, maxZ = position.z + radius;
-            const blockY = Math.round(feetY) - 1;
-            let index = 0;
-            for (let x = Math.floor(minX); x < Math.ceil(maxX); x++) {
-                for (let z = Math.floor(minZ); z < Math.ceil(maxZ); z++) {
-                    const patch = playerContactShadow.children[index++];
-                    patch.visible = solidAt(x, blockY, z);
-                    if (!patch.visible) continue;
-                    const left = Math.max(minX, x), right = Math.min(maxX, x + 1);
-                    const back = Math.max(minZ, z), front = Math.min(maxZ, z + 1);
-                    patch.position.set((left + right) / 2, feetY + 0.005, (back + front) / 2);
-                    patch.scale.set(right - left, front - back, 1);
-                }
-            }
-            while (index < playerContactShadow.children.length) playerContactShadow.children[index++].visible = false;
-        }
 
         function updateEquipmentAppearance() {
             if (!avatarFactory) return;
@@ -6295,9 +6261,6 @@
 
             updateSunForPlayer();
             const renderCamera = updatePerspectiveCamera();
-            updatePlayerContactShadow(camera.position, camera.position.y - playerEyeHeight,
-                !!playerAvatar && gameSettings.shadowsEnabled && grounded && !inWater && !(flying && creativeActive),
-                isSolidBlockAt);
             updateTribeLocations(renderCamera);
             atmosphere.visible = !!lighting && camera.position.y >= 0;
             atmosphere.position.copy(renderCamera.position);

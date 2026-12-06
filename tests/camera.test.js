@@ -60,27 +60,6 @@ test('graphics options preserve defaults for older settings and restore saved ch
   assert.equal(saved.antialias, false);
 });
 
-test('player contact shadow stays on supporting blocks and hides when disabled', () => {
-  const start = source.indexOf('        const playerContactShadow =');
-  const end = source.indexOf('        function updateEquipmentAppearance()', start);
-  assert.ok(start !== -1 && end !== -1);
-  const scene = new THREE.Scene();
-  const context = vm.createContext({THREE, scene});
-  vm.runInContext(source.slice(start, end), context);
-  const shadow = scene.children[0];
-  context.updatePlayerContactShadow({x: 1, z: 1}, 5, true, (x, y, z) => x === 0 && y === 4 && z === 0);
-  const visible = shadow.children.filter(patch => patch.visible);
-  assert.equal(visible.length, 1);
-  assert.ok(Math.abs(visible[0].position.x - 0.85) < 1e-8);
-  assert.ok(Math.abs(visible[0].position.z - 0.85) < 1e-8);
-  assert.ok(Math.abs(visible[0].scale.x - 0.3) < 1e-8);
-  assert.ok(Math.abs(visible[0].scale.y - 0.3) < 1e-8);
-  context.updatePlayerContactShadow({x: 0.5, z: 0.5}, 5, true, () => true);
-  assert.equal(shadow.children.filter(patch => patch.visible).length, 1);
-  context.updatePlayerContactShadow({x: 0.5, z: 0.5}, 5, false, () => { throw new Error('unexpected lookup'); });
-  assert.equal(shadow.visible, false);
-});
-
 test('new ores require the correct pickaxe and drop the intended item', () => {
   const start = source.indexOf('        function minedItemType(');
   const end = source.indexOf('        function performBlockAction(', start);
