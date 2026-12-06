@@ -13,13 +13,14 @@ const root = path.resolve(__dirname, '..');
 const clientId = 'test-client.apps.googleusercontent.com';
 const stub = `
   const { OAuth2Client } = require('google-auth-library');
-  if (process.env.PIXAME_TEST_FAIL_WORLD || process.env.PIXAME_TEST_FAIL_TRIBE || process.env.PIXAME_TEST_FAIL_TELEPORT) {
+  if (process.env.PIXAME_TEST_FAIL_WORLD || process.env.PIXAME_TEST_FAIL_TRIBE || process.env.PIXAME_TEST_FAIL_TELEPORT || process.env.PIXAME_TEST_FAIL_ACCOUNT) {
     const fs = require('node:fs');
     const rename = fs.renameSync;
     fs.renameSync = (from, to) => {
       if (process.env.PIXAME_TEST_FAIL_WORLD && to.endsWith('world.json')) throw new Error('Simulated world save failure');
       if (process.env.PIXAME_TEST_FAIL_TRIBE && to.endsWith('tribes.json')) throw new Error('Simulated tribe save failure');
       if (process.env.PIXAME_TEST_FAIL_TELEPORT && to.endsWith('teleports.json')) throw new Error('Simulated teleport save failure');
+      if (process.env.PIXAME_TEST_FAIL_ACCOUNT && to.endsWith('accounts.json')) throw new Error('Simulated account save failure');
       return rename(from, to);
     };
   }
@@ -312,6 +313,68 @@ async function stopServer(child) {
   child.kill();
   await exited;
 }
+
+test('corrupt legacy saves prevent startup without changing the files', {timeout: 30000}, async t => {
+  const cases = [
+    ['accounts.json', '{"broken"'],
+    ['accounts.json', '[]'],
+    ['players.json', '{"broken"'],
+    ['players.json', '[]'],
+    ['world.json', '{"broken"'],
+    ['world.json', '{}'],
+    ['furnace-state.json', '{"profiles":[],"furnaces":{}}']
+  ];
+  for (const [filename, contents] of cases) {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-invalid-save-'));
+    t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+    const file = path.join(directory, filename);
+    fs.writeFileSync(file, contents);
+    const port = await unusedPort();
+    await assert.rejects(async () => {
+      const server = await startServer(directory, port);
+      await stopServer(server);
+    }, /refusing to overwrite/i);
+    assert.equal(fs.readFileSync(file, 'utf8'), contents);
+  }
+});
+
+test('invalid room state is not loaded or overwritten', {timeout: 30000}, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-invalid-room-'));
+  const roomDirectory = path.join(directory, 'rooms', 'lobby1');
+  fs.mkdirSync(roomDirectory, {recursive: true});
+  const file = path.join(roomDirectory, 'furnace-state.json');
+  const contents = '{"profiles":[],"furnaces":{},"revisions":{}}';
+  fs.writeFileSync(file, contents);
+  const port = await unusedPort();
+  const server = await startServer(directory, port);
+  t.after(async () => {
+    await stopServer(server);
+    fs.rmSync(directory, {recursive: true, force: true});
+  });
+  const response = await fetch(`http://127.0.0.1:${port}/api/auth/guest`, {
+    method: 'POST', headers: {'X-Pixame-Room': 'lobby1'}
+  });
+  assert.equal(response.status, 500);
+  assert.equal(fs.readFileSync(file, 'utf8'), contents);
+});
+
+test('failed account saves do not create an in-memory account', {timeout: 30000}, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-account-failure-'));
+  const port = await unusedPort();
+  const server = await startServer(directory, port, {PIXAME_TEST_FAIL_ACCOUNT: '1'});
+  t.after(async () => {
+    await stopServer(server);
+    fs.rmSync(directory, {recursive: true, force: true});
+  });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await fetch(`http://127.0.0.1:${port}/api/auth/signup`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({username: 'SaveFailure', password: 'password123'})
+    });
+    assert.equal(response.status, 500);
+  }
+  assert.equal(fs.existsSync(path.join(directory, 'accounts.json')), false);
+});
 
 test('village dogs synchronize, have one owner and persist independently by room', {timeout: 30000}, async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-dogs-test-'));

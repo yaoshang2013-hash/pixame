@@ -84,6 +84,14 @@ the files and a subsequent restart. Mounting a volume does not automatically
 copy existing container files; mounting over the old path can hide them.
 Keep separate backups as well. If the previous deployment used ephemeral
 storage and its files are no longer available, a new volume cannot recover them.
+Without persistent storage, even a successful update can lose all online saves;
+the update script only backs up the local server. Do not redeploy until the
+online data is backed up and a persistence plan is in place.
+
+If existing account, legacy player or world data cannot be read or has an
+invalid structure, the server refuses to load it rather than replacing it with
+empty data. A room with invalid state is likewise unavailable. Keep the affected
+files and their backups intact and inspect the server error before recovery.
 
 ## Controls and pages
 

@@ -71,13 +71,16 @@ app.get('/api/legacy-block-textures', (request, response) => {
 });
 
 function loadJson(filePath, fallback) {
-  if (!fs.existsSync(filePath)) return fallback;
   try {
     return JSON.parse(fs.readFileSync(filePath, 'utf8'));
   } catch (error) {
-    console.error(`Failed to load ${filePath}:`, error);
-    return fallback;
+    if (error.code === 'ENOENT') return fallback;
+    throw new Error(`Failed to load ${filePath}; refusing to overwrite the save.`, { cause: error });
   }
+}
+
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function saveJson(filePath, value) {
@@ -88,6 +91,10 @@ function saveJson(filePath, value) {
 }
 
 const accounts = loadJson(accountSavePath, {});
+if (!isRecord(accounts) || !Object.values(accounts).every(account =>
+  isRecord(account) && typeof account.id === 'string' && typeof account.username === 'string')) {
+  throw new Error(`Invalid account data at ${accountSavePath}; refusing to overwrite it.`);
+}
 const privateReads = fs.existsSync(privateReadsPath) ? JSON.parse(fs.readFileSync(privateReadsPath, 'utf8')) : {};
 if (!privateReads || typeof privateReads !== 'object' || Array.isArray(privateReads) ||
     !Object.entries(privateReads).every(([key, value]) => /^[a-f0-9-]{36}:[a-f0-9-]{36}$/i.test(key) &&
@@ -109,7 +116,9 @@ if (!bans || typeof bans !== 'object' || Array.isArray(bans) ||
 let savedFurnaceState = null;
 if (fs.existsSync(furnaceSavePath)) {
   savedFurnaceState = JSON.parse(fs.readFileSync(furnaceSavePath, 'utf8'));
-  if (!savedFurnaceState || !savedFurnaceState.profiles || !savedFurnaceState.furnaces) {
+  if (!isRecord(savedFurnaceState) || !isRecord(savedFurnaceState.profiles) ||
+      !isRecord(savedFurnaceState.furnaces) ||
+      (savedFurnaceState.revisions !== undefined && !isRecord(savedFurnaceState.revisions))) {
     throw new Error('Invalid furnace state save; refusing to overwrite player data.');
   }
 }
@@ -273,13 +282,13 @@ app.post('/api/auth/signup', (request, response) => {
 
   const salt = crypto.randomBytes(16).toString('hex');
   const account = { id: crypto.randomUUID(), username, salt, passwordHash: hashPassword(password, salt) };
-  accounts[accountKey] = account;
   try {
-    saveJson(accountSavePath, accounts);
+    saveJson(accountSavePath, { ...accounts, [accountKey]: account });
   } catch (error) {
     console.error('Failed to save account:', error);
     return response.status(500).json({ error: 'Could not create the account.' });
   }
+  accounts[accountKey] = account;
   return response.status(201).json({ token: createSession(account.id), username: account.username, isAdmin: false, profile: null, revision: 0 });
 });
 
@@ -417,8 +426,7 @@ function isRetiredBlockType(type) {
   return typeof type === 'string' && type.startsWith('spark:');
 }
 
-function loadWorldEdits(worldSavePath, strict = false) {
-  if (!fs.existsSync(worldSavePath)) return new Map();
+function loadWorldEdits(worldSavePath) {
   let edits;
   let removedCount = 0;
   try {
@@ -434,9 +442,8 @@ function loadWorldEdits(worldSavePath, strict = false) {
     }
     console.log(`Loaded ${edits.size} world edits from ${worldSavePath}`);
   } catch (error) {
-    console.error(`Failed to load world save at ${worldSavePath}:`, error);
-    if (strict) throw error;
-    return new Map();
+    if (error.code === 'ENOENT') return new Map();
+    throw new Error(`Failed to load world save at ${worldSavePath}; refusing to overwrite it.`, { cause: error });
   }
   if (removedCount) {
     saveJson(worldSavePath, Array.from(edits.values()));
@@ -526,12 +533,13 @@ function createRoom(id, seed = id === 'legacy' ? 1 : roomRegistry[id].seed) {
   let state = legacy ? savedFurnaceState : null;
   if (!legacy && fs.existsSync(furnacePath)) {
     state = JSON.parse(fs.readFileSync(furnacePath, 'utf8'));
-    if (!state || !state.profiles || !state.furnaces || !state.revisions) {
+    if (!isRecord(state) || !isRecord(state.profiles) || !isRecord(state.furnaces) || !isRecord(state.revisions)) {
       throw new Error(`Invalid room state for ${id}; refusing to overwrite player data.`);
     }
   }
-  const worldEdits = loadWorldEdits(worldPath, !legacy);
+  const worldEdits = loadWorldEdits(worldPath);
   const playerProfiles = structuredClone(state ? state.profiles : legacy ? loadJson(playerSavePath, {}) : {});
+  if (!isRecord(playerProfiles)) throw new Error(`Invalid player data at ${playerSavePath}; refusing to overwrite it.`);
   const profileRevisions = structuredClone(state?.revisions || {});
   const removedItems = removeRetiredInventoryItems(playerProfiles);
   const convertedSticks = migrateSticksToPlanks(playerProfiles, profileRevisions);
