@@ -1,7 +1,7 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory;
   else root.createSunRaytrace = factory;
-})(globalThis, function createSunRaytrace(THREE, atlas, tileCount, species) {
+})(globalThis, function createSunRaytrace(THREE, atlas, tileCount, species, pixelShadows = null) {
   const width = 48, height = 64, depth = 48;
   const data = new Uint8Array(width * height * depth * 4);
   const texture = new THREE.DataTexture(data, width * depth, height, THREE.RGBAFormat);
@@ -22,7 +22,7 @@
   if (!directionalChunk.includes(shadowLine)) throw new Error('Unsupported directional-light shader');
   const modifiedLights = directionalChunk.replace(shadowLine, `${shadowLine}
     if (pixameRayEnabled && directLight.visible && receiveShadow) {
-      directLight.color *= pixameSunVisibility(pixameWorldPosition);
+      directLight.color *= ${pixelShadows ? 'pixameFilteredSunVisibility(pixameWorldPosition, pixameShadowWorldNormal)' : 'pixameSunVisibility(pixameWorldPosition)'};
     }`);
   const fragmentCode = `
     uniform bool pixameRayEnabled;
@@ -80,6 +80,19 @@
       return 1.0;
     }
   `;
+  const pixelRayCode = pixelShadows ? `
+    #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+    float pixameFilteredSunVisibility(vec3 position, vec3 normal) {
+      if (!pixamePixelShadowEnabled) return pixameSunVisibility(position);
+      vec3 center = pixameShadowSamplePosition(position, normal);
+      vec3 u = pixameShadowGridOffset(normal, vec2(1.0, 0.0));
+      vec3 v = pixameShadowGridOffset(normal, vec2(0.0, 1.0));
+      return (4.0 * pixameSunVisibility(center)
+        + pixameSunVisibility(center + u) + pixameSunVisibility(center - u)
+        + pixameSunVisibility(center + v) + pixameSunVisibility(center - v)) / 8.0;
+    }
+    #endif
+  ` : '';
 
   function install(material) {
     if (!material || installed.has(material) || (!material.isMeshStandardMaterial && !material.isMeshLambertMaterial)) return;
@@ -99,6 +112,9 @@
         pixameWorldPosition = (modelMatrix * pixameWorld).xyz;
       `);
       shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\n${fragmentCode}`);
+      if (pixelShadows) {
+        shader.fragmentShader = shader.fragmentShader.replace('#include <lights_pars_begin>', `${pixelRayCode}\n#include <lights_pars_begin>`);
+      }
       shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', modifiedLights);
     };
     material.customProgramCacheKey = () => `${previousCacheKey}|pixame-sun-raytrace`;

@@ -1,11 +1,12 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory;
   else root.createLighting = factory;
-})(globalThis, function createLighting(THREE, renderer) {
+})(globalThis, function createLighting(THREE, renderer, antialias = false) {
   if (!renderer.capabilities.isWebGL2 && !renderer.extensions.has('WEBGL_depth_texture')) {
     throw new Error('Lighting effects require depth textures.');
   }
-  const sceneTarget = new THREE.WebGLRenderTarget(1, 1, {depthBuffer: true});
+  const Target = antialias && renderer.capabilities.isWebGL2 ? THREE.WebGLMultisampleRenderTarget : THREE.WebGLRenderTarget;
+  const sceneTarget = new Target(1, 1, {depthBuffer: true});
   sceneTarget.depthTexture = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
   const occlusionTarget = new THREE.WebGLRenderTarget(1, 1, {depthBuffer: false});
   const brightTarget = new THREE.WebGLRenderTarget(1, 1, {depthBuffer: false});
@@ -162,7 +163,7 @@
     high: {strength: 0.06, grade: 0.045, radius: 2, occlusion: 1.05, sampleRadius: 0.017, aoWidth: 1280, aoHeight: 720, haze: 0.28, saturation: 1.04},
     ultra: {strength: 0.1, grade: 0.065, radius: 2.5, occlusion: 1.3, sampleRadius: 0.022, aoWidth: 1600, aoHeight: 900, haze: 0.42, saturation: 1.06}
   };
-  function render(drawWorld, level, viewCamera) {
+  function render(drawWorld, level, viewCamera, shadowsEnabled = true) {
     const preset = levels[level];
     if (!preset) throw new Error('Invalid lighting quality.');
     renderer.getDrawingBufferSize(size);
@@ -194,8 +195,10 @@
       occlusion.uniforms.depthPixelSize.value.set(1 / width, 1 / height);
       occlusion.uniforms.aspect.value = width / height;
       occlusion.uniforms.sampleRadius.value = preset.sampleRadius;
-      renderer.setRenderTarget(occlusionTarget);
-      renderer.render(screen, camera);
+      if (shadowsEnabled) {
+        renderer.setRenderTarget(occlusionTarget);
+        renderer.render(screen, camera);
+      }
       quad.material = bright;
       renderer.setRenderTarget(brightTarget);
       renderer.render(screen, camera);
@@ -211,7 +214,7 @@
       quad.material = composite;
       composite.uniforms.strength.value = preset.strength;
       composite.uniforms.grade.value = preset.grade;
-      composite.uniforms.occlusionStrength.value = preset.occlusion;
+      composite.uniforms.occlusionStrength.value = shadowsEnabled ? preset.occlusion : 0;
       composite.uniforms.haze.value = preset.haze;
       composite.uniforms.saturation.value = preset.saturation;
       composite.uniforms.inverseProjection.value.copy(viewCamera.projectionMatrixInverse);

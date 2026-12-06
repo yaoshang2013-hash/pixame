@@ -39,6 +39,48 @@ test('new key defaults do not replace older saved custom bindings', () => {
   assert.deepEqual(Array.from(occupiedNine.hotbar9), ['Numpad9']);
 });
 
+test('graphics options preserve defaults for older settings and restore saved choices', () => {
+  const start = source.indexOf('        const perspectiveModes =');
+  const end = source.indexOf('        const gameSettings = loadGameSettings();', start);
+  assert.ok(start !== -1 && end !== -1);
+  function load(saved) {
+    const context = vm.createContext({console, localStorage: {getItem: () => JSON.stringify(saved)}});
+    vm.runInContext(source.slice(start, end), context);
+    return context.loadGameSettings();
+  }
+  const older = load({});
+  assert.equal(older.shadowsEnabled, true);
+  assert.equal(older.pixelatedShadows, false);
+  assert.equal(older.shadowPixelsPerBlock, 8);
+  assert.equal(older.antialias, true);
+  const saved = load({shadowsEnabled: false, pixelatedShadows: true, shadowPixelsPerBlock: 16, antialias: false});
+  assert.equal(saved.shadowsEnabled, false);
+  assert.equal(saved.pixelatedShadows, true);
+  assert.equal(saved.shadowPixelsPerBlock, 16);
+  assert.equal(saved.antialias, false);
+});
+
+test('player contact shadow stays on supporting blocks and hides when disabled', () => {
+  const start = source.indexOf('        const playerContactShadow =');
+  const end = source.indexOf('        function updateEquipmentAppearance()', start);
+  assert.ok(start !== -1 && end !== -1);
+  const scene = new THREE.Scene();
+  const context = vm.createContext({THREE, scene});
+  vm.runInContext(source.slice(start, end), context);
+  const shadow = scene.children[0];
+  context.updatePlayerContactShadow({x: 1, z: 1}, 5, true, (x, y, z) => x === 0 && y === 4 && z === 0);
+  const visible = shadow.children.filter(patch => patch.visible);
+  assert.equal(visible.length, 1);
+  assert.ok(Math.abs(visible[0].position.x - 0.85) < 1e-8);
+  assert.ok(Math.abs(visible[0].position.z - 0.85) < 1e-8);
+  assert.ok(Math.abs(visible[0].scale.x - 0.3) < 1e-8);
+  assert.ok(Math.abs(visible[0].scale.y - 0.3) < 1e-8);
+  context.updatePlayerContactShadow({x: 0.5, z: 0.5}, 5, true, () => true);
+  assert.equal(shadow.children.filter(patch => patch.visible).length, 1);
+  context.updatePlayerContactShadow({x: 0.5, z: 0.5}, 5, false, () => { throw new Error('unexpected lookup'); });
+  assert.equal(shadow.visible, false);
+});
+
 test('new ores require the correct pickaxe and drop the intended item', () => {
   const start = source.indexOf('        function minedItemType(');
   const end = source.indexOf('        function performBlockAction(', start);
@@ -213,6 +255,35 @@ test('Enter and T focus chat without switching from another open social panel', 
   opened = false;
   assert.equal(press(body, 'KeyT'), true);
   assert.equal(calls, 2);
+});
+
+test('settings categories switch independently and cancel pending key capture', () => {
+  const start = source.indexOf("        const settingsTabs = settingsScreen.querySelectorAll('[data-settings-tab]')");
+  const end = source.indexOf("        coordinatesSelect.addEventListener('change'", start);
+  assert.ok(start !== -1 && end !== -1);
+  const names = ['controls', 'graphics', 'camera'];
+  const tabs = names.map(name => ({
+    dataset: {settingsTab: name},
+    addEventListener(event, callback) { this.click = callback; },
+    setAttribute(attribute, value) { this[attribute] = value; }
+  }));
+  const pages = names.map(name => ({dataset: {settingsPage: name}, hidden: name !== 'controls'}));
+  let renders = 0;
+  const context = vm.createContext({
+    settingsScreen: {querySelectorAll: selector => selector === '[data-settings-tab]' ? tabs : pages},
+    pendingKeybinding: 'moveForward', settingsMessage: {textContent: 'Press a key'},
+    renderKeybindings: () => { renders++; }
+  });
+  vm.runInContext(source.slice(start, end), context);
+  tabs[1].click();
+  assert.deepEqual(pages.map(page => page.hidden), [true, false, true]);
+  assert.deepEqual(tabs.map(tab => tab['aria-pressed']), ['false', 'true', 'false']);
+  assert.equal(context.pendingKeybinding, null);
+  assert.equal(context.settingsMessage.textContent, '');
+  assert.equal(renders, 1);
+  tabs[2].click();
+  assert.deepEqual(pages.map(page => page.hidden), [true, true, false]);
+  assert.equal(renders, 1);
 });
 
 test('floating joystick scales movement with displacement and resets on release', () => {

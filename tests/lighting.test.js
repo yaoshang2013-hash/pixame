@@ -71,6 +71,26 @@ test('lighting reports unsupported depth textures', () => {
   assert.throws(() => createLighting(THREE, f.renderer), /depth textures/);
 });
 
+test('lighting honors antialiasing and disables contact shadows when requested', () => {
+  const f = fixture();
+  const lighting = createLighting(THREE, f.renderer, true);
+  let worldTarget;
+  lighting.render(() => { worldTarget = f.renderer.target; }, 'low', new THREE.PerspectiveCamera(), false);
+  assert.equal(worldTarget.isWebGLMultisampleRenderTarget, true);
+  assert.equal(f.calls.length, 4);
+  assert.equal(f.calls[3].occlusion, 0);
+  lighting.render(() => {}, 'low', new THREE.PerspectiveCamera(), true);
+  assert.equal(f.calls[8].occlusion, 0.55);
+  lighting.dispose();
+
+  f.renderer.capabilities.isWebGL2 = false;
+  f.renderer.extensions = {has: () => true};
+  const fallback = createLighting(THREE, f.renderer, true);
+  fallback.render(() => { worldTarget = f.renderer.target; }, 'low', new THREE.PerspectiveCamera());
+  assert.notEqual(worldTarget.isWebGLMultisampleRenderTarget, true);
+  fallback.dispose();
+});
+
 test('lighting adjusts scene lights only while enabled and restores them on failure', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
   const start = source.indexOf('        let lighting = null;');
@@ -80,10 +100,11 @@ test('lighting adjusts scene lights only while enabled and restores them on fail
   const context = vm.createContext({
     gameSettings: {lightingQuality: 'high', sunRaytrace: false}, ambientLight: {intensity: 0.45},
     sun: new THREE.DirectionalLight(0xffffff, 1.1), atmosphere: {visible: false},
-    THREE, blockShadowRadius: 24, renderer: {capabilities: {maxTextureSize: 4096}}, console: {error() {}, warn() {}},
+    THREE, activeAntialias: true, blockShadowRadius: 24, renderer: {capabilities: {maxTextureSize: 4096}}, console: {error() {}, warn() {}},
     updateBlockShadowCasting() {}, updateSunForPlayer() {},
     createLighting: () => ({dispose() { disposed = true; }})
   });
+
   const profileStart = source.indexOf('        const shadowProfiles =');
   const profileEnd = source.indexOf('        function updateTerrainVisibility(', profileStart);
   assert.ok(profileStart !== -1 && profileEnd !== -1);
@@ -123,4 +144,46 @@ test('lighting adjusts scene lights only while enabled and restores them on fail
   assert.equal(context.gameSettings.lightingQuality, 'off');
   assert.equal(context.ambientLight.intensity, 0.45);
   assert.equal(context.sun.intensity, 1.1);
+});
+
+test('shadow options update the map and shader variants', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
+  const start = source.indexOf('        let sunRaytrace = null;');
+  const end = source.indexOf('        function applySunRaytraceSettings()', start);
+  const profileStart = source.indexOf('        const shadowProfiles =');
+  const profileEnd = source.indexOf('        function updateTerrainVisibility(', profileStart);
+  assert.ok(start !== -1 && end !== -1 && profileStart !== -1 && profileEnd !== -1);
+  const material = new THREE.MeshLambertMaterial();
+  const scene = new THREE.Scene();
+  scene.add(new THREE.Mesh(new THREE.BoxGeometry(), material));
+  const context = vm.createContext({
+    THREE, scene, heldItemScene: new THREE.Scene(), blockShadowRadius: 24,
+    renderer: {capabilities: {maxTextureSize: 4096}, shadowMap: {enabled: true, type: THREE.PCFSoftShadowMap}},
+    sun: new THREE.DirectionalLight(), gameSettings: {lightingQuality: 'off', sunRaytrace: false, shadowsEnabled: true, pixelatedShadows: true, shadowPixelsPerBlock: 8},
+    pixelShadows: {uniforms: {pixamePixelShadowEnabled: {value: false}, pixameShadowPixelsPerBlock: {value: 0}}},
+    updateBlockShadowCasting() {}, updateSunForPlayer() {}, console
+  });
+  vm.runInContext(source.slice(profileStart, profileEnd) + source.slice(start, end), context);
+  const version = material.version;
+  context.applyShadowOptions();
+  assert.equal(context.renderer.shadowMap.type, THREE.BasicShadowMap);
+  assert.equal(context.sun.shadow.mapSize.x, 1024);
+  assert.equal(context.pixelShadows.uniforms.pixameShadowPixelsPerBlock.value, 8);
+  assert.ok(material.version > version);
+  context.gameSettings.lightingQuality = 'ultra';
+  context.applyShadowOptions();
+  assert.equal(context.sun.shadow.normalBias, 160 / 4096);
+  vm.runInContext('sunRaytrace = {uniforms: {pixameRayEnabled: {value: true}}}', context);
+  context.gameSettings.shadowsEnabled = false;
+  context.applyShadowOptions();
+  assert.equal(context.renderer.shadowMap.enabled, false);
+  assert.equal(context.sun.castShadow, false);
+  assert.equal(vm.runInContext('sunRaytrace.uniforms.pixameRayEnabled.value', context), false);
+  context.gameSettings.shadowsEnabled = true;
+  context.gameSettings.pixelatedShadows = false;
+  context.gameSettings.lightingQuality = 'off';
+  context.applyShadowOptions();
+  assert.equal(context.renderer.shadowMap.type, THREE.PCFSoftShadowMap);
+  assert.equal(context.sun.castShadow, true);
+  assert.equal(context.sun.shadow.mapSize.x, 1024);
 });

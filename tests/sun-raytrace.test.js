@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const createSunRaytrace = require('../sun-raytrace.js');
+const createPixelShadows = require('../pixel-shadows.js');
 
 test('nearby solid blocks and species-specific leaves populate the ray volume', () => {
   const ray = createSunRaytrace(THREE, new THREE.Texture(), 44, ['spruce', 'birch']);
@@ -54,6 +55,32 @@ test('ray tracing preserves existing material shader customization', () => {
   assert.equal(shader.uniforms.pixameRayEnabled, ray.uniforms.pixameRayEnabled);
 });
 
+test('pixel shadows preserve instancing and compose with ray tracing', () => {
+  const pixel = createPixelShadows(THREE, new THREE.Matrix4());
+  const ray = createSunRaytrace(THREE, new THREE.Texture(), 44, [], pixel);
+  const material = new THREE.MeshStandardMaterial();
+  let calls = 0;
+  material.onBeforeCompile = () => { calls++; };
+  pixel.install(material);
+  pixel.install(material);
+  ray.install(material);
+  const shader = {
+    uniforms: {},
+    vertexShader: '#include <common>\n#include <project_vertex>\n#include <shadowmap_vertex>',
+    fragmentShader: '#include <common>\n#include <shadowmap_pars_fragment>\n#include <lights_pars_begin>\nvoid main() {\n#include <lights_fragment_begin>\n}'
+  };
+  material.onBeforeCompile(shader, {});
+  assert.equal(calls, 1);
+  assert.match(shader.vertexShader, /pixameShadowWorldPosition = worldPosition\.xyz/);
+  assert.match(shader.fragmentShader, /floor\(position \* pixameShadowPixelsPerBlock\)/);
+  assert.match(shader.fragmentShader, /pixameShadowMatrix \* vec4\(snapped - pixameShadowWorldPosition, 0\.0\)/);
+  assert.match(shader.fragmentShader, /pixameFilteredSunVisibility\(pixameWorldPosition, pixameShadowWorldNormal\)/);
+  assert.match(shader.fragmentShader, /if \(!pixamePixelShadowEnabled\) return pixameSunVisibility\(position\)/);
+  assert.ok(shader.fragmentShader.indexOf('float pixameFilteredSunVisibility') < shader.fragmentShader.indexOf('void main()'));
+  assert.match(shader.fragmentShader, /shadow = \(4\.0 \* pixameShadowTap/);
+  assert.equal(shader.uniforms.pixameShadowPixelsPerBlock, pixel.uniforms.pixameShadowPixelsPerBlock);
+});
+
 test('4K mode switches both buffers and rejects insufficient graphics limits', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
   const start = source.indexOf('        let sunRaytrace = null;');
@@ -66,7 +93,7 @@ test('4K mode switches both buffers and rejects insufficient graphics limits', (
   };
   let disposed = 0;
   const context = vm.createContext({
-    THREE, gl, blockShadowRadius: 24, gameSettings: {sunRaytrace: true, lightingQuality: 'off'}, blockTexture: {}, atlasTileCount: 44, treeSpecies: [],
+    THREE, gl, pixelShadows: {}, blockShadowRadius: 24, gameSettings: {sunRaytrace: true, lightingQuality: 'off'}, blockTexture: {}, atlasTileCount: 44, treeSpecies: [],
     renderer: {capabilities: {maxTextureSize: 8192}, getContext: () => gl},
     sun: {shadow: {mapSize: new THREE.Vector2(1024, 1024), map: {dispose() { disposed++; }},
       camera: {updateProjectionMatrix() {}}}},

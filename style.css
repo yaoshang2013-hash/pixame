@@ -193,6 +193,7 @@
         .settings-row output { color: #cceba8; font-variant-numeric: tabular-nums; }
         .settings-row input[type="range"] { grid-column: 1 / -1; width: 100%; margin: 3px 0; accent-color: #b7d9bb; }
         .settings-row select { grid-column: 1 / -1; min-height: 38px; padding: 8px; color: #f0f4ee; background: var(--ui-control); border: 1px solid #000; border-radius: 8px; font: inherit; }
+        #antialias-note { grid-column: 1 / -1; }
         .keybindings-settings { padding: 12px 0; border-top: 1px solid rgba(255,255,255,0.13); }
         .keybindings-settings summary { color: #d3ead5; font-weight: bold; cursor: pointer; }
         .keybindings-settings p { color: #b9c9b9; font-size: 10px; }
@@ -267,6 +268,7 @@ body.mobile-mode #social-panel input,
 body.mobile-mode #admin-screen input, body.mobile-mode .auth-form input { font-size: 16px; }
 body.mobile-mode #chat-log { max-height: 100px; }
 #friend-code { overflow-wrap: anywhere; margin-bottom: 6px; }
+#friends-list > strong { display: block; margin-top: 6px; }
 body.menu-mode > :not(#auth-screen):not(#social-panel):not(script) { display: none !important; }
 body.menu-mode #social-panel { z-index: 22; bottom: 12px; }
 body.menu-mode #friends-panel { max-height: min(250px, 45vh); }
@@ -1000,16 +1002,30 @@ body.menu-mode #social-panel.social-page-open { bottom: 12px; }
 }
 .settings-header { gap: 12px; }
 .settings-header h1 { flex: 1; text-align: center; }
+.settings-layout {
+    display: grid;
+    grid-template-columns: minmax(130px, 180px) minmax(0, 1fr);
+    gap: 12px;
+}
+.settings-tabs { display: flex; flex-direction: column; gap: 6px; }
+.settings-tabs button { padding: 8px; text-align: left; cursor: pointer; }
+.settings-pages { min-width: 0; }
 .settings-category, #room-settings {
     margin: 10px 0;
     padding: 10px;
     border: 2px solid #6f806c;
     background: rgba(255, 255, 255, .18);
 }
-.settings-category > summary, #room-settings > summary {
+#room-settings > summary {
     color: #293a2b;
     font: bold 14px monospace;
     cursor: pointer;
+}
+@media (max-width: 600px) {
+    .settings-layout { grid-template-columns: minmax(0, 1fr); }
+    .settings-tabs { flex-direction: row; flex-wrap: wrap; }
+    .settings-tabs button { flex: 1 1 100px; }
+    #keybindings-list { grid-template-columns: minmax(0, 1fr); }
 }
 #room-picker {
     position: static;
@@ -1110,6 +1126,101 @@ body.menu-mode #social-panel { width: min(300px, calc(100vw - 24px)); }
     background: rgba(0, 0, 0, .45);
 }
 .social-dialog .social-controls button[aria-pressed="true"] { background: #578b38; color: white; }
+#social-panel.social-modal-open { z-index: 22; }
+#players-window, #special-window.room-special {
+    inset: 0;
+    place-items: center;
+    grid-template-rows: minmax(0, 1fr);
+    width: auto;
+    max-height: none;
+    padding: clamp(18px, 4vw, 48px);
+    background: linear-gradient(145deg, #343d33, #202a23);
+    border: 0;
+    box-shadow: none;
+}
+#players-window > .players-card, #special-window.room-special > .special-card {
+    box-sizing: border-box;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 12px;
+    width: min(520px, 100%);
+    max-height: 100%;
+    padding: clamp(18px, 3vw, 32px);
+    overflow: hidden;
+    color: #293a2b;
+    background: #c5c9bf;
+    border: 3px solid #30362e;
+    box-shadow: inset 0 2px #f0f2e9, inset 0 -3px #8b9187, 0 12px 30px rgba(0,0,0,.4);
+    clip-path: var(--pixel-corner-large);
+}
+.players-card > .social-controls { align-items: center; }
+.players-card > .social-controls strong { flex: 1; }
+#players-panel { min-height: 0; overflow-y: auto; overflow-wrap: anywhere; }
+#players-window button, #special-window.room-special button {
+    color: #202820;
+    background: #b6bdb0;
+    border-color: #424a40;
+    box-shadow: inset 0 2px #edf0e7, inset 0 -3px #838c80;
+}
+#players-window button:enabled:hover, #special-window.room-special button:enabled:hover { background: #d7ddce; }
+#players-window button:focus-visible, #special-window.room-special button:focus-visible {
+    box-shadow: inset 0 0 0 3px #fff3a7;
+}
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    #players-window, #special-window.room-special {
+        background: rgba(26, 36, 29, .64);
+        -webkit-backdrop-filter: blur(var(--ui-backdrop-blur));
+        backdrop-filter: blur(var(--ui-backdrop-blur));
+    }
+    #players-window > .players-card, #special-window.room-special > .special-card { background: rgba(217, 223, 212, .88); }
+}
+@media (prefers-reduced-transparency: reduce) {
+    #players-window, #special-window.room-special {
+        background: #273128;
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
+    #players-window > .players-card, #special-window.room-special > .special-card { background: #c5c9bf; }
+}
+#special-window { grid-template-rows: minmax(0, 1fr); }
+#special-window > .special-card {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 8px;
+    padding: 0;
+    overflow: hidden;
+    background: none;
+}
+#special-window.room-special > .special-card {
+    grid-template-columns: auto minmax(0, 1fr);
+}
+#special-window .special-card > .social-controls { align-items: center; flex-wrap: wrap; }
+#special-window .special-card > .social-controls strong { flex: 1; }
+#special-window.room-special .special-card > .social-controls { grid-column: 1 / -1; }
+#special-window .special-card > :not(.social-controls):not(#special-tabs) {
+    min-height: 0;
+    min-width: 0;
+    padding: 10px;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+    background: rgba(0, 0, 0, .45);
+}
+#special-window.room-special .special-card > :not(.social-controls):not(#special-tabs) {
+    grid-column: 2;
+    grid-row: 2;
+    background: rgba(255, 255, 255, .18);
+}
+#special-window #special-tabs {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    padding: 0;
+    overflow: visible;
+    background: none;
+}
+#special-window #special-tabs[hidden] { display: none; }
+#special-window.room-special button[aria-pressed="true"] { background: #578b38; color: white; }
 #special-open.has-pending::after {
     content: "";
     position: absolute;

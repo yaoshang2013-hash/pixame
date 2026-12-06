@@ -37,7 +37,8 @@
             cameraSensitivity: 1, mobileControlScale: 1, cameraView: 'first', mobileMode: null,
             shoulderSide: 'right', thirdPersonFacing: 'camera', thirdPersonDistance: 4.5,
             dominantHand: 'right', highRenderRadius: 15, lowRenderRadius: 128, renderScale: 1,
-            sunRaytrace: false, godrays: false, lightingQuality: 'off', showCoordinates: false
+            sunRaytrace: false, godrays: false, lightingQuality: 'off', showCoordinates: false,
+            shadowsEnabled: true, pixelatedShadows: false, shadowPixelsPerBlock: 8, antialias: true
         };
         const minHighRenderRadius = 3, maxHighRenderRadius = 16;
         const minLowRenderRadius = 4, maxLowRenderRadius = 256;
@@ -170,6 +171,13 @@
                     settingsLoadError = 'Invalid lighting quality was reset to default.';
                     lightingQuality = defaultSettings.lightingQuality;
                 }
+                let shadowPixelsPerBlock = saved.shadowPixelsPerBlock === undefined
+                    ? defaultSettings.shadowPixelsPerBlock : saved.shadowPixelsPerBlock;
+                if (!Number.isInteger(shadowPixelsPerBlock) || shadowPixelsPerBlock < 1 || shadowPixelsPerBlock > 16) {
+                    console.warn('Invalid saved shadow pixel density; using default.');
+                    settingsLoadError = 'Invalid shadow pixel density was reset to default.';
+                    shadowPixelsPerBlock = defaultSettings.shadowPixelsPerBlock;
+                }
                 return {
                     cameraSensitivity: Number.isFinite(saved.cameraSensitivity)
                         ? Math.max(0.25, Math.min(3, saved.cameraSensitivity)) : defaultSettings.cameraSensitivity,
@@ -186,6 +194,10 @@
                     sunRaytrace: saved.sunRaytrace === true,
                     godrays: saved.godrays === true,
                     showCoordinates: saved.showCoordinates === true,
+                    shadowsEnabled: typeof saved.shadowsEnabled === 'boolean' ? saved.shadowsEnabled : defaultSettings.shadowsEnabled,
+                    pixelatedShadows: saved.pixelatedShadows === true,
+                    shadowPixelsPerBlock,
+                    antialias: typeof saved.antialias === 'boolean' ? saved.antialias : defaultSettings.antialias,
                     lightingQuality,
                     highRenderRadius,
                     lowRenderRadius,
@@ -234,9 +246,10 @@
             else if (el.msRequestFullscreen) el.msRequestFullscreen();
         }
 
-        const renderer = new THREE.WebGLRenderer({antialias: true});
-        renderer.shadowMap.enabled = true;
-        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        const activeAntialias = gameSettings.antialias;
+        const renderer = new THREE.WebGLRenderer({antialias: activeAntialias});
+        renderer.shadowMap.enabled = gameSettings.shadowsEnabled;
+        renderer.shadowMap.type = gameSettings.pixelatedShadows ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2) * gameSettings.renderScale);
         renderer.setSize(innerWidth, innerHeight);
         renderer.domElement.style.position = 'fixed';
@@ -275,7 +288,7 @@
         scene.add(ambientLight);
         const sun = new THREE.DirectionalLight(0xffffff, 1.1);
         sun.position.set(5, 10, 5);
-        sun.castShadow = true;
+        sun.castShadow = gameSettings.shadowsEnabled;
         sun.shadow.mapSize.set(1024, 1024);
         sun.shadow.autoUpdate = true;
         sun.shadow.camera.near = 0.5;
@@ -287,6 +300,9 @@
         sun.shadow.camera.updateProjectionMatrix();
         scene.add(sun);
         scene.add(sun.target);
+        const pixelShadows = createPixelShadows(THREE, sun.shadow.matrix);
+        pixelShadows.uniforms.pixamePixelShadowEnabled.value = gameSettings.pixelatedShadows;
+        pixelShadows.uniforms.pixameShadowPixelsPerBlock.value = gameSettings.shadowPixelsPerBlock;
         const atmosphere = createAtmosphere(THREE);
         scene.add(atmosphere);
 
@@ -2756,7 +2772,7 @@
                 return '';
             }
             try {
-                if (!lighting) lighting = createLighting(THREE, renderer);
+                if (!lighting) lighting = createLighting(THREE, renderer, activeAntialias);
                 ambientLight.intensity = 0.36;
                 sun.intensity = 0.9;
                 updateShadowSettings();
@@ -2787,6 +2803,40 @@
             }
         }
         let lastSunRaytraceUpdate = -Infinity;
+        let lastPixelShadowUpdate = -Infinity;
+        function updatePixelShadowMaterials() {
+            if (!gameSettings.pixelatedShadows || performance.now() - lastPixelShadowUpdate < 350) return;
+            lastPixelShadowUpdate = performance.now();
+            scene.traverse(object => {
+                if (!object.material) return;
+                for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+                    pixelShadows.install(material);
+                }
+            });
+        }
+        function applyShadowOptions() {
+            const type = gameSettings.pixelatedShadows ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
+            const changed = renderer.shadowMap.enabled !== gameSettings.shadowsEnabled || renderer.shadowMap.type !== type;
+            renderer.shadowMap.enabled = gameSettings.shadowsEnabled;
+            renderer.shadowMap.type = type;
+            sun.castShadow = gameSettings.shadowsEnabled;
+            pixelShadows.uniforms.pixamePixelShadowEnabled.value = gameSettings.pixelatedShadows;
+            pixelShadows.uniforms.pixameShadowPixelsPerBlock.value = gameSettings.shadowPixelsPerBlock;
+            lastPixelShadowUpdate = -Infinity;
+            if (sunRaytrace) sunRaytrace.uniforms.pixameRayEnabled.value = false;
+            lastSunRaytraceUpdate = -Infinity;
+            updateShadowSettings();
+            if (changed) {
+                for (const root of [scene, heldItemScene]) {
+                    root.traverse(object => {
+                        if (!object.material) return;
+                        for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+                            material.needsUpdate = true;
+                        }
+                    });
+                }
+            }
+        }
         function applySunRaytraceSettings() {
             let error = '';
             if (gameSettings.sunRaytrace) {
@@ -2798,7 +2848,7 @@
                     error = '4K sun ray tracing is not supported by this graphics device.';
                 } else {
                     try {
-                        if (!sunRaytrace) sunRaytrace = createSunRaytrace(THREE, blockTexture, atlasTileCount, treeSpecies);
+                        if (!sunRaytrace) sunRaytrace = createSunRaytrace(THREE, blockTexture, atlasTileCount, treeSpecies, pixelShadows);
                     } catch (cause) {
                         console.error('Could not initialize sun ray tracing:', cause);
                         error = 'Could not initialize sun ray tracing; see the console.';
@@ -2822,7 +2872,7 @@
         }
 
         function updateSunRaytrace() {
-            if (!gameSettings.sunRaytrace || !sunRaytrace ||
+            if (!gameSettings.shadowsEnabled || !gameSettings.sunRaytrace || !sunRaytrace ||
                 performance.now() - lastSunRaytraceUpdate < 350) return;
             lastSunRaytraceUpdate = performance.now();
             sunRaytrace.rebuild(terrainChunks.values(), camera.position);
@@ -2830,6 +2880,7 @@
             scene.traverse(object => {
                 if (!object.material) return;
                 for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+                    pixelShadows.install(material);
                     sunRaytrace.install(material);
                 }
             });
@@ -3261,6 +3312,40 @@
         let playerAvatar = null;
         let avatarFactory = null;
         let inventoryPreview = null;
+        const playerContactShadow = new THREE.Group();
+        const contactShadowGeometry = new THREE.PlaneGeometry(1, 1);
+        const contactShadowMaterial = new THREE.MeshBasicMaterial({
+            color: 0x000000, transparent: true, opacity: 0.22, depthWrite: false
+        });
+        for (let i = 0; i < 4; i++) {
+            const patch = new THREE.Mesh(contactShadowGeometry, contactShadowMaterial);
+            patch.rotation.x = -Math.PI / 2;
+            playerContactShadow.add(patch);
+        }
+        playerContactShadow.visible = false;
+        scene.add(playerContactShadow);
+
+        function updatePlayerContactShadow(position, feetY, enabled, solidAt) {
+            playerContactShadow.visible = enabled;
+            if (!enabled) return;
+            const radius = 0.3;
+            const minX = position.x - radius, maxX = position.x + radius;
+            const minZ = position.z - radius, maxZ = position.z + radius;
+            const blockY = Math.round(feetY) - 1;
+            let index = 0;
+            for (let x = Math.floor(minX); x < Math.ceil(maxX); x++) {
+                for (let z = Math.floor(minZ); z < Math.ceil(maxZ); z++) {
+                    const patch = playerContactShadow.children[index++];
+                    patch.visible = solidAt(x, blockY, z);
+                    if (!patch.visible) continue;
+                    const left = Math.max(minX, x), right = Math.min(maxX, x + 1);
+                    const back = Math.max(minZ, z), front = Math.min(maxZ, z + 1);
+                    patch.position.set((left + right) / 2, feetY + 0.005, (back + front) / 2);
+                    patch.scale.set(right - left, front - back, 1);
+                }
+            }
+            while (index < playerContactShadow.children.length) playerContactShadow.children[index++].visible = false;
+        }
 
         function updateEquipmentAppearance() {
             if (!avatarFactory) return;
@@ -5028,6 +5113,12 @@
         const lowRenderRadiusInput = document.getElementById('low-render-radius');
         const lowRenderRadiusValue = document.getElementById('low-render-radius-value');
         const renderScaleSelect = document.getElementById('render-scale');
+        const shadowsSelect = document.getElementById('shadows-enabled');
+        const pixelatedShadowsSelect = document.getElementById('pixelated-shadows');
+        const shadowPixelsInput = document.getElementById('shadow-pixels-per-block');
+        const shadowPixelsValue = document.getElementById('shadow-pixels-per-block-value');
+        const antialiasSelect = document.getElementById('antialias');
+        const antialiasNote = document.getElementById('antialias-note');
         const lowPowerPresetButton = document.getElementById('low-power-preset');
         const cameraPerspectiveSelect = document.getElementById('camera-perspective');
         const thirdPersonFacingSelect = document.getElementById('third-person-facing');
@@ -5165,6 +5256,14 @@
             highRenderRadiusInput.value = String(gameSettings.highRenderRadius);
             lowRenderRadiusInput.value = String(gameSettings.lowRenderRadius);
             renderScaleSelect.value = String(gameSettings.renderScale);
+            shadowsSelect.value = gameSettings.shadowsEnabled ? 'on' : 'off';
+            pixelatedShadowsSelect.value = gameSettings.pixelatedShadows ? 'on' : 'off';
+            shadowPixelsInput.value = String(gameSettings.shadowPixelsPerBlock);
+            shadowPixelsValue.textContent = shadowPixelsInput.value;
+            antialiasSelect.value = gameSettings.antialias ? 'on' : 'off';
+            antialiasNote.textContent = gameSettings.antialias !== activeAntialias
+                ? 'Reload the game to apply antialiasing.'
+                : 'Changes require a reload. Lighting effects need WebGL 2 for antialiasing.';
             renderTerrainRadiusPreview();
             cameraPerspectiveSelect.value = perspectiveModes[perspectiveModeIndex];
             thirdPersonFacingSelect.value = gameSettings.thirdPersonFacing;
@@ -5214,6 +5313,23 @@
         renderSettings();
         settingsButton.addEventListener('click', () => setSettingsOpen(settingsScreen.hidden));
         document.getElementById('settings-close').addEventListener('click', () => setSettingsOpen(false));
+        const settingsTabs = settingsScreen.querySelectorAll('[data-settings-tab]');
+        const settingsPages = settingsScreen.querySelectorAll('[data-settings-page]');
+        for (const tab of settingsTabs) {
+            tab.addEventListener('click', () => {
+                if (pendingKeybinding) {
+                    pendingKeybinding = null;
+                    settingsMessage.textContent = '';
+                    renderKeybindings();
+                }
+                for (const button of settingsTabs) {
+                    button.setAttribute('aria-pressed', String(button === tab));
+                }
+                for (const page of settingsPages) {
+                    page.hidden = page.dataset.settingsPage !== tab.dataset.settingsTab;
+                }
+            });
+        }
         coordinatesSelect.addEventListener('change', () => {
             gameSettings.showCoordinates = coordinatesSelect.value === 'on';
             coordinatesDisplay.hidden = !gameSettings.showCoordinates;
@@ -5242,6 +5358,27 @@
         renderScaleSelect.addEventListener('change', () => {
             gameSettings.renderScale = Number(renderScaleSelect.value);
             resize();
+            saveGameSettings();
+        });
+        shadowsSelect.addEventListener('change', () => {
+            gameSettings.shadowsEnabled = shadowsSelect.value === 'on';
+            applyShadowOptions();
+            saveGameSettings();
+        });
+        pixelatedShadowsSelect.addEventListener('change', () => {
+            gameSettings.pixelatedShadows = pixelatedShadowsSelect.value === 'on';
+            applyShadowOptions();
+            saveGameSettings();
+        });
+        shadowPixelsInput.addEventListener('input', () => {
+            gameSettings.shadowPixelsPerBlock = Number(shadowPixelsInput.value);
+            shadowPixelsValue.textContent = shadowPixelsInput.value;
+            pixelShadows.uniforms.pixameShadowPixelsPerBlock.value = gameSettings.shadowPixelsPerBlock;
+            saveGameSettings();
+        });
+        antialiasSelect.addEventListener('change', () => {
+            gameSettings.antialias = antialiasSelect.value === 'on';
+            renderSettings();
             saveGameSettings();
         });
         lowPowerPresetButton.addEventListener('click', () => {
@@ -5361,6 +5498,7 @@
             applySunRaytraceSettings();
             applyGodraysSettings();
             applyLightingSettings();
+            applyShadowOptions();
             saveGameSettings();
         });
         updateMobileMode();
@@ -6157,12 +6295,16 @@
 
             updateSunForPlayer();
             const renderCamera = updatePerspectiveCamera();
+            updatePlayerContactShadow(camera.position, camera.position.y - playerEyeHeight,
+                !!playerAvatar && gameSettings.shadowsEnabled && grounded && !inWater && !(flying && creativeActive),
+                isSolidBlockAt);
             updateTribeLocations(renderCamera);
             atmosphere.visible = !!lighting && camera.position.y >= 0;
             atmosphere.position.copy(renderCamera.position);
             atmosphere.userData.updateClouds(renderCamera.position);
             if (playerAvatar) avatarFactory.constrainArms(playerAvatar, isSolidBlockAt, dt);
             updateTerrainVisibility(renderCamera);
+            updatePixelShadowMaterials();
             updateSunRaytrace();
             function drawWorld() {
                 renderer.render(scene, renderCamera);
@@ -6182,7 +6324,7 @@
             }
             if (lighting) {
                 try {
-                    lighting.render(drawWorld, gameSettings.lightingQuality, renderCamera);
+                    lighting.render(drawWorld, gameSettings.lightingQuality, renderCamera, gameSettings.shadowsEnabled);
                 } catch (error) {
                     console.error('Lighting effects rendering failed:', error);
                     gameSettings.lightingQuality = 'off';

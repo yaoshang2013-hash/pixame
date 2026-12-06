@@ -89,11 +89,13 @@ storage and its files are no longer available, a new volume cannot recover them.
 The room options are separate main-menu pages. Settings, inventory, crafting,
 furnaces and the creative palette open over the full screen. The players icon
 sits beside the settings icon, while the chat box stays at the upper left.
-Players and special features open in separate panels. The main menu and inventory windows use pixel-style
+In a room, players and special features open in separate centered windows over
+a blurred background. Special features have TP and TRIBE tabs stacked vertically.
+The main menu and inventory windows use pixel-style
 lettering and stepped corners. Inventory, crafting table and furnace windows
 place their functional area above the backpack and hotbar. The personal crafting
 result appears as an item slot; its tooltip identifies the item and quantity.
-Settings groups controls, graphics and camera options; exit the room from its
+Settings uses tabs for controls, graphics and camera options; exit the room from its
 upper-left button. Coordinates can be enabled in graphics and display settings
 and show the player's block position at their feet. The hotbar has nine item
 slots (keys 1–9) and includes the special-menu and inventory buttons in its frame.
@@ -342,8 +344,19 @@ the low-quality radius from 4 to 256 chunks, always larger than the high radius.
 Lower radii reduce terrain memory use; changes apply when the slider is released
 and are saved on this device. Existing saved distances are preserved.
 
+GRAPHICS & DISPLAY also has SHADOWS and PIXELATED SHADOWS. Pixelated shadows
+align their sample grid to block faces and use stepped, partially shaded pixels
+around the edges; SHADOW PIXELS PER BLOCK adjusts the grid from 1 to 16 pixels
+per block. A small contact shadow beneath the local player helps connect their
+shadow to the ground. Pixelated edges add extra work to 4K sun ray tracing. Turning shadows off also
+disables ray-traced sun shadows and lighting-effects contact shadows. The
+ANTIALIASING setting is saved immediately but requires reloading the game; when
+lighting effects are enabled, antialiasing requires WebGL 2 and can use more
+GPU memory. Actual multisampling depends on device support.
+
 The experimental **4K SUN RAY TRACING** setting is off by default. It renders
-at 3840×2160 with a 4096×4096 sun shadow map, and traces sunlight through
+at 3840×2160 with a 4096×4096 sun shadow map,
+and traces sunlight through
 nearby terrain and transparent leaf pixels in a bounded voxel volume. It is
 software ray tracing in WebGL, not hardware ray tracing or global illumination;
 reflections and distant geometry are not ray traced. It can be very slow, and

@@ -8,6 +8,7 @@
     <script src="/node_modules/three/build/three.min.js"></script>
     <script src="/equipment.js"></script>
     <script src="/player-avatar.js"></script>
+    <script src="/pixel-shadows.js"></script>
     <script src="/sun-raytrace.js"></script>
     <script src="/godrays.js"></script>
     <script src="/atmosphere.js"></script>
@@ -90,21 +91,27 @@
         </form>
         <button id="friends-open" type="button" hidden>FRIENDS</button>
         <section id="players-window" class="social-dialog" aria-label="Players in this room" hidden>
-            <div class="social-controls">
-                <strong>PLAYERS</strong>
-                <button id="players-close" type="button" aria-label="Close player list">X</button>
+            <div class="players-card">
+                <div class="social-controls">
+                    <strong>PLAYERS</strong>
+                    <button id="players-close" type="button" aria-label="Close player list">X</button>
+                </div>
+                <section id="players-panel" aria-label="Players in this room">
+                    <div id="room-player-list"></div>
+                    <div id="players-message" role="status"></div>
+                </section>
             </div>
-            <section id="players-panel" aria-label="Players in this room">
-                <div id="room-player-list"></div>
-                <div id="players-message" role="status"></div>
-            </section>
         </section>
         <section id="special-window" class="social-dialog" aria-label="Special features" hidden>
+        <div class="special-card">
         <div class="social-controls">
+            <strong>SPECIAL</strong>
             <button id="chat-friends" type="button">FRIENDS</button>
-            <button id="chat-tribe" type="button" hidden>TRIBE</button>
-            <button id="chat-teleport" type="button" hidden>TP</button>
             <button id="special-close" type="button" aria-label="Close special features">X</button>
+        </div>
+        <div id="special-tabs" aria-label="Special feature choices" hidden>
+            <button id="chat-teleport" type="button" hidden>TP</button>
+            <button id="chat-tribe" type="button" hidden>TRIBE</button>
         </div>
         <div id="friends-panel" hidden>
             <div id="friend-code"></div>
@@ -142,6 +149,7 @@
             <div id="teleport-points"></div>
             <div id="teleport-message" role="status"></div>
         </section>
+        </div>
         </section>
     </section>
     <button id="settings-button" type="button" aria-label="Settings" title="Settings" aria-expanded="false" aria-controls="settings-screen">⚙</button>
@@ -162,8 +170,14 @@
                 <h1 id="settings-title">SETTINGS</h1>
                 <button id="settings-close" class="settings-close" type="button" aria-label="Close settings">X</button>
             </header>
-            <details class="settings-category" open>
-                <summary>CONTROLS</summary>
+            <div class="settings-layout">
+            <nav class="settings-tabs" aria-label="Settings categories">
+                <button type="button" data-settings-tab="controls" aria-pressed="true" aria-controls="settings-controls">CONTROLS</button>
+                <button type="button" data-settings-tab="graphics" aria-pressed="false" aria-controls="settings-graphics">GRAPHICS &amp; DISPLAY</button>
+                <button type="button" data-settings-tab="camera" aria-pressed="false" aria-controls="settings-camera">CAMERA &amp; PLAYER</button>
+            </nav>
+            <div class="settings-pages">
+            <section id="settings-controls" class="settings-category" data-settings-page="controls" aria-label="Controls">
             <label class="settings-row" for="camera-sensitivity">
                 <span>SCREEN SENSITIVITY</span>
                 <output id="camera-sensitivity-value" for="camera-sensitivity">100%</output>
@@ -182,9 +196,8 @@
                 <summary>KEYBOARD CONTROLS</summary>
                 <div id="keybindings-list"></div>
             </details>
-            </details>
-            <details class="settings-category">
-                <summary>GRAPHICS &amp; DISPLAY</summary>
+            </section>
+            <section id="settings-graphics" class="settings-category" data-settings-page="graphics" aria-label="Graphics and display" hidden>
             <label class="settings-row" for="show-coordinates">
                 <span>COORDINATES</span>
                 <select id="show-coordinates"><option value="off">OFF</option><option value="on">ON</option></select>
@@ -206,6 +219,24 @@
                     <option value="0.75">75%</option>
                     <option value="0.5">50%</option>
                 </select>
+            </label>
+            <label class="settings-row" for="shadows-enabled">
+                <span>SHADOWS</span>
+                <select id="shadows-enabled"><option value="on">ON</option><option value="off">OFF</option></select>
+            </label>
+            <label class="settings-row" for="pixelated-shadows">
+                <span>PIXELATED SHADOWS</span>
+                <select id="pixelated-shadows"><option value="off">OFF</option><option value="on">ON</option></select>
+            </label>
+            <label class="settings-row" for="shadow-pixels-per-block">
+                <span>SHADOW PIXELS PER BLOCK</span>
+                <output id="shadow-pixels-per-block-value" for="shadow-pixels-per-block">8</output>
+                <input id="shadow-pixels-per-block" type="range" min="1" max="16" step="1">
+            </label>
+            <label class="settings-row" for="antialias">
+                <span>ANTIALIASING</span>
+                <select id="antialias" aria-describedby="antialias-note"><option value="on">ON</option><option value="off">OFF</option></select>
+                <small id="antialias-note"></small>
             </label>
             <div class="settings-row">
                 <span>LOW-POWER: SHORTER DISTANCE, LOWER RESOLUTION, EFFECTS OFF</span>
@@ -235,9 +266,8 @@
                     <option value="on">ON (GPU COST)</option>
                 </select>
             </label>
-            </details>
-            <details class="settings-category">
-                <summary>CAMERA &amp; PLAYER</summary>
+            </section>
+            <section id="settings-camera" class="settings-category" data-settings-page="camera" aria-label="Camera and player" hidden>
             <label class="settings-row" for="camera-perspective">
                 <span>CAMERA VIEW</span>
                 <select id="camera-perspective">
@@ -272,7 +302,9 @@
                     <option value="left">LEFT</option>
                 </select>
             </label>
-            </details>
+            </section>
+            </div>
+            </div>
             <div id="room-picker">
                 <details id="room-settings" hidden>
                     <summary>ROOM SETTINGS</summary>

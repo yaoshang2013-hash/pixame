@@ -19,6 +19,8 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
     const tribeMessage = document.getElementById('tribe-message');
     const tribeButton = document.getElementById('chat-tribe');
     tribeButton.hidden = !currentRoom;
+    document.getElementById('special-tabs').hidden = !currentRoom;
+    specialWindow.classList.toggle('room-special', !!currentRoom);
     const teleportButton = document.getElementById('chat-teleport');
     const teleportPanel = document.getElementById('teleport-panel');
     const teleportMessage = document.getElementById('teleport-message');
@@ -68,6 +70,7 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
     function closeChat() {
         closePrivate();
         playersWindow.hidden = true;
+        socialPanel.classList.remove('social-modal-open');
         specialWindow.hidden = true;
         friendsPanel.hidden = true;
         tribePanel.hidden = true;
@@ -107,6 +110,7 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
         closeChat();
         prepareInput();
         playersWindow.hidden = false;
+        socialPanel.classList.add('social-modal-open');
         refreshFriends();
     });
     specialOpen.addEventListener('click', () => {
@@ -114,6 +118,7 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
         closeChat();
         prepareInput();
         specialWindow.hidden = false;
+        socialPanel.classList.add('social-modal-open');
         tribeButton.click();
     });
     friendsOpen.addEventListener('click', () => {
