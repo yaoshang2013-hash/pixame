@@ -7,6 +7,7 @@ const { Server } = require('socket.io');
 const { OAuth2Client } = require('google-auth-library');
 const equipment = require('./equipment.js');
 const { chunkSize } = require('./biomes.js');
+const villageEntities = require('./village-entities.js');
 
 const app = express();
 const server = http.createServer(app);
@@ -46,7 +47,7 @@ const plankTypes = new Set(['planks', ...treeSpecies.map(species => `${species}_
 const blockTypes = new Set(['grass', 'short_grass', 'dirt', 'sand', 'snow', 'stone', 'iron_ore', 'coal_ore', 'gold_ore', 'diamond_ore', 'wood', 'leaves', 'planks', 'crafting_table', 'furnace',
   'moss_block', 'packed_ice', 'glow_mushroom', 'mushroom_stem', 'relic_stone', 'prism_tile', 'protector',
   ...treeSpecies.flatMap(species => [`${species}_wood`, `${species}_leaves`, `${species}_planks`])]);
-const itemTypes = new Set([...blockTypes, 'iron_ingot', 'gold_ingot', 'coal', 'diamond', 'sticks', 'wooden_pickaxe', 'stone_pickaxe', 'wooden_axe', 'stone_axe', 'wooden_sword', 'stone_sword', 'torch', ...Object.keys(equipment.definitions)]);
+const itemTypes = new Set([...blockTypes, 'iron_ingot', 'gold_ingot', 'coal', 'diamond', 'wooden_pickaxe', 'stone_pickaxe', 'wooden_axe', 'stone_axe', 'wooden_sword', 'stone_sword', 'torch', ...Object.keys(equipment.definitions)]);
 const accountSavePath = path.join(saveDirectory, 'accounts.json');
 const playerSavePath = path.join(saveDirectory, 'players.json');
 const furnaceSavePath = path.join(saveDirectory, 'furnace-state.json');
@@ -174,6 +175,11 @@ function validPlayerProfile(profile) {
     (profile.equipment === undefined || equipment.validEquipment(profile.equipment)) &&
     Number.isInteger(profile.selectedHotbarIndex) && profile.selectedHotbarIndex >= 0 && profile.selectedHotbarIndex < profile.hotbarItems.length &&
     profile.position && ['x', 'y', 'z'].every(axis => Number.isFinite(profile.position[axis]) && Math.abs(profile.position[axis]) < 100000);
+}
+
+function containsLegacySticks(profile) {
+  return ['hotbarItems', 'backpackItems'].some(key =>
+    Array.isArray(profile?.[key]) && profile[key].some(slot => slot?.type === 'sticks'));
 }
 
 function mergePlayerProfile(profile, existing) {
@@ -375,6 +381,7 @@ app.post('/api/player-profile', (request, response) => {
   const { playerProfiles, profileRevisions, furnaces, furnaceSavePath } = request.room;
   const account = getAccountFromRequest(request);
   if (!account) return response.status(401).json({ error: 'Sign in is required.' });
+  if (containsLegacySticks(request.body)) return response.status(409).json({ error: 'Sticks have been converted to planks. Refresh before saving your inventory.' });
   if (!validPlayerProfile(request.body)) return response.status(400).json({ error: 'Invalid player profile.' });
   const revision = profileRevisions[account.id] || 0;
   if (request.get('x-profile-revision') !== String(revision)) return response.status(409).json({ error: 'Player data changed in another session. Sign in again.' });
@@ -451,6 +458,28 @@ function removeRetiredInventoryItems(profiles) {
   return removedCount;
 }
 
+function migrateSticksToPlanks(profiles, revisions) {
+  let converted = 0;
+  for (const [id, profile] of Object.entries(profiles)) {
+    if (!profile || typeof profile !== 'object') continue;
+    let changed = false;
+    for (const key of ['hotbarItems', 'backpackItems']) {
+      if (!Array.isArray(profile[key])) continue;
+      for (const slot of profile[key]) {
+        if (slot?.type !== 'sticks') continue;
+        if (!Number.isInteger(slot.count) || slot.count < 1 || slot.count > 99) {
+          throw new Error(`Invalid legacy stick stack in player profile ${id}; refusing to migrate.`);
+        }
+        slot.type = 'planks';
+        converted++;
+        changed = true;
+      }
+    }
+    if (changed) revisions[id] = (revisions[id] || 0) + 1;
+  }
+  return converted;
+}
+
 function loadTribes(filePath) {
   if (!fs.existsSync(filePath)) return [];
   const saved = JSON.parse(fs.readFileSync(filePath, 'utf8'));
@@ -486,7 +515,7 @@ function loadTribes(filePath) {
   return saved.tribes;
 }
 
-function createRoom(id) {
+function createRoom(id, seed = id === 'legacy' ? 1 : roomRegistry[id].seed) {
   const legacy = id === 'legacy';
   const directory = legacy ? saveDirectory : path.join(saveDirectory, 'rooms', id);
   const worldPath = path.join(directory, 'world.json');
@@ -499,9 +528,15 @@ function createRoom(id) {
     }
   }
   const worldEdits = loadWorldEdits(worldPath, !legacy);
-  const playerProfiles = state ? state.profiles : legacy ? loadJson(playerSavePath, {}) : {};
+  const playerProfiles = structuredClone(state ? state.profiles : legacy ? loadJson(playerSavePath, {}) : {});
+  const profileRevisions = structuredClone(state?.revisions || {});
   const removedItems = removeRetiredInventoryItems(playerProfiles);
-  if (removedItems) {
+  const convertedSticks = migrateSticksToPlanks(playerProfiles, profileRevisions);
+  if (convertedSticks) {
+    state = { ...state, profiles: playerProfiles, furnaces: state?.furnaces || {}, revisions: profileRevisions };
+    saveJson(furnacePath, state);
+    console.log(`Converted ${convertedSticks} legacy stick stacks to planks in ${furnacePath}`);
+  } else if (removedItems) {
     const profilePath = state ? furnacePath : playerSavePath;
     saveJson(profilePath, state ? { ...state, profiles: playerProfiles } : playerProfiles);
     console.log(`Removed ${removedItems} retired inventory stacks from ${profilePath}`);
@@ -509,6 +544,16 @@ function createRoom(id) {
   const tribes = loadTribes(path.join(directory, 'tribes.json'));
   const teleportSavePath = path.join(directory, 'teleports.json');
   const teleportPoints = loadTeleportPoints(teleportSavePath);
+  const dogsSavePath = path.join(directory, 'village-dogs.json');
+  const savedDogs = fs.existsSync(dogsSavePath) ? JSON.parse(fs.readFileSync(dogsSavePath, 'utf8')) : {};
+  if (!savedDogs || typeof savedDogs !== 'object' || Array.isArray(savedDogs) ||
+      !Object.entries(savedDogs).every(([dogId, dog]) =>
+        /^dog:-?\d+,-?\d+:[01]$/.test(dogId) && dog &&
+        typeof dog.owner === 'string' && /^[a-f0-9-]{36}$/i.test(dog.owner) &&
+        dog.home && ['x', 'y', 'z'].every(axis =>
+          Number.isFinite(dog.home[axis]) && Math.abs(dog.home[axis]) < 100000))) {
+    throw new Error(`Invalid village dog data at ${dogsSavePath}; refusing to overwrite it.`);
+  }
   const claims = new Map();
   for (const edit of worldEdits.values()) {
     if (edit.placedType !== 'protector') continue;
@@ -528,9 +573,11 @@ function createRoom(id) {
     tribes,
     claims,
     worldEdits,
+    villageEntities: villageEntities.create(seed, worldEdits, savedDogs,
+      dogs => saveJson(dogsSavePath, dogs)),
     playerProfiles,
     furnaces: state ? state.furnaces : {},
-    profileRevisions: state?.revisions || {},
+    profileRevisions,
     players: {},
     combat: new Map()
   };
@@ -836,7 +883,7 @@ app.post('/api/admin/rooms', requireAdmin, (request, response) => {
   const entry = existing || { seed: crypto.randomInt(1, 2147483647), active: false };
   const next = { ...roomRegistry, [id]: { ...entry, active: true } };
   try {
-    const room = createRoom(id);
+    const room = createRoom(id, entry.seed);
     saveJson(roomRegistryPath, next);
     roomRegistry = next;
     rooms.set(id, room);
@@ -1098,6 +1145,7 @@ app.post('/api/furnace', (request, response) => {
   let profile = null;
   const action = request.body.action;
   if (action !== 'view') {
+    if (containsLegacySticks(request.body.profile)) return response.status(409).json({ error: 'Sticks have been converted to planks. Refresh before using the furnace.' });
     if (!validPlayerProfile(request.body.profile)) return response.status(400).json({ error: 'Invalid player profile.' });
     if (request.body.revision !== (profileRevisions[account.id] || 0)) return response.status(409).json({ error: 'Player data changed in another session. Sign in again.' });
     if (request.body.profile.hotbarItems.length === 8 && playerProfiles[account.id]?.hotbarItems?.length === 9) {
@@ -1281,6 +1329,14 @@ io.on('connection', socket => {
     const savedEquipment = room.playerProfiles[account.id]?.equipment;
     players[socket.id] = {...pos, username: account.username, accountId: account.id,
       equipment: equipment.validEquipment(savedEquipment) ? savedEquipment : [null, null, null, null]};
+  });
+
+  socket.on('tameDog', (id, acknowledge) => {
+    const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
+    if (!room || typeof id !== 'string' || id.length > 64 || !players[socket.id]) {
+      return reply({error: 'Your position or dog is not available.'});
+    }
+    return reply(room.villageEntities.tame(id, players[socket.id]));
   });
 
   socket.on('teleportPoints', (payload, acknowledge) => {
@@ -1826,6 +1882,16 @@ io.on('connection', socket => {
 setInterval(() => {
   for (const room of rooms.values()) io.to(room.id).emit('state', room.players);
 }, 100);
+
+setInterval(() => {
+  for (const room of rooms.values()) {
+    if (!Object.keys(room.players).length) continue;
+    room.villageEntities.update(room.players);
+    for (const [id, player] of Object.entries(room.players)) {
+      io.to(id).emit('villageEntities', room.villageEntities.snapshot(player));
+    }
+  }
+}, 500);
 
 const port = process.env.PORT || 3000;
 server.listen(port, () => console.log(`Server listening on http://127.0.0.1:${port}`));

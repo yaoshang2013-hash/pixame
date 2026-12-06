@@ -124,6 +124,10 @@ crafted at a crafting table using ingots or diamonds. Arrange the material as
 helmet (5), chestplate (8), leggings (7) or boots (4). Equipped items are saved
 with the room inventory and appear on the player.
 
+Wooden and stone tools and swords use planks for their handles; sticks are no
+longer craftable. Existing saved stick stacks are converted one-for-one to oak
+planks in their original inventory slots when loaded.
+
 Player-versus-player combat is enabled in rooms. Aim at another player and use
 the mining/attack control; the server applies a 0.6-second attack cooldown.
 Players have 20 health. An unarmed hit deals 1 damage, a wooden sword 4 and a
@@ -160,7 +164,7 @@ any. Gold occurs at
 Y ≤ -8 and diamond at Y ≤ -15; the bottom layer is bedrock. A wooden or stone
 pickaxe yields coal, while gold and diamond require a stone pickaxe. Gold ore
 can be smelted into gold ingots. Coal can fuel a furnace (one item per ore)
-or be combined with a stick to craft four torches. Iron retains its existing
+or be combined with a plank to craft four torches. Iron retains its existing
 mining behavior. Mining coal, gold or diamond with an unsuitable tool destroys
 the ore without a drop.
 
@@ -407,8 +411,21 @@ Natural underground caves include mossy, icy and glowing mushroom areas.
 Frozen regions generate icy caves underneath, and some cave floors contain
 small 3–4-block depressions filled with water blocks. Caves change elevation
 and may contain narrow, deep ravines. Mountain ranges also contain winding
-natural tunnels of varying sizes and short abandoned mine passages with
-wooden supports and exposed ores.
+natural tunnels with winding passages, uneven floors and arched, irregular roofs,
+and more frequent abandoned mine passages that slope deeper into the mountains,
+with wooden supports and exposed ores. Natural cave entrances near the surface
+are narrower. Underground caves and surface canyons are also more common.
+
+Village buildings and connected three-block-wide paths are generated
+deterministically on suitable terrain, including existing rooms. Each village
+has 3–15 irregularly placed houses with varied shapes and heights. Existing
+block edits take precedence, but changes to village generation can alter
+unedited buildings around them.
+
+Villagers walk along the village roads. Right-click a dog (or use the mobile
+place button while aiming at it) to tame it; multiple dogs can follow the same
+player. Dog ownership is saved per room and survives server restarts. Villager
+trading, currency and village chest rewards are not yet implemented.
 
 The terrain generator applies to all rooms. It produces more high mountains,
 deep winding canyons and small surface pits alongside flat areas, rounded hills

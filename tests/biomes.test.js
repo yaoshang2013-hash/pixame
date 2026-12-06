@@ -6,6 +6,8 @@ const vm = require('node:vm');
 const THREE = require('three');
 const biomes = require('../biomes.js');
 const caves = require('../caves.js');
+const terrain = require('../terrain.js');
+const villages = require('../villages.js');
 const ruins = require('../ruins.js');
 
 test('ordinary and cave ore veins have different sizes and frequencies', () => {
@@ -696,7 +698,7 @@ test('water does not replace solid riverbanks or expand from stale active water'
   const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
   const buildStart = source.indexOf('        function buildTerrainChunk(');
   const start = source.indexOf('            const columns = new Map();', buildStart);
-  const end = source.indexOf('            for (let x = startX;', start);
+  const end = source.indexOf('            const village = villageGenerator.forChunk', start);
   assert.ok(buildStart !== -1 && start !== -1 && end !== -1);
   const removedBlocks = new Set();
   const placedBlocks = new Map();
@@ -829,7 +831,7 @@ test('natural trees are rendered and tracked in both near and distant chunks', (
     roomId: 'test', roomSeeds: {test: 1}, gameSettings: {highRenderRadius: 8, lowRenderRadius: 128},
     chunkSize: 32, worldBottomY: -32, waterSpreadRadius: 0,
     removedBlocks: new Set(), placedBlocks: new Map(), placedColumns: new Map(),
-    PixameCaves: caves, PixameRuins: ruins,
+    PixameCaves: caves, PixameRuins: ruins, PixameVillages: villages, villageGenerator: {forChunk: () => ({blocks: []})},
     caveBlockTypes: ['moss_block', 'packed_ice', 'glow_mushroom', 'mushroom_stem'],
     extraOreTypes: ['coal_ore', 'gold_ore', 'diamond_ore'],
     extraOreGeometries: {coal_ore: {}, gold_ore: {}, diamond_ore: {}},
@@ -975,6 +977,28 @@ test('natural trees are rendered and tracked in both near and distant chunks', (
   assert.ok(trunks);
   assert.ok(trunks.userData.blockRecords.filter(([, y]) => y === column.height).every(([x, , z]) =>
     x < minX - 2 || x > maxX + 2 || z < minZ - 2 || z > maxZ + 2));
+  const villageBlocks = [[10, 3, 10, 'spruce_planks'], [11, 3, 10, 'dirt'], [12, 3, 10, 'spruce_wood']];
+  context.villageGenerator = {forChunk: () => ({village: {centerX: 10, centerZ: 10}, blocks: villageBlocks})};
+  for (const lod of ['high', 'surface']) {
+    const village = context.buildTerrainChunk(0, 0, lod);
+    for (const [x, y, z, type] of villageBlocks) {
+      assert.ok(village.treeKeys.includes(`${x},${y},${z}`), `${lod}: collision ${type}`);
+      assert.ok(village.group.children.some(mesh => mesh.userData.blockType === type &&
+        mesh.userData.blockRecords.some(([bx, by, bz]) => bx === x && by === y && bz === z)), `${lod}: ${type}`);
+    }
+    context.removedBlocks.add('10,3,10');
+    context.placedBlocks.set('11,3,10', 'stone');
+    context.placedColumns.set('11,10', new Map([[3, 'stone']]));
+    const edited = context.buildTerrainChunk(0, 0, lod);
+    assert.ok(!edited.treeKeys.includes('10,3,10'));
+    assert.ok(!edited.treeKeys.includes('11,3,10'));
+    assert.ok(edited.group.children.some(mesh => mesh.userData.blockType === 'stone' &&
+      mesh.userData.blockRecords.some(([x, y, z]) => x === 11 && y === 3 && z === 10)));
+    context.removedBlocks.clear();
+    context.placedBlocks.clear();
+    context.placedColumns.clear();
+  }
+  context.villageGenerator = {forChunk: () => ({blocks: []})};
   column.treeSpecies = 'spruce';
   column.treeDensity = 0.03;
   for (const species of ['oak', 'spruce', 'jungle', 'acacia', 'cherry', 'birch', 'dark_oak']) {
@@ -1105,7 +1129,7 @@ test('mountain tunnels include connected openings, varied natural caves and smal
   const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
   const start = source.indexOf('        let terrainSeed = roomSeeds[roomId];');
   const end = source.indexOf('        function sampleTerrainHeight(', start);
-  const context = vm.createContext({roomSeeds: {test: 1}, roomId: 'test', PixameBiomes: biomes, PixameCaves: caves});
+  const context = vm.createContext({roomSeeds: {test: 1}, roomId: 'test', PixameBiomes: biomes, PixameCaves: caves, PixameTerrain: terrain, PixameVillages: villages});
   vm.runInContext(source.slice(start, end), context);
   const sizes = new Set(), entrances = {mine: 0, natural: 0};
   let frames = 0, mineColumns = 0;
@@ -1136,13 +1160,138 @@ test('mountain tunnels include connected openings, varied natural caves and smal
   assert.ok(entrances.mine > 0 && entrances.natural > 0);
 });
 
+test('natural mountain caves have uneven floors and roofs without excessive cliffs', () => {
+  const terrainAt = () => ({isWater: false, height: 35, mountainness: 1});
+  for (const seed of [1, 2, 3]) {
+    let neighbors = 0, unevenFloors = 0, unevenRoofs = 0, steepSteps = 0;
+    for (let x = -100; x < 100; x++) for (let z = -100; z < 100; z++) {
+      const profile = caves.mountainProfile(x, z, seed, terrainAt);
+      if (!profile || profile.mine) continue;
+      assert.ok(profile.ceiling - profile.floor >= 2);
+      for (const [dx, dz] of [[1, 0], [0, 1]]) {
+        const next = caves.mountainProfile(x + dx, z + dz, seed, terrainAt);
+        if (!next || next.mine) continue;
+        neighbors++;
+        if (profile.floor !== next.floor) unevenFloors++;
+        if (profile.ceiling !== next.ceiling) unevenRoofs++;
+        if (Math.abs(profile.floor - next.floor) > 1) steepSteps++;
+      }
+    }
+    assert.ok(neighbors > 100, `Seed ${seed}: too few cave neighbors`);
+    assert.ok(unevenFloors / neighbors > 0.25, `Seed ${seed}: floors are too flat`);
+    assert.ok(unevenRoofs / neighbors > 0.4, `Seed ${seed}: roofs are too uniform`);
+    assert.ok(steepSteps / neighbors < 0.03, `Seed ${seed}: too many steep steps`);
+  }
+});
+
+test('caves, canyons and mountain mines occur more frequently across room seeds', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
+  const start = source.indexOf('        let terrainSeed = roomSeeds[roomId];');
+  const end = source.indexOf('        function sampleTerrainHeight(', start);
+  assert.ok(start !== -1 && end !== -1);
+  const minimums = [
+    {seed: 1, cave: 10500, ice: 4400, moss: 3000, fungal: 3200, canyon: 420, mine: 100, deepMine: 50, natural: 40},
+    {seed: 2, cave: 11000, ice: 4600, moss: 3000, fungal: 3300, canyon: 260, mine: 100, deepMine: 50, natural: 80},
+    {seed: 3, cave: 9500, ice: 3200, moss: 1800, fungal: 4500, canyon: 370, mine: 100, deepMine: 50, natural: 50}
+  ];
+  for (const {seed, ...minimum} of minimums) {
+    const context = vm.createContext({roomSeeds: {test: seed}, roomId: 'test', PixameBiomes: biomes, PixameCaves: caves, PixameTerrain: terrain, PixameVillages: villages});
+    vm.runInContext(source.slice(start, end), context);
+    const count = {cave: 0, ice: 0, moss: 0, fungal: 0, canyon: 0, mine: 0, deepMine: 0, natural: 0};
+    for (let x = -256; x < 256; x += 4) for (let z = -256; z < 256; z += 4) {
+      const column = context.sampleTerrainColumn(x, z);
+      const cave = caves.sample(x, z, seed, biomes.sampleClimate(x, z, seed));
+      if (cave) {
+        count.cave++;
+        count[cave.biome]++;
+      }
+      if (!column.isWater && column.canyonWeight > 0.7) count.canyon++;
+      const profile = context.mountainProfileAt(x, z);
+      if (profile?.mine && !column.isWater && column.height > profile.floor + 1) {
+        count.mine++;
+        if (profile.floor <= 10) count.deepMine++;
+      }
+      if (profile && !profile.mine && !column.isWater && column.height > profile.floor + 1) count.natural++;
+    }
+    for (const feature of Object.keys(count)) {
+      assert.ok(count[feature] >= minimum[feature], `Seed ${seed}: too few ${feature} columns (${count[feature]})`);
+    }
+  }
+});
+
+test('mountain mine entrances connect to descending passages and natural surface openings stay small', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
+  const start = source.indexOf('        let terrainSeed = roomSeeds[roomId];');
+  const end = source.indexOf('        function sampleTerrainHeight(', start);
+  assert.ok(start !== -1 && end !== -1);
+  let seedsWithOpenings = 0;
+  for (const seed of [1, 2, 3]) {
+    const context = vm.createContext({roomSeeds: {test: seed}, roomId: 'test', PixameBiomes: biomes, PixameCaves: caves, PixameTerrain: terrain, PixameVillages: villages});
+    vm.runInContext(source.slice(start, end), context);
+    const passages = new Map(), openings = new Set();
+    const neighbors = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    for (let x = -192; x < 192; x++) for (let z = -192; z < 192; z++) {
+      const profile = context.mountainProfileAt(x, z);
+      if (!profile) continue;
+      const column = context.sampleTerrainColumn(x, z);
+      if (column.isWater || column.height <= profile.floor + 1) continue;
+      const key = `${x},${z}`;
+      if (!profile.mine && column.height - 1 <= profile.ceiling) openings.add(key);
+      if (!profile.mine || profile.support) continue;
+      const entrance = column.height - 1 <= profile.ceiling || neighbors.some(([dx, dz]) => {
+        const adjacent = context.sampleTerrainColumn(x + dx, z + dz);
+        return !adjacent.isWater && adjacent.height <= profile.floor + 1;
+      });
+      passages.set(key, {x, z, floor: profile.floor, entrance});
+    }
+    let connectedDeepPassages = 0;
+    while (passages.size) {
+      const first = passages.values().next().value;
+      passages.delete(`${first.x},${first.z}`);
+      const queue = [first];
+      let lowest = first.floor, highest = first.floor, hasEntrance = false;
+      for (let i = 0; i < queue.length; i++) {
+        const current = queue[i];
+        lowest = Math.min(lowest, current.floor);
+        highest = Math.max(highest, current.floor);
+        hasEntrance ||= current.entrance;
+        for (const [dx, dz] of neighbors) {
+          const key = `${current.x + dx},${current.z + dz}`;
+          const next = passages.get(key);
+          if (next && Math.abs(current.floor - next.floor) <= 1) {
+            passages.delete(key);
+            queue.push(next);
+          }
+        }
+      }
+      if (hasEntrance && lowest <= 10 && highest - lowest >= 5) connectedDeepPassages++;
+    }
+    assert.ok(connectedDeepPassages >= 2, `Seed ${seed}: too few accessible descending mines`);
+    if (openings.size) seedsWithOpenings++;
+    while (openings.size) {
+      const first = openings.values().next().value;
+      openings.delete(first);
+      const queue = [first];
+      for (let i = 0; i < queue.length; i++) {
+        const [x, z] = queue[i].split(',').map(Number);
+        for (const [dx, dz] of neighbors) {
+          const key = `${x + dx},${z + dz}`;
+          if (openings.delete(key)) queue.push(key);
+        }
+      }
+      assert.ok(queue.length <= 15, `Seed ${seed}: oversized surface opening (${queue.length} blocks)`);
+    }
+  }
+  assert.ok(seedsWithOpenings >= 1, 'Natural surface openings should remain possible');
+});
+
 test('seeded terrain includes flat building areas, rolling hills and curved ridges', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
   const start = source.indexOf('        let terrainSeed = roomSeeds[roomId];');
   const end = source.indexOf('        function sampleTerrainHeight(', start);
   assert.ok(start !== -1 && end !== -1);
   for (const seed of [1, 2, 3]) {
-    const context = vm.createContext({ roomSeeds: { test: seed }, roomId: 'test', PixameBiomes: biomes, PixameCaves: caves });
+    const context = vm.createContext({ roomSeeds: { test: seed }, roomId: 'test', PixameBiomes: biomes, PixameCaves: caves, PixameTerrain: terrain, PixameVillages: villages });
     vm.runInContext(source.slice(start, end), context);
     let hills = 0;
     let water = 0;

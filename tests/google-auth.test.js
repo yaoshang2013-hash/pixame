@@ -162,6 +162,92 @@ async function stopServer(child) {
   await exited;
 }
 
+test('village dogs synchronize, have one owner and persist independently by room', {timeout: 30000}, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-dogs-test-'));
+  const port = await unusedPort();
+  let server = await startServer(directory, port);
+  const sockets = [];
+  t.after(async () => {
+    sockets.forEach(socket => socket.disconnect());
+    await stopServer(server);
+    fs.rmSync(directory, {recursive: true, force: true});
+  });
+  const base = `http://127.0.0.1:${port}`;
+  async function guest(cookie) {
+    const response = await fetch(base + '/api/auth/guest', {
+      method: 'POST', headers: cookie ? {Cookie: cookie} : {}
+    });
+    assert.equal(response.status, 200);
+    return {account: await response.json(), cookie: response.headers.get('set-cookie').split(';')[0]};
+  }
+  async function connect(token, room) {
+    const socket = io(base, {autoConnect: false, reconnection: false, transports: ['websocket'],
+      query: {room}, auth: {token}, timeout: 3000});
+    sockets.push(socket);
+    const connected = once(socket, 'connect');
+    socket.connect();
+    await connected;
+    return socket;
+  }
+  function waitForDog(socket, predicate) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { socket.off('villageEntities', listener); reject(new Error('Timed out waiting for dog')); }, 8000);
+      function listener(entities) {
+        const dog = entities.find(entity => entity.kind === 'dog' && predicate(entity));
+        if (!dog) return;
+        clearTimeout(timer);
+        socket.off('villageEntities', listener);
+        resolve(dog);
+      }
+      socket.on('villageEntities', listener);
+    });
+  }
+  function tame(socket, id) {
+    return new Promise((resolve, reject) => socket.timeout(5000).emit('tameDog', id,
+      (error, result) => error ? reject(error) : resolve(result)));
+  }
+  const alice = await guest(), bob = await guest();
+  const first = await connect(alice.account.token, 'lobby1');
+  const second = await connect(bob.account.token, 'lobby1');
+  const dogPromise = waitForDog(first, dog => dog.id === 'dog:-5,4:0');
+  first.emit('move', {x: -587, y: 6.8, z: 566});
+  second.emit('move', {x: -587, y: 6.8, z: 566});
+  const dog = await dogPromise;
+  const position = {x: dog.x, y: dog.y + 1.8, z: dog.z};
+  first.emit('move', position);
+  second.emit('move', position);
+  const results = await Promise.all([tame(first, dog.id), tame(second, dog.id)]);
+  assert.equal(results.filter(result => result.ok).length, 1);
+  assert.match(results.find(result => result.error).error, /owner/);
+  const winner = results[0].ok ? alice : bob;
+  const dogFile = path.join(directory, 'rooms', 'lobby1', 'village-dogs.json');
+  const stored = JSON.parse(fs.readFileSync(dogFile, 'utf8'));
+  assert.ok(stored[dog.id].owner);
+  assert.equal(fs.existsSync(path.join(directory, 'rooms', 'lobby2', 'village-dogs.json')), false);
+  const third = await connect(bob.account.token, 'lobby2');
+  const otherRoomDog = waitForDog(third, item => item.id === dog.id);
+  third.emit('move', {x: -586, y: 6.8, z: 567});
+  const separate = await otherRoomDog;
+  assert.equal(separate.owner, null);
+  third.emit('move', {x: separate.x, y: separate.y + 1.8, z: separate.z});
+  assert.equal((await tame(third, separate.id)).ok, true);
+  assert.ok(fs.existsSync(path.join(directory, 'rooms', 'lobby2', 'village-dogs.json')));
+  first.disconnect(); second.disconnect(); third.disconnect();
+  await stopServer(server);
+  server = await startServer(directory, port);
+  const restored = await guest(winner.cookie);
+  const socket = await connect(restored.account.token, 'lobby1');
+  const restoredDog = waitForDog(socket, item => item.id === dog.id && item.owner === stored[dog.id].owner);
+  socket.emit('move', position);
+  assert.equal((await restoredDog).owner, stored[dog.id].owner);
+  socket.disconnect();
+  await stopServer(server);
+  fs.writeFileSync(dogFile, '{"invalid":{}}');
+  server = await startServer(directory, port);
+  assert.equal((await fetch(base + '/api/auth/session', {headers: {'X-Pixame-Room': 'lobby1'}})).status, 500);
+  assert.equal(fs.readFileSync(dogFile, 'utf8'), '{"invalid":{}}');
+});
+
 test('the local chat backup is not served by the game server', {timeout: 30000}, async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-chat-privacy-test-'));
   const port = await unusedPort();
@@ -176,17 +262,86 @@ test('the local chat backup is not served by the game server', {timeout: 30000},
   }
 });
 
-test('local inventory drops retired items and preserves regular stacks', () => {
+test('local inventory converts legacy sticks and preserves other stacks', () => {
   const source = fs.readFileSync(path.join(root, 'game.js'), 'utf8');
   const start = source.indexOf('        function readSavedSlots(');
   const end = source.indexOf('        try {', start);
   assert.ok(start !== -1 && end !== -1);
-  const context = vm.createContext({itemDefinitions: {wood: {label: 'Wood'}}});
+  const context = vm.createContext({itemDefinitions: {wood: {label: 'Wood'}, planks: {label: 'Planks'}}});
   vm.runInContext(source.slice(start, end), context);
   const slots = [{type: 'spark:furniture/chair/black', count: 2}, {type: 'wood', count: 3}];
   assert.deepEqual(JSON.parse(JSON.stringify(context.readSavedSlots(slots, 2))), [null, slots[1]]);
   const oldHotbar = [{type: 'wood', count: 3}, ...Array(7).fill(null)];
   assert.deepEqual(JSON.parse(JSON.stringify(context.readSavedSlots(oldHotbar, 9))), [...oldHotbar, null]);
+  const mixed = [{type: 'sticks', count: 99}, {type: 'planks', count: 3}, {type: 'sticks', count: 1}];
+  assert.deepEqual(JSON.parse(JSON.stringify(context.readSavedSlots(mixed, 3))),
+    [{type: 'planks', count: 99}, {type: 'planks', count: 3}, {type: 'planks', count: 1}]);
+});
+
+test('legacy stick stacks migrate once and stale clients cannot restore them', {timeout: 30000}, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-stick-migration-'));
+  const port = await unusedPort();
+  let server = await startServer(directory, port);
+  t.after(async () => {
+    await stopServer(server);
+    fs.rmSync(directory, {recursive: true, force: true});
+  });
+  const base = `http://127.0.0.1:${port}`;
+  const guestResponse = await fetch(base + '/api/auth/guest', {method: 'POST', headers: {'X-Pixame-Room': 'lobby1'}});
+  const cookie = guestResponse.headers.get('set-cookie').split(';')[0];
+  const guest = await guestResponse.json();
+  const headers = {'Content-Type': 'application/json', 'X-Pixame-Room': 'lobby1', Authorization: `Bearer ${guest.token}`};
+  const profile = {hotbarItems: [{type: 'planks', count: 2}, ...Array(8).fill(null)],
+    backpackItems: Array(27).fill(null), selectedHotbarIndex: 0, position: {x: 1, y: 10, z: 2}};
+  const save = (value, revision) => fetch(base + '/api/player-profile', {
+    method: 'POST', headers: {...headers, 'X-Profile-Revision': String(revision)}, body: JSON.stringify(value)
+  });
+  assert.equal((await save(profile, 0)).status, 200);
+  await stopServer(server);
+  const statePath = path.join(directory, 'rooms', 'lobby1', 'furnace-state.json');
+  const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+  const id = Object.keys(state.profiles)[0];
+  state.profiles[id].hotbarItems[0] = {type: 'sticks', count: 99};
+  state.profiles[id].backpackItems[4] = {type: 'sticks', count: 3};
+  fs.writeFileSync(statePath, JSON.stringify(state));
+  server = await startServer(directory, port);
+  const restored = await (await fetch(base + '/api/auth/guest', {
+    method: 'POST', headers: {Cookie: cookie, 'X-Pixame-Room': 'lobby1'}
+  })).json();
+  assert.deepEqual(restored.profile.hotbarItems[0], {type: 'planks', count: 99});
+  assert.deepEqual(restored.profile.backpackItems[4], {type: 'planks', count: 3});
+  assert.equal(restored.revision, 2);
+  const stored = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+  assert.deepEqual(stored.profiles[id], restored.profile);
+  assert.equal(stored.revisions[id], 2);
+  const staleHeaders = {...headers, Authorization: `Bearer ${restored.token}`, 'X-Profile-Revision': '1'};
+  const stale = await fetch(base + '/api/player-profile', {method: 'POST', headers: staleHeaders, body: JSON.stringify(profile)});
+  assert.equal(stale.status, 409);
+  const obsolete = {...restored.profile, hotbarItems: [{type: 'sticks', count: 1}, ...Array(8).fill(null)]};
+  const oldClient = await fetch(base + '/api/player-profile', {
+    method: 'POST', headers: {...staleHeaders, 'X-Profile-Revision': '2'}, body: JSON.stringify(obsolete)
+  });
+  assert.equal(oldClient.status, 409);
+  assert.match((await oldClient.json()).error, /refresh/i);
+  const socket = io(base, {autoConnect: false, transports: ['websocket'], query: {room: 'lobby1'}, auth: {token: restored.token}});
+  t.after(() => socket.disconnect());
+  const ready = once(socket, 'worldEdits');
+  socket.connect();
+  await ready;
+  const furnace = {x: 0, y: 2, z: 1, removed: false, placedType: 'furnace'};
+  assert.deepEqual(await socket.timeout(3000).emitWithAck('blockEdit', furnace), {ok: true});
+  const oldFurnace = await fetch(base + '/api/furnace', {
+    method: 'POST', headers: {...headers, Authorization: `Bearer ${restored.token}`},
+    body: JSON.stringify({...furnace, action: 'insert', slot: 'fuel', container: 'hotbarItems',
+      index: 0, revision: 2, profile: obsolete})
+  });
+  assert.equal(oldFurnace.status, 409);
+  assert.match((await oldFurnace.json()).error, /refresh/i);
+  socket.disconnect();
+  await stopServer(server);
+  server = await startServer(directory, port);
+  await fetch(base + '/api/auth/guest', {method: 'POST', headers: {Cookie: cookie, 'X-Pixame-Room': 'lobby1'}});
+  assert.equal(JSON.parse(fs.readFileSync(statePath, 'utf8')).revisions[id], 2);
 });
 
 test('nine-slot profiles survive restart and reject outdated eight-slot writes', {timeout: 30000}, async t => {

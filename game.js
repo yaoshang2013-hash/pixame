@@ -638,19 +638,6 @@
                 }));
                 return;
             }
-            if (type === 'sticks') {
-                const pixels = ['            ##  ', '           #### ', '          ####  ', '         ####   ',
-                    '        ####    ', '       ####     ', '      ####      ', '     ####       ',
-                    '    ####        ', '   ####         ', '  ####          ', ' ####           ',
-                    '####            ', ' ##             ', '                ', '                '];
-                ctx.fillStyle = dark;
-                pixels.forEach((row, y) => [...row].forEach((pixel, x) => {
-                    if (pixel === '#') ctx.fillRect(x * width / 16, y * height / 16, width / 16, height / 16);
-                }));
-                ctx.fillStyle = color;
-                for (let i = 0; i < 10; i++) ctx.fillRect((11 - i) * width / 16, (2 + i) * height / 16, width / 16, height / 16);
-                return;
-            }
             if (Object.hasOwn(PixameEquipment.definitions, type)) {
                 const pixels = [
                     ['  ####  ', ' ###### ', '##    ##', '##    ##', '##    ##', '        ', '        ', '        '],
@@ -708,17 +695,15 @@
             ctx.save();
             ctx.translate(width * 0.5, height * 0.5);
             ctx.rotate(-Math.PI / 4);
-            if (type === 'sticks' || type === 'torch') {
+            if (type === 'torch') {
                 ctx.fillStyle = dark;
                 ctx.fillRect(-3, -height * 0.34, 7, height * 0.68);
                 ctx.fillStyle = light;
                 ctx.fillRect(-3, -height * 0.34, 3, height * 0.68);
-                if (type === 'torch') {
-                    ctx.fillStyle = '#ffd86b';
-                    ctx.fillRect(-7, -height * 0.43, 15, 12);
-                    ctx.fillStyle = '#ee6f36';
-                    ctx.fillRect(-4, -height * 0.38, 9, 6);
-                }
+                ctx.fillStyle = '#ffd86b';
+                ctx.fillRect(-7, -height * 0.43, 15, 12);
+                ctx.fillStyle = '#ee6f36';
+                ctx.fillRect(-4, -height * 0.38, 9, 6);
             } else if (type === 'planks' || type === 'crafting_table') {
                 ctx.fillStyle = dark;
                 ctx.fillRect(-width * 0.27, -height * 0.23, width * 0.58, height * 0.5);
@@ -788,7 +773,7 @@
         function drawItemIcon(canvas, type) {
             canvas.dataset.itemIcon = type;
             if (!itemDefinitions[type]) return;
-            if (type === 'coal' || type === 'sticks' || type === 'diamond' || type.endsWith('_pickaxe')) {
+            if (type === 'coal' || type === 'diamond' || type.endsWith('_pickaxe')) {
                 drawFlatItemIcon(canvas, type);
                 return;
             }
@@ -881,9 +866,9 @@
                 ...extraOreTypes.map(type => ({key: type, src: `${type}.png`})),
                 {key:'bedrock', src:'bedrock.png'},
                 {key:'planks', src:'oak_planks.png'},
-                {key:'craftingTableSide', src:'crafting_table_side.png'},
-                {key:'craftingTableFront', src:'crafting_table_front.png'},
-                {key:'craftingTableTop', src:'crafting_table_top.png'},
+                {key:'craftingTableSide', src:'pixame_workbench_side.png'},
+                {key:'craftingTableFront', src:'pixame_workbench_front.png'},
+                {key:'craftingTableTop', src:'pixame_workbench_top.png'},
                 {key:'furnaceSide', src:'furnace_side.png'},
                 {key:'furnaceFront', src:'furnace_front.png'},
                 {key:'furnaceTop', src:'furnace_top.png'},
@@ -1074,7 +1059,6 @@
             prism_tile: {label: 'Prism Tile', color: '#858a7d'},
             protector: {label: 'Tribe Protector', color: '#51d1ed'},
             planks: {label: 'Oak Planks', color: '#b7834d'},
-            sticks: {label: 'Sticks', color: '#93613a'},
             crafting_table: {label: 'Crafting Table', color: '#9c633b'},
             furnace: {label: 'Furnace', color: '#777a79'},
             iron_ingot: {label: 'Iron Ingot', color: '#d8d8d8'},
@@ -1332,9 +1316,10 @@
                 !(slotCount === 9 && savedSlots.length === 8))) return Array(slotCount).fill(null);
             return Array.from({length: slotCount}, (_, index) => {
                 const slot = savedSlots[index];
-                if (!slot || !itemDefinitions[slot.type] ||
+                const type = slot?.type === 'sticks' ? 'planks' : slot?.type;
+                if (!slot || !itemDefinitions[type] ||
                     !Number.isInteger(slot.count) || slot.count < 1 || slot.count > 99) return null;
-                return {type: slot.type, count: slot.count};
+                return {type, count: slot.count};
             });
         }
 
@@ -2007,140 +1992,13 @@
         }
 
         let terrainSeed = roomSeeds[roomId];
-        function seededTerrainRandom() {
-            terrainSeed = (Math.imul(terrainSeed, 1664525) + 1013904223) >>> 0;
-            return terrainSeed / 4294967296;
+        const terrainSampler = PixameTerrain.create(terrainSeed);
+        function sampleTerrainColumn(x, z) {
+            return terrainSampler.sampleTerrainColumn(x, z);
         }
-
-        function shuffledPermutation(size) {
-            const arr = Array.from({length: size}, (_, i) => i);
-            for (let i = arr.length - 1; i > 0; i--) {
-                const j = Math.floor(seededTerrainRandom() * (i + 1));
-                [arr[i], arr[j]] = [arr[j], arr[i]];
-            }
-            return arr;
-        }
-
-        const perm = shuffledPermutation(256).concat(shuffledPermutation(256));
-        function fade(t) {
-            return t * t * t * (t * (t * 6 - 15) + 10);
-        }
-        function lerp(a, b, t) {
-            return a + t * (b - a);
-        }
-        function grad(hash, x, y) {
-            const h = hash & 7;
-            const u = h < 4 ? x : y;
-            const v = h < 4 ? y : x;
-            return ((h & 1) ? -u : u) + ((h & 2) ? -2 * v : 2 * v);
-        }
-        function perlinNoise2D(x, y) {
-            const X = Math.floor(x) & 255;
-            const Y = Math.floor(y) & 255;
-            const xf = x - Math.floor(x);
-            const yf = y - Math.floor(y);
-            const u = fade(xf);
-            const v = fade(yf);
-            const aa = perm[perm[X] + Y];
-            const ab = perm[perm[X] + Y + 1];
-            const ba = perm[perm[X + 1] + Y];
-            const bb = perm[perm[X + 1] + Y + 1];
-            const x1 = lerp(grad(aa, xf, yf), grad(ba, xf - 1, yf), u);
-            const x2 = lerp(grad(ab, xf, yf - 1), grad(bb, xf - 1, yf - 1), u);
-            return lerp(x1, x2, v);
-        }
-        function fbmNoise(x, z) {
-            let total = 0;
-            let amplitude = 0.5;
-            let frequency = 1;
-            for (let i = 0; i < 4; i++) {
-                total += amplitude * perlinNoise2D(x * frequency, z * frequency);
-                frequency *= 2;
-                amplitude *= 0.5;
-            }
-            return total;
-        }
+        const villageGenerator = PixameVillages.create(terrainSeed, sampleTerrainColumn);
         function clamp01(value) {
             return Math.max(0, Math.min(1, value));
-        }
-
-        function smoothstep(edge0, edge1, value) {
-            const t = clamp01((value - edge0) / (edge1 - edge0));
-            return t * t * (3 - 2 * t);
-        }
-
-        function sampleRiverField(worldX, worldZ) {
-            return fbmNoise(worldX * 0.009 + 318.5, worldZ * 0.009 - 207.4);
-        }
-
-        function sampleTerrainColumn(worldX, worldZ) {
-            const climate = PixameBiomes.sampleClimate(worldX, worldZ, roomSeeds[roomId]);
-            const region = climate.region;
-            const baseTemperature = climate.temperature;
-            const moisture = climate.moisture;
-            const warmWeight = smoothstep(0.58, 0.84, baseTemperature);
-            const dryWeight = 1 - smoothstep(0.3, 0.7, moisture);
-            const broadDesertWeight = warmWeight * dryWeight;
-            const rangeWarp = fbmNoise(worldX * 0.003 + 71.4, worldZ * 0.003 - 168.2) * 48;
-            const rangeCenter = Math.sin(worldX * 0.006) * 46 + Math.sin(worldX * 0.013 + 1.1) * 16;
-            const rangeOffset = worldZ + rangeWarp - rangeCenter;
-            const rangeDistance = Math.abs(rangeOffset - Math.round(rangeOffset / 155) * 155);
-            const rangeRegion = smoothstep(-0.22, 0.22, fbmNoise(worldX * 0.004 + 101.8, worldZ * 0.004 + 28.6));
-            const mountainness = (1 - smoothstep(13, 43, rangeDistance)) * rangeRegion;
-            const ridgeNoise = 1 - Math.abs(fbmNoise(worldX * 0.026 - 42.7, worldZ * 0.026 + 93.1));
-            const mountainRelief = mountainness * (5 + ridgeNoise * 26) * (1 - broadDesertWeight * 0.5);
-            const temperature = clamp01(baseTemperature - Math.max(0, mountainRelief - 2) * 0.045);
-            const snowWeight = 1 - smoothstep(0.16, 0.48, temperature);
-            const desertWeight = smoothstep(0.58, 0.84, temperature) * (1 - smoothstep(0.3, 0.7, moisture)) * (1 - snowWeight);
-            const grassWeight = Math.max(0, 1 - snowWeight - desertWeight);
-            const terrainNoise = fbmNoise(worldX * 0.045, worldZ * 0.045);
-            const rollingHills = fbmNoise(worldX * 0.014 - 48.3, worldZ * 0.014 + 72.6);
-            const hillRegion = smoothstep(-0.15, 0.12, fbmNoise(worldX * 0.004 + 211, worldZ * 0.004 - 337));
-            const hillShape = smoothstep(-0.3, 0.45, rollingHills);
-            const baseHeight = 4 + hillRegion * Math.max(0, 1 + hillShape * 12 + terrainNoise * 2);
-            const climateHeight = baseHeight * (1 - desertWeight * 0.15) + snowWeight;
-            const humidRelief = (moisture - 0.5) * 1.2 * grassWeight;
-            const riverField = sampleRiverField(worldX, worldZ);
-            const riverNoise = Math.abs(riverField);
-            const riverClimate = smoothstep(0.3, 0.58, moisture) * (1 - snowWeight) * (1 - mountainness * 0.7);
-            const riverWeight = (1 - smoothstep(0.024, 0.09, riverNoise)) * riverClimate;
-            const riverBankWeight = (1 - smoothstep(0.04, 0.4, riverNoise)) *
-                smoothstep(0.15, 0.35, moisture) * smoothstep(0.1, 0.25, baseTemperature);
-            const canyonField = Math.abs(fbmNoise(worldX * 0.009 + 524.1, worldZ * 0.009 - 361.8));
-            const canyonRegion = smoothstep(-0.14, 0.2, fbmNoise(worldX * 0.003 + 17.9, worldZ * 0.003 + 392.6));
-            const canyonWeight = (1 - smoothstep(0.018, 0.085, canyonField)) * canyonRegion *
-                smoothstep(6, 14, climateHeight + mountainRelief);
-            const undisturbedHeight = lerp(climateHeight + mountainRelief + humidRelief, 1,
-                riverBankWeight * (1 - mountainness * 0.7));
-            const pitDepth = PixameCaves.surfacePitDepth(worldX, worldZ, roomSeeds[roomId]);
-            const terrainHeight = Math.max(1, Math.round(lerp(undisturbedHeight, 2, canyonWeight) - pitDepth));
-            const isWater = riverWeight > 0.54 && mountainness < 0.45 && snowWeight < 0.6;
-            const height = isWater ? -1 : terrainHeight;
-            const choiceValue = Math.sin(worldX * 127.1 + worldZ * 311.7 + roomSeeds[roomId]) * 43758.5453;
-            let choice = choiceValue - Math.floor(choiceValue);
-            let vegetationRegion = region;
-            for (const transition of climate.transitions) {
-                choice -= transition.weight;
-                if (choice < 0) { vegetationRegion = transition.region; break; }
-            }
-            const biome = isWater ? 'river'
-                : mountainness > 0.52 ? 'mountain'
-                : climate.transitions.length ? 'transition' : region.name;
-            const surfaceType = vegetationRegion.name === 'desert' && biome !== 'mountain' ? 'sand' : 'grass';
-            const secondaryRoll = Math.sin(worldX * 51.3 + worldZ * 97.7) * 15731.743;
-            const regionTree = vegetationRegion.secondTree && secondaryRoll - Math.floor(secondaryRoll) < 0.5
-                ? vegetationRegion.secondTree : vegetationRegion.tree;
-            const treeSpecies = biome === 'river' ? null : biome === 'mountain' ? 'spruce' : regionTree;
-            const treeDensity = biome === 'river' ? 0 : biome === 'mountain' ? 0.008 : vegetationRegion.density;
-            const grassRed = 0.36 - moisture * 0.05;
-            const grassGreen = 0.52 + moisture * 0.16;
-            const grassBlue = 0.18 + moisture * 0.04;
-            const color = [
-                grassRed * grassWeight + 0.82 * desertWeight + 0.76 * snowWeight,
-                grassGreen * grassWeight + 0.68 * desertWeight + 0.88 * snowWeight,
-                grassBlue * grassWeight + 0.42 * desertWeight + 0.98 * snowWeight
-            ];
-            return {height, temperature, moisture, mountainness, mountainRelief, canyonWeight, pitDepth, riverField, riverWeight, isWater, snowWeight, desertWeight, grassWeight, biome, surfaceType, treeSpecies, treeDensity, color};
         }
 
         const mountainAnchorCache = new Map();
@@ -2417,6 +2275,26 @@
                 }
             }
 
+            const village = villageGenerator.forChunk(chunkX, chunkZ);
+            const villageKeys = new Set(village.blocks.map(([x, y, z]) => blockKey(x, y, z)));
+            for (const [x, y, z, type] of village.blocks) {
+                const key = blockKey(x, y, z);
+                if (removedBlocks.has(key) || placedBlocks.has(key)) continue;
+                treeKeys.push(key);
+                const species = treeSpecies.find(entry => type === treeBlockType(entry, 'wood'));
+                if (species) {
+                    if (!treeBlocks.has(species)) treeBlocks.set(species, {wood: [], leaves: []});
+                    treeBlocks.get(species).wood.push([x, y, z]);
+                } else if (lod !== 'high') {
+                    addGroupedBlock(lowPlacedBlocks, type, [x, y, z]);
+                } else if (type !== 'planks' && plankTypes.includes(type)) {
+                    addGroupedBlock(highSpeciesPlanks, type, [x, y, z]);
+                } else {
+                    const target = type === 'wood' ? highWood : type === 'planks' ? highPlanks :
+                        type === 'stone' ? highStone : type === 'sand' ? highSand : highDirt;
+                    target.push([x, y, z]);
+                }
+            }
             const ruinBlocks = PixameRuins.blocksForChunk(chunkX, chunkZ, roomSeeds[roomId], columnAt);
             const ruinKeys = new Set(ruinBlocks.map(([x, y, z]) => blockKey(x, y, z)));
             const ruinArea = ruinBlocks.length ? {
@@ -2427,7 +2305,7 @@
             } : null;
             for (const [x, y, z, type = 'relic_stone'] of ruinBlocks) {
                 const key = blockKey(x, y, z);
-                if (removedBlocks.has(key) || placedBlocks.has(key) ||
+                if (removedBlocks.has(key) || placedBlocks.has(key) || villageKeys.has(key) ||
                     PixameCaves.contains(mountainAt(x, z), y - 1)) continue;
                 treeKeys.push(key);
                 if (lod !== 'high') addGroupedBlock(lowPlacedBlocks, type, [x, y, z]);
@@ -2525,6 +2403,8 @@
                     const treeRoll = treeValue - Math.floor(treeValue);
                     if (openSurface || !column.treeSpecies || treeRoll >= column.treeDensity ||
                         ruinArea && x >= ruinArea.minX && x <= ruinArea.maxX && z >= ruinArea.minZ && z <= ruinArea.maxZ ||
+                        village.village && Math.abs(x - village.village.centerX) <= PixameVillages.villageRadius + 2 &&
+                            Math.abs(z - village.village.centerZ) <= PixameVillages.villageRadius + 2 ||
                         x < startX + 2 || x >= startX + chunkSize - 2 || z < startZ + 2 || z >= startZ + chunkSize - 2) continue;
 
                     const heightValue = Math.sin(x * 269.5 + z * 183.3) * 15731.743;
@@ -2536,7 +2416,7 @@
                     const thisTree = new Set();
                     const addTreeBlock = (treeX, treeY, treeZ, type) => {
                         const key = blockKey(treeX, treeY, treeZ);
-                        if (thisTree.has(key) || ruinKeys.has(key) || removedBlocks.has(key) || placedBlocks.has(key)) return;
+                        if (thisTree.has(key) || ruinKeys.has(key) || villageKeys.has(key) || removedBlocks.has(key) || placedBlocks.has(key)) return;
                         thisTree.add(key);
                         treeKeys.push(key);
                         treeBlocks.get(species)[type].push(type === 'leaves'
@@ -3843,22 +3723,21 @@
                 const type = `${species}_planks`;
                 return {id: type, label: itemDefinitions[type].label, ingredients: {[wood]: 1}, output: {type, count: 4}, pattern: [wood]};
             }),
-            {id: 'sticks', label: 'Sticks', ingredients: {planks: 2}, output: {type: 'sticks', count: 4}, pattern: ['planks', 'planks']},
             {id: 'crafting_table', label: 'Crafting Table', ingredients: {planks: 4}, output: {type: 'crafting_table', count: 1}, pattern: ['planks', 'planks', 'planks', 'planks']},
             {id: 'prism_tile', label: 'Prism Tile', ingredients: {relic_stone: 4}, output: {type: 'prism_tile', count: 4}, pattern: ['relic_stone', 'relic_stone', 'relic_stone', 'relic_stone']},
             {id: 'furnace', label: 'Furnace', ingredients: {stone: 8}, output: {type: 'furnace', count: 1}, pattern: ['stone', 'stone', 'stone', 'stone', null, 'stone', 'stone', 'stone', 'stone']},
             {id: 'protector', label: 'Tribe Protector', ingredients: {stone: 8, diamond: 1}, output: {type: 'protector', count: 1}, pattern: ['stone', 'stone', 'stone', 'stone', 'diamond', 'stone', 'stone', 'stone', 'stone']},
-            {id: 'wooden_pickaxe', label: 'Wooden Pickaxe', ingredients: {planks: 3, sticks: 2}, output: {type: 'wooden_pickaxe', count: 1}, pattern: ['planks', 'planks', 'planks', null, 'sticks', null, null, 'sticks', null]},
-            {id: 'stone_pickaxe', label: 'Stone Pickaxe', ingredients: {stone: 3, sticks: 2}, output: {type: 'stone_pickaxe', count: 1}, pattern: ['stone', 'stone', 'stone', null, 'sticks', null, null, 'sticks', null]},
-            {id: 'wooden_axe', label: 'Wooden Axe', ingredients: {planks: 3, sticks: 2}, output: {type: 'wooden_axe', count: 1}, pattern: ['planks', 'planks', 'planks', 'sticks', null, 'sticks']},
-            {id: 'stone_axe', label: 'Stone Axe', ingredients: {stone: 3, sticks: 2}, output: {type: 'stone_axe', count: 1}, pattern: ['stone', 'stone', 'stone', 'sticks', null, 'sticks']},
-            {id: 'wooden_sword', label: 'Wooden Sword', ingredients: {planks: 2, sticks: 1}, output: {type: 'wooden_sword', count: 1}, pattern: ['planks', 'planks', 'sticks']},
-            {id: 'stone_sword', label: 'Stone Sword', ingredients: {stone: 2, sticks: 1}, output: {type: 'stone_sword', count: 1}, pattern: ['stone', 'stone', 'sticks']},
-            {id: 'torch', label: 'Torches', ingredients: {wood: 1, sticks: 1}, output: {type: 'torch', count: 4}, pattern: ['wood', 'sticks']},
-            {id: 'coal_torch', label: 'Torches', ingredients: {coal: 1, sticks: 1}, output: {type: 'torch', count: 4}, pattern: ['coal', 'sticks']},
+            {id: 'wooden_pickaxe', label: 'Wooden Pickaxe', ingredients: {planks: 5}, output: {type: 'wooden_pickaxe', count: 1}, pattern: ['planks', 'planks', 'planks', null, 'planks', null, null, 'planks', null]},
+            {id: 'stone_pickaxe', label: 'Stone Pickaxe', ingredients: {stone: 3, planks: 2}, output: {type: 'stone_pickaxe', count: 1}, pattern: ['stone', 'stone', 'stone', null, 'planks', null, null, 'planks', null]},
+            {id: 'wooden_axe', label: 'Wooden Axe', ingredients: {planks: 5}, output: {type: 'wooden_axe', count: 1}, pattern: ['planks', 'planks', 'planks', 'planks', null, 'planks']},
+            {id: 'stone_axe', label: 'Stone Axe', ingredients: {stone: 3, planks: 2}, output: {type: 'stone_axe', count: 1}, pattern: ['stone', 'stone', 'stone', 'planks', null, 'planks']},
+            {id: 'wooden_sword', label: 'Wooden Sword', ingredients: {planks: 3}, output: {type: 'wooden_sword', count: 1}, pattern: ['planks', 'planks', 'planks']},
+            {id: 'stone_sword', label: 'Stone Sword', ingredients: {stone: 2, planks: 1}, output: {type: 'stone_sword', count: 1}, pattern: ['stone', 'stone', 'planks']},
+            {id: 'torch', label: 'Torches', ingredients: {wood: 1, planks: 1}, output: {type: 'torch', count: 4}, pattern: ['wood', 'planks']},
+            {id: 'coal_torch', label: 'Torches', ingredients: {coal: 1, planks: 1}, output: {type: 'torch', count: 4}, pattern: ['coal', 'planks']},
             ...treeSpecies.map(species => {
                 const wood = treeBlockType(species, 'wood');
-                return {id: `${species}_torch`, label: 'Torches', ingredients: {[wood]: 1, sticks: 1}, output: {type: 'torch', count: 4}, pattern: [wood, 'sticks']};
+                return {id: `${species}_torch`, label: 'Torches', ingredients: {[wood]: 1, planks: 1}, output: {type: 'torch', count: 4}, pattern: [wood, 'planks']};
             })
         ];
         let activePalettePage = 'blocks';
@@ -3999,11 +3878,10 @@
             {pattern: ['wood'], output: {type: 'planks', count: 4}},
             {pattern: ['relic_stone', 'relic_stone', 'relic_stone', 'relic_stone'], output: {type: 'prism_tile', count: 4}},
             ...treeSpecies.map(species => ({pattern: [treeBlockType(species, 'wood')], output: {type: `${species}_planks`, count: 4}})),
-            {pattern: ['planks', 'planks'], output: {type: 'sticks', count: 4}},
             {pattern: ['planks', 'planks', 'planks', 'planks'], output: {type: 'crafting_table', count: 1}},
-            {pattern: ['wood', 'sticks'], output: {type: 'torch', count: 4}},
-            {pattern: ['coal', 'sticks'], output: {type: 'torch', count: 4}},
-            ...treeSpecies.map(species => ({pattern: [treeBlockType(species, 'wood'), 'sticks'], output: {type: 'torch', count: 4}}))
+            {pattern: ['wood', 'planks'], output: {type: 'torch', count: 4}},
+            {pattern: ['coal', 'planks'], output: {type: 'torch', count: 4}},
+            ...treeSpecies.map(species => ({pattern: [treeBlockType(species, 'wood'), 'planks'], output: {type: 'torch', count: 4}}))
         ];
 
         function getInventoryContainer(name) {
@@ -4826,6 +4704,7 @@
                 tribeMemberIds.clear();
                 tribeLocations.replaceChildren();
                 for (const id of Object.keys(otherPlayers)) removeRemotePlayer(id);
+                clearVillageEntities();
             },
             onTribeUpdate: tribe => {
                 tribeMemberIds = new Set((tribe?.members || []).map(member => member.id));
@@ -4870,6 +4749,112 @@
             }
         });
         const otherPlayers = {};
+        const villageEntityMeshes = new Map();
+        const villageEntityMaterials = {
+            skin: new THREE.MeshLambertMaterial({color: 0xb98564}),
+            clothes: new THREE.MeshLambertMaterial({color: 0x81624c}),
+            legs: new THREE.MeshLambertMaterial({color: 0x493a31}),
+            fur: new THREE.MeshLambertMaterial({color: 0xd4cab4}),
+            dark: new THREE.MeshLambertMaterial({color: 0x433d37}),
+            collar: new THREE.MeshLambertMaterial({color: 0xc84435})
+        };
+        const villageEntityGeometry = new THREE.BoxGeometry(1, 1, 1);
+        function createVillageEntity(kind) {
+            const root = new THREE.Group();
+            function part(material, x, y, z, width, height, depth) {
+                const mesh = new THREE.Mesh(villageEntityGeometry, villageEntityMaterials[material]);
+                mesh.position.set(x, y, z);
+                mesh.scale.set(width, height, depth);
+                mesh.castShadow = true;
+                root.add(mesh);
+                return mesh;
+            }
+            let collar = null;
+            if (kind === 'villager') {
+                part('legs', -0.15, 0.34, 0, 0.27, 0.68, 0.28);
+                part('legs', 0.15, 0.34, 0, 0.27, 0.68, 0.28);
+                part('clothes', 0, 0.92, 0, 0.62, 0.65, 0.34);
+                part('clothes', 0, 0.95, -0.2, 0.68, 0.22, 0.25);
+                part('skin', 0, 1.53, 0, 0.52, 0.55, 0.48);
+                part('skin', 0, 1.46, -0.29, 0.16, 0.22, 0.12);
+                part('dark', -0.13, 1.6, -0.246, 0.07, 0.07, 0.02);
+                part('dark', 0.13, 1.6, -0.246, 0.07, 0.07, 0.02);
+            } else {
+                part('fur', 0, 0.48, 0, 0.48, 0.48, 0.8);
+                for (const x of [-0.16, 0.16]) for (const z of [-0.28, 0.28]) {
+                    part('fur', x, 0.15, z, 0.16, 0.3, 0.16);
+                }
+                part('fur', 0, 0.68, -0.43, 0.44, 0.42, 0.4);
+                part('fur', 0, 0.59, -0.69, 0.25, 0.2, 0.16);
+                part('dark', 0, 0.64, -0.78, 0.12, 0.09, 0.04);
+                for (const x of [-0.12, 0.12]) part('dark', x, 0.74, -0.635, 0.06, 0.07, 0.02);
+                for (const x of [-0.22, 0.22]) part('dark', x, 0.79, -0.43, 0.12, 0.24, 0.2);
+                part('fur', 0, 0.62, 0.48, 0.14, 0.14, 0.35);
+                collar = part('collar', 0, 0.5, -0.28, 0.54, 0.15, 0.18);
+                collar.visible = false;
+            }
+            scene.add(root);
+            return {root, collar, target: new THREE.Vector3()};
+        }
+        function clearVillageEntities() {
+            for (const entity of villageEntityMeshes.values()) scene.remove(entity.root);
+            villageEntityMeshes.clear();
+        }
+        socket.on('villageEntities', entries => {
+            if (!Array.isArray(entries)) return;
+            const seen = new Set();
+            for (const data of entries) {
+                if (!data || typeof data.id !== 'string' || !['villager', 'dog'].includes(data.kind) ||
+                    !['x', 'y', 'z'].every(axis => Number.isFinite(data[axis]))) continue;
+                seen.add(data.id);
+                let entity = villageEntityMeshes.get(data.id);
+                if (!entity) {
+                    entity = createVillageEntity(data.kind);
+                    entity.root.position.set(data.x, data.y, data.z);
+                    villageEntityMeshes.set(data.id, entity);
+                }
+                entity.data = data;
+                entity.target.set(data.x, data.y, data.z);
+                if (entity.collar) entity.collar.visible = !!data.owner;
+            }
+            for (const [id, entity] of villageEntityMeshes) {
+                if (seen.has(id)) continue;
+                scene.remove(entity.root);
+                villageEntityMeshes.delete(id);
+            }
+        });
+        function updateVillageEntities(dt) {
+            for (const entity of villageEntityMeshes.values()) {
+                const dx = entity.target.x - entity.root.position.x;
+                const dz = entity.target.z - entity.root.position.z;
+                if (dx * dx + dz * dz > 0.001) entity.root.rotation.y = Math.atan2(-dx, -dz);
+                entity.root.position.lerp(entity.target, Math.min(1, dt * 5));
+            }
+        }
+        function interactVillageEntity() {
+            if (!socket.connected || !accountReady || !authScreen.hidden || playerInventoryOpen ||
+                workbenchOpen || furnaceOpen || !blockPalette.hidden) return false;
+            const aimCamera = getAimCamera();
+            blockRaycaster.setFromCamera(screenCenter, aimCamera);
+            blockRaycaster.far = aimCamera === camera ? blockReach : aimCamera.position.distanceTo(viewTarget) + blockReach;
+            const hits = blockRaycaster.intersectObjects(Array.from(villageEntityMeshes.values(), entity => entity.root), true);
+            if (!hits.length) return false;
+            const block = findAimedBlock();
+            if (block && block.aimPoint.distanceTo(blockRaycaster.ray.origin) < hits[0].distance) return false;
+            let root = hits[0].object;
+            while (root.parent && root.parent !== scene) root = root.parent;
+            const entity = Array.from(villageEntityMeshes.values()).find(item => item.root === root);
+            if (!entity) return false;
+            if (entity.data.kind === 'villager') {
+                roomMessage.textContent = 'Villager trading is not available yet.';
+                return true;
+            }
+            socket.timeout(5000).emit('tameDog', entity.data.id, (error, result) => {
+                roomMessage.textContent = error ? 'Dog interaction timed out. Check the dog before trying again.' :
+                    result?.ok ? 'The dog is now following you!' : result?.error || 'Could not tame the dog.';
+            });
+            return true;
+        }
 
         function loadRemotePlayer(id) {
             if (!avatarFactory) return;
@@ -5595,7 +5580,7 @@
             () => { move.crouch = move.flyDown = false; });
         bindMobileHold('mobile-mine', startMining, stopMining);
         document.getElementById('mobile-place').addEventListener('click', () => {
-            if (canUseMobileControls()) performBlockAction(2);
+            if (canUseMobileControls() && !interactVillageEntity()) performBlockAction(2);
         });
         function toggleAdminFlight() {
             if (!creativeActive || !accountReady || !authScreen.hidden || roomSwitching) return;
@@ -5946,7 +5931,7 @@
             }
             if (e.button === 2) {
                 e.preventDefault();
-                performBlockAction(2);
+                if (!interactVillageEntity()) performBlockAction(2);
             }
             if (usePointerLock) {
                 if (e.button === 0) renderer.domElement.requestPointerLock?.();
@@ -6074,6 +6059,7 @@
                     avatarFactory.update(remotePlayer.avatar, remotePlayer.animation, dt);
                     avatarFactory.constrainArms(remotePlayer.avatar, isSolidBlockAt, dt);
                 }
+                updateVillageEntities(dt);
             }
             targetScanElapsed += dt;
             if (targetScanElapsed >= 0.08) {

@@ -77,11 +77,11 @@ test('generated item artwork is reduced to an 8x8 grid and supplied images remai
   assert.equal(painted.at(-1).canvas, target);
 });
 
-test('coal, sticks, diamond and pickaxes use flat inventory icons while other items retain 3D icons', () => {
+test('coal, diamond and pickaxes use flat inventory icons while other items retain 3D icons', () => {
   const start = source.indexOf('        function drawItemIcon(');
   const end = source.indexOf('        function drawAllBlockIcons(', start);
   assert.ok(start !== -1 && end !== -1);
-  const types = ['coal', 'sticks', 'diamond', 'wooden_pickaxe', 'stone_pickaxe', 'diamond_pickaxe', 'stone'];
+  const types = ['coal', 'diamond', 'wooden_pickaxe', 'stone_pickaxe', 'diamond_pickaxe', 'stone'];
   const flat = [], rendered = [];
   const cachedBlock = {};
   const context = vm.createContext({
@@ -147,8 +147,30 @@ test('different tree species craft their own planks and mixed planks work in rec
   }
   context.personalCraftingGrid.splice(0, 4, 'planks', 'spruce_planks', 'birch_planks', 'cherry_planks');
   assert.equal(context.getPersonalCraftingRecipe().output.type, 'crafting_table');
-  context.craftingGrid.splice(0, 9, 'spruce_planks', 'birch_planks', 'planks', null, 'sticks', null, null, 'sticks', null);
+  context.craftingGrid.splice(0, 9, 'spruce_planks', 'birch_planks', 'planks', null, 'planks', null, null, 'spruce_planks', null);
   assert.equal(context.getManualRecipe().output.type, 'wooden_pickaxe');
+  for (const [grid, output] of [
+    [['planks', 'planks', null, 'planks', 'spruce_planks', null, null, 'planks', null], 'wooden_axe'],
+    [['stone', 'stone', 'stone', null, 'planks', null, null, 'birch_planks', null], 'stone_pickaxe'],
+    [['stone', 'stone', null, 'stone', 'planks', null, null, 'planks', null], 'stone_axe'],
+    [['planks', null, null, 'birch_planks', null, null, 'spruce_planks', null, null], 'wooden_sword'],
+    [['stone', null, null, 'stone', null, null, 'planks', null, null], 'stone_sword'],
+    [['coal', null, null, 'spruce_planks', null, null, null, null, null], 'torch']
+  ]) {
+    context.craftingGrid.splice(0, 9, ...grid);
+    assert.equal(context.getManualRecipe()?.output.type, output);
+  }
+  context.personalCraftingGrid.splice(0, 4, 'coal', null, 'birch_planks', null);
+  assert.equal(context.getPersonalCraftingRecipe()?.output.type, 'torch');
+  context.personalCraftingGrid.splice(0, 4, 'planks', null, 'planks', null);
+  assert.equal(context.getPersonalCraftingRecipe(), null);
+  const recipes = vm.runInContext('craftingRecipes', context);
+  for (const id of ['wooden_pickaxe', 'stone_pickaxe', 'wooden_axe', 'stone_axe', 'wooden_sword', 'stone_sword', 'torch', 'coal_torch']) {
+    const recipe = recipes.find(entry => entry.id === id);
+    const counts = {};
+    for (const type of recipe.pattern.filter(Boolean)) counts[type] = (counts[type] || 0) + 1;
+    assert.deepEqual(JSON.parse(JSON.stringify(recipe.ingredients)), counts, `${id} must consume its displayed materials`);
+  }
 });
 
 test('replacing equipment preserves items when inventory is full', () => {
