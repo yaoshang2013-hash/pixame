@@ -50,7 +50,8 @@ SETTINGS while inside the room. A public room may have an optional password of
 The owner can appoint co-owners and administrators; co-owners can manage lower
 roles, and room administrators can invite friends. The owner and co-owners can
 switch themselves or lower-ranked players between survival and creative in
-ROOM SETTINGS. Creative players have flight, fast mining, infinite placement,
+ROOM SETTINGS. Use MY MODE to switch your own mode without entering a username.
+Creative players have flight, fast mining, infinite placement,
 crafting and furnace inputs, and PvP immunity; they share the same inventory
 with survival. Room creative mode does not grant server administrator access.
 
@@ -157,7 +158,7 @@ Mine Relic Stone and arrange four in a 2×2 square to craft four Prism Tiles for
 
 ## Underground ores
 
-Coal, iron, gold and diamond generate as connected irregular veins. Ordinary
+Coal, iron, zinc, gold and diamond generate as connected irregular veins. Ordinary
 veins have about eight blocks; veins near natural caves and mountain tunnels
 are more frequent but have about three blocks before cave air or edits remove
 any. Gold occurs at
@@ -166,11 +167,42 @@ pickaxe yields coal, while gold and diamond require a stone pickaxe. Gold ore
 can be smelted into gold ingots. Coal can fuel a furnace (one item per ore)
 or be combined with a plank to craft four torches. Iron retains its existing
 mining behavior. Mining coal, gold or diamond with an unsuitable tool destroys
-the ore without a drop.
+the ore without a drop. Zinc ore follows iron's existing mining behavior and
+smelts into zinc ingots.
 
 The changed generation also applies to previously visited rooms: unedited
 natural underground blocks may change type, but saved placements and removals
 still take precedence.
+
+Iron and zinc ingots each craft into nine corresponding nuggets; nine nuggets
+craft back into one ingot. A press workbench is crafted with mixed planks at
+the left and right of the top two rows, an iron ingot at top center, a zinc
+ingot at center and three stone along the bottom. On the press workbench only,
+arrange iron and zinc nuggets diagonally in a 2×2 checkerboard (iron in the
+upper-left) to make two galvanized iron ingots.
+
+## Mechanical components
+
+On a crafting table, two galvanized iron ingots vertically make four shafts.
+For a turn crank, put a shaft at the top left and planks at the top right and
+middle right. Four planks around a shaft make a small gear; four planks around
+a small gear make a large gear. Plank species can be mixed.
+
+Place a component against a block face to select its axis. Place the crank
+against the end of a shaft, then right-click the crank once per turn (or use
+the mobile interaction button). A turn lasts 1.875 seconds at 32 RPM; further
+clicks on the same connected network are rejected until it stops. The crank's
+capacity is 256 SU; no powered machines or load calculation are included yet.
+Adjacent components transmit along their common axis. Adjacent gears with
+parallel axes also mesh across their axes, reversing direction: a large gear
+drives a small one at twice its speed, and a small gear drives a large one at
+half speed. This first version connects neighboring parallel-axis components
+only; it does not simulate perpendicular gearing.
+
+Turns and component orientations are synchronized within each room. Nearby
+mechanical edits are blocked until a turn finishes; conflicting or oversized
+networks cannot be started. Server restarts stop any active turn and reset
+rotation angles, but preserve placed components and their orientations.
 
 ## Updating and backups
 
@@ -422,10 +454,10 @@ has 3–15 irregularly placed houses with varied shapes and heights. Existing
 block edits take precedence, but changes to village generation can alter
 unedited buildings around them.
 
-Villagers walk along the village roads. Right-click a dog (or use the mobile
-place button while aiming at it) to tame it; multiple dogs can follow the same
-player. Dog ownership is saved per room and survives server restarts. Villager
-trading, currency and village chest rewards are not yet implemented.
+Villagers and untamed dogs wander along village roads. Right-click a dog (or
+use the mobile place button while aiming at it) to tame it; multiple dogs can
+follow the same player. Dog ownership is saved per room and survives server
+restarts. Villager trading, currency and village chest rewards are not yet implemented.
 
 The terrain generator applies to all rooms. It produces more high mountains,
 deep winding canyons and small surface pits alongside flat areas, rounded hills

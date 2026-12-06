@@ -93,9 +93,11 @@
         #room-settings summary { cursor: pointer; }
         #room-settings-form, #room-management-form { display: grid; gap: 6px; margin-top: 8px; }
         #room-settings-form label, #room-management-form label { display: grid; gap: 3px; }
+        .room-self-mode { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
         #room-settings-form input, #room-settings-form select, #room-settings-form button,
         #room-management-form input, #room-management-form select, #room-management-form button { padding: 6px; font: inherit; }
         #room-management-list { margin-top: 8px; max-height: 120px; overflow-y: auto; overflow-wrap: anywhere; }
+        #room-management-message { display: block; margin-top: 6px; overflow-wrap: anywhere; }
         #tribe-locations { position: fixed; inset: 0; pointer-events: none; z-index: 4; }
         .tribe-location { position: absolute; transform: translate(-50%, -50%); background: rgba(0, 0, 0, .75); color: #bdefff; padding: 3px 6px; white-space: nowrap; font: bold 12px monospace; }
         #room-switching { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; color: white; background: rgba(5, 10, 12, 0.8); font: bold 16px monospace; }

@@ -319,10 +319,11 @@
         const caveTileStart = 22 + treeSpecies.length * 3;
         const relicTileStart = caveTileStart + caveBlockTypes.length;
         const oreTileStart = relicTileStart + 2;
-        const extraOreTypes = ['coal_ore', 'gold_ore', 'diamond_ore'];
+        const extraOreTypes = ['coal_ore', 'gold_ore', 'diamond_ore', 'zinc_ore'];
         const protectorTile = oreTileStart + extraOreTypes.length;
         const plankTileStart = protectorTile + 1;
-        const atlasTileCount = plankTileStart + treeSpecies.length;
+        const pressTileStart = plankTileStart + treeSpecies.length;
+        const atlasTileCount = pressTileStart + 4;
         const plankTypes = ['planks', ...treeSpecies.map(species => `${species}_planks`)];
         const atlasW = tile * atlasTileCount, atlasH = tile;
         const atlas = document.createElement('canvas');
@@ -445,6 +446,8 @@
         drawTerrainTexture(oreTileStart, '#777a79', ['#333638', '#484b4a', '#626665'], 48);
         drawTerrainTexture(oreTileStart + 1, '#777a79', ['#c89732', '#e6bc51', '#9c742b'], 48);
         drawTerrainTexture(oreTileStart + 2, '#777a79', ['#37b9b4', '#78e1d8', '#248a8b'], 48);
+        drawTerrainTexture(oreTileStart + 3, '#707572', ['#637e80', '#789798', '#a4b9af'], 48);
+        for (let i = 0; i < 4; i++) drawTerrainTexture(pressTileStart + i, '#79563a', ['#555d59', '#a87548', '#9ba7a0'], 32);
         drawTerrainTexture(18, '#333638', ['#25292b', '#414546', '#525654'], 52);
         drawTerrainTexture(19, '#777a79', ['#5e6261', '#8a8e8b', '#9b9e99'], 44);
         drawTerrainTexture(20, '#696d6c', ['#555958', '#858987', '#929591'], 36);
@@ -557,6 +560,8 @@
         blockIconTiles.relic_stone = {side: relicTileStart, top: relicTileStart};
         blockIconTiles.prism_tile = {side: relicTileStart + 1, top: relicTileStart + 1};
         blockIconTiles.protector = {side: protectorTile, top: protectorTile};
+        blockIconTiles.press_table = {side: pressTileStart, right: pressTileStart + 1,
+            top: pressTileStart + 2, bottom: pressTileStart + 3};
         extraOreTypes.forEach((type, index) => {
             blockIconTiles[type] = {side: oreTileStart + index, top: oreTileStart + index};
         });
@@ -618,6 +623,21 @@
                 const drawHeight = image.naturalHeight * scale;
                 ctx.imageSmoothingEnabled = false;
                 ctx.drawImage(image, (width - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight);
+                return;
+            }
+            const mechanicalArtwork = {
+                shaft: ['        ', '      mm', '     mmm', '   mmm  ', '  mmm   ', ' mmm    ', 'mm      ', '        '],
+                turn_crank: ['   mm   ', '   ww   ', '   ww   ', '   wwmm ', '   wwmm ', '   ww   ', '  mmmm  ', '        '],
+                small_gear: ['   ww   ', ' wwww w ', ' wwwwww ', 'wwddmmww', 'wwddmmww', ' wwwwww ', ' wwww w ', '   ww   '],
+                large_gear: [' w ww w ', 'wwwwwwww', ' wddddw ', 'wwdwmmww', 'wwdwmmww', ' wddddw ', 'wwwwwwww', ' w ww w ']
+            }[type];
+            if (mechanicalArtwork) {
+                const colors = {w: '#805c36', d: '#604322', m: '#89908e'};
+                mechanicalArtwork.forEach((row, y) => [...row].forEach((pixel, x) => {
+                    if (!colors[pixel]) return;
+                    ctx.fillStyle = colors[pixel];
+                    ctx.fillRect(x * width / 8, y * height / 8, width / 8, height / 8);
+                }));
                 return;
             }
             const color = definition.color;
@@ -773,7 +793,8 @@
         function drawItemIcon(canvas, type) {
             canvas.dataset.itemIcon = type;
             if (!itemDefinitions[type]) return;
-            if (type === 'coal' || type === 'diamond' || type.endsWith('_pickaxe')) {
+            if (type === 'coal' || type === 'diamond' || type.endsWith('_pickaxe') ||
+                ['shaft', 'turn_crank', 'small_gear', 'large_gear'].includes(type)) {
                 drawFlatItemIcon(canvas, type);
                 return;
             }
@@ -872,6 +893,10 @@
                 {key:'furnaceSide', src:'furnace_side.png'},
                 {key:'furnaceFront', src:'furnace_front.png'},
                 {key:'furnaceTop', src:'furnace_top.png'},
+                {key:'pressSide', src:'press_side.png'},
+                {key:'pressFront', src:'press_front.png'},
+                {key:'pressTop', src:'press_top.png'},
+                {key:'pressBottom', src:'press_bottom.png'},
                 ...treeSpecies.flatMap(species => [
                     {key:`${species}Log`, src:`${species}_log.png`},
                     {key:`${species}LogTop`, src:`${species}_log_top.png`},
@@ -947,6 +972,10 @@
                 drawTile('furnaceSide', tile * 19);
                 drawTile('furnaceFront', tile * 20);
                 drawTile('furnaceTop', tile * 21);
+                drawTile('pressSide', tile * pressTileStart);
+                drawTile('pressFront', tile * (pressTileStart + 1));
+                drawTile('pressTop', tile * (pressTileStart + 2));
+                drawTile('pressBottom', tile * (pressTileStart + 3));
                 treeSpecies.forEach((species, index) => {
                     const start = 22 + index * 3;
                     drawTile(`${species}Log`, tile * start);
@@ -1055,14 +1084,24 @@
             coal_ore: {label: 'Coal Ore', color: '#444746'},
             gold_ore: {label: 'Gold Ore', color: '#d9ac42'},
             diamond_ore: {label: 'Diamond Ore', color: '#55d4ce'},
+            zinc_ore: {label: 'Zinc Ore', color: '#91a59a'},
             relic_stone: {label: 'Relic Stone', color: '#73766f'},
             prism_tile: {label: 'Prism Tile', color: '#858a7d'},
             protector: {label: 'Tribe Protector', color: '#51d1ed'},
             planks: {label: 'Oak Planks', color: '#b7834d'},
             crafting_table: {label: 'Crafting Table', color: '#9c633b'},
             furnace: {label: 'Furnace', color: '#777a79'},
+            press_table: {label: 'Press Workbench', color: '#9b7a59'},
+            shaft: {label: 'Shaft', color: '#59605e'},
+            turn_crank: {label: 'Turn Crank', color: '#98693e'},
+            small_gear: {label: 'Small Gear', color: '#805c36'},
+            large_gear: {label: 'Large Gear', color: '#805c36'},
             iron_ingot: {label: 'Iron Ingot', color: '#d8d8d8'},
             gold_ingot: {label: 'Gold Ingot', color: '#e7b943'},
+            zinc_ingot: {label: 'Zinc Ingot', color: '#9cae98'},
+            iron_nugget: {label: 'Iron Nugget', color: '#bdc3bb'},
+            zinc_nugget: {label: 'Zinc Nugget', color: '#9cae98'},
+            galvanized_iron_ingot: {label: 'Galvanized Iron Ingot', color: '#b9b9aa'},
             coal: {label: 'Coal', color: '#424443'},
             diamond: {label: 'Diamond', color: '#63e3df'},
             wooden_pickaxe: {label: 'Wooden Pickaxe', color: '#b77a43'},
@@ -1074,7 +1113,8 @@
             torch: {label: 'Torch', color: '#f3b44e'}
         };
         Object.assign(itemDefinitions, PixameEquipment.definitions);
-        const placeableBlockTypes = new Set(['grass', 'short_grass', 'dirt', 'sand', 'snow', 'wood', 'leaves', 'stone', 'iron_ore', ...extraOreTypes, 'planks', 'crafting_table', 'furnace', 'relic_stone', 'prism_tile', 'protector']);
+        const mechanicalTypes = new Set(['shaft', 'turn_crank', 'small_gear', 'large_gear']);
+        const placeableBlockTypes = new Set(['grass', 'short_grass', 'dirt', 'sand', 'snow', 'wood', 'leaves', 'stone', 'iron_ore', ...extraOreTypes, 'planks', 'crafting_table', 'furnace', 'relic_stone', 'prism_tile', 'protector', 'press_table', ...mechanicalTypes]);
         for (const type of caveBlockTypes) {
             itemDefinitions[type] = {label: type.replace(/_/g, ' ').replace(/\b\w/g, char => char.toUpperCase()), color: '#888888'};
             placeableBlockTypes.add(type);
@@ -1101,6 +1141,7 @@
             wooden_sword: 'wooden_sword',
             stone_sword: 'stone_sword'
         };
+        for (const type of ['zinc_ingot', 'iron_nugget', 'zinc_nugget', 'galvanized_iron_ingot']) itemImageFileNames[type] = type;
         for (const material of ['iron', 'gold', 'diamond']) {
             itemImageFileNames[`${material}_chestplate`] = `${material === 'gold' ? 'golden' : material}_chestplate`;
         }
@@ -1209,7 +1250,7 @@
             }
             if (heldItemModelType === selectedType && heldItemModel.children.length) return;
             clearHeldItemModel();
-            if ((placeableBlockTypes.has(selectedType) && selectedType !== 'short_grass') || blockIconTiles[selectedType]) {
+            if ((placeableBlockTypes.has(selectedType) && selectedType !== 'short_grass' && !mechanicalTypes.has(selectedType)) || blockIconTiles[selectedType]) {
                 const geometry = blockGeo.clone();
                 const textureSets = {
                     grass: 'grass', dirt: 'dirt', sand: 'sand', snow: 'snow', wood: 'log',
@@ -1304,6 +1345,9 @@
         const removedBlocks = new Set();
         const placedBlocks = new Map();
         const placedColumns = new Map();
+        const mechanicalOrientations = new Map();
+        const mechanicalStates = new Map();
+        const mechanicalRotors = new Set();
         const waterSpreadRadius = 2;
         let currentTerrainChunkX = null;
         let currentTerrainChunkZ = null;
@@ -1788,6 +1832,12 @@
         applyTextureSet(craftingTableGeo, 'crafting_table');
         const furnaceGeo = blockGeo.clone();
         applyTextureSet(furnaceGeo, 'furnace');
+        const pressGeo = blockGeo.clone();
+        for (let face = 0; face < 6; face++) {
+            setFaceUV(pressGeo, face, face === 5 ? pressTileStart + 1 :
+                face === 2 ? pressTileStart + 2 : face === 3 ? pressTileStart + 3 : pressTileStart);
+        }
+        pressGeo.attributes.uv.needsUpdate = true;
         const relicGeometries = Object.fromEntries(['relic_stone', 'prism_tile', 'protector'].map(type => {
             const geometry = blockGeo.clone();
             for (let face = 0; face < 6; face++) setFaceUV(geometry, face, blockIconTiles[type].side);
@@ -2093,7 +2143,7 @@
                     }
                 }
                 const kind = random(8);
-                const type = kind < 0.38 ? 'coal_ore' : kind < 0.75 ? 'iron_ore'
+                const type = kind < 0.38 ? 'coal_ore' : kind < 0.75 ? (random(18) < 0.3 ? 'zinc_ore' : 'iron_ore')
                     : kind < 0.91 && vy * 4 + 3 <= -8 ? 'gold_ore'
                     : kind >= 0.91 && vy * 4 + 3 <= -15 ? 'diamond_ore' : 'iron_ore';
                 vein = {cells, type};
@@ -2106,6 +2156,97 @@
         function addGroupedBlock(blocksByType, type, block) {
             if (!blocksByType.has(type)) blocksByType.set(type, []);
             blocksByType.get(type).push(block);
+        }
+
+        const mechanicalBox = new THREE.BoxGeometry(1, 1, 1);
+        const mechanicalDiscs = {
+            small_gear: new THREE.CylinderGeometry(1, 1, 1, 8),
+            large_gear: new THREE.CylinderGeometry(1, 1, 1, 12)
+        };
+        function mechanicalMaterial(rows, colors) {
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 8;
+            const ctx = canvas.getContext('2d');
+            rows.forEach((row, y) => [...row].forEach((pixel, x) => {
+                ctx.fillStyle = colors[pixel];
+                ctx.fillRect(x, y, 1, 1);
+            }));
+            const texture = new THREE.CanvasTexture(canvas);
+            texture.magFilter = texture.minFilter = THREE.NearestFilter;
+            texture.generateMipmaps = false;
+            return new THREE.MeshStandardMaterial({map: texture, roughness: 1});
+        }
+        const mechanicalWood = mechanicalMaterial([
+            'bbbbbbbb', 'bbbbbbbb', 'aabbbbbb', 'bbbbbbbb',
+            'bbbbccbb', 'bbbbbbbb', 'bbbbbbbb', 'aabbbbbb'
+        ], {a: '#70502e', b: '#805c36', c: '#8b6842'});
+        const mechanicalBorder = mechanicalMaterial(Array(8).fill('aaaaaaaa'), {a: '#604322'});
+        const mechanicalMetal = mechanicalMaterial([
+            'aabbbbcc', 'abbbcccc', 'abcccbcc', 'abcccbcc',
+            'abcccbcc', 'abcccbcc', 'abbbcccc', 'aabbbbcc'
+        ], {a: '#515658', b: '#686e70', c: '#7b8080'});
+        const mechanicalDark = mechanicalMaterial(Array(8).fill('aaaaaaaa'), {a: '#303632'});
+        function createMechanicalModel(type, x, y, z, orientation) {
+            const root = new THREE.Group();
+            root.position.set(x + 0.5, y + 0.5, z + 0.5);
+            const sign = type === 'turn_crank' ? orientation.facing : 1;
+            const direction = new THREE.Vector3(
+                orientation.axis === 'x' ? sign : 0,
+                orientation.axis === 'y' ? sign : 0,
+                orientation.axis === 'z' ? sign : 0
+            );
+            root.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), direction);
+            const rotor = new THREE.Group();
+            rotor.userData.mechanicalKey = blockKey(x, y, z);
+            rotor.userData.mechanicalSign = sign;
+            mechanicalRotors.add(rotor);
+            root.add(rotor);
+            function part(width, height, depth, px, py, pz, material, angle = 0, geometry = mechanicalBox) {
+                const mesh = new THREE.Mesh(geometry, material);
+                mesh.scale.set(width, height, depth);
+                mesh.position.set(px, py, pz);
+                mesh.rotation.x = angle;
+                mesh.userData.worldPos = {x, y, z};
+                mesh.userData.blockType = type;
+                mesh.userData.blockShadowCaster = true;
+                mesh.castShadow = mesh.receiveShadow = true;
+                rotor.add(mesh);
+                return mesh;
+            }
+            if (type === 'shaft') {
+                part(1, 0.23, 0.23, 0, 0, 0, mechanicalMetal);
+            } else if (type === 'turn_crank') {
+                part(0.38, 0.16, 0.16, -0.31, 0, 0, mechanicalMetal);
+                part(0.17, 0.24, 0.24, -0.04, 0, 0, mechanicalDark);
+                part(0.16, 0.52, 0.21, 0.055, 0.20, 0, mechanicalWood);
+                part(0.18, 0.08, 0.23, 0.055, -0.02, 0, mechanicalMetal);
+                part(0.18, 0.08, 0.23, 0.055, 0.42, 0, mechanicalMetal);
+                for (const side of [-1, 1]) {
+                    part(0.014, 0.25, 0.04, side * 0.083 + 0.055, 0.20, 0, mechanicalBorder);
+                    for (const py of [-0.02, 0.42]) part(0.014, 0.035, 0.035, side * 0.097 + 0.055, py, 0, mechanicalDark);
+                }
+                part(0.10, 0.14, 0.14, 0.18, 0.42, 0, mechanicalDark);
+                part(0.30, 0.17, 0.17, 0.37, 0.42, 0, mechanicalMetal);
+                part(0.035, 0.19, 0.19, 0.23, 0.42, 0, mechanicalMetal);
+                part(0.04, 0.19, 0.19, 0.52, 0.42, 0, mechanicalDark);
+            } else {
+                const radius = type === 'large_gear' ? 0.64 : 0.40;
+                const teeth = type === 'large_gear' ? 12 : 8;
+                const rim = radius - 0.085;
+                const body = part(rim + 0.03, 0.22, rim + 0.03, 0, 0, 0, mechanicalWood, 0, mechanicalDiscs[type]);
+                body.rotation.z = Math.PI / 2;
+                for (const side of [-1, 1]) {
+                    part(0.035, rim * 1.38, rim * 1.38, side * 0.115, 0, 0, mechanicalBorder);
+                    part(0.022, rim * 1.18, rim * 1.18, side * 0.138, 0, 0, mechanicalWood);
+                }
+                for (let i = 0; i < teeth; i++) {
+                    const angle = i * Math.PI * 2 / teeth;
+                    part(0.23, 0.23, radius * 0.35, 0,
+                        (radius - 0.01) * Math.cos(angle), (radius - 0.01) * Math.sin(angle), mechanicalWood, angle);
+                }
+                part(1, 0.23, 0.23, 0, 0, 0, mechanicalMetal);
+            }
+            return root;
         }
 
         function buildTerrainChunk(chunkX, chunkZ, lod, caveDetail = false) {
@@ -2128,6 +2269,7 @@
             const highPlanks = [];
             const highSpeciesPlanks = new Map();
             const highCraftingTables = [];
+            const highPressTables = [];
             const highFurnaces = [];
             const highLeaves = [];
             const highCaveBlocks = new Map();
@@ -2467,7 +2609,9 @@
                     if (!placed) continue;
                     for (const [y, type] of placed) {
                         const treeKind = treeSpecies.find(species => type === treeBlockType(species, 'wood') || type === treeBlockType(species, 'leaves'));
-                        if (type === 'short_grass') {
+                        if (mechanicalTypes.has(type)) {
+                            chunkGroup.add(createMechanicalModel(type, x, y, z, mechanicalOrientations.get(blockKey(x, y, z))));
+                        } else if (type === 'short_grass') {
                             shortGrassBlocks.push([x, y, z, 1, ...grassBiomeColor(columnAt(x, z))]);
                         } else if (type === 'relic_stone' || type === 'prism_tile' || type === 'protector') {
                             addGroupedBlock(lod === 'high' ? highRelicBlocks : lowPlacedBlocks, type, [x, y, z]);
@@ -2489,7 +2633,7 @@
                                 : type === 'leaves' ? [x, y, z, 1, ...foliageBiomeColor(columnAt(x, z), 'oak')]
                                 : [x, y, z]);
                         } else {
-                            const blocks = type === 'grass' ? highGrass : type === 'sand' ? highSand : type === 'snow' ? highSnow : type === 'wood' ? highWood : type === 'planks' ? highPlanks : type === 'crafting_table' ? highCraftingTables : type === 'furnace' ? highFurnaces : type === 'leaves' ? highLeaves : type === 'iron_ore' ? highIronOre : type === 'stone' ? highStone : highDirt;
+                            const blocks = type === 'grass' ? highGrass : type === 'sand' ? highSand : type === 'snow' ? highSnow : type === 'wood' ? highWood : type === 'planks' ? highPlanks : type === 'crafting_table' ? highCraftingTables : type === 'press_table' ? highPressTables : type === 'furnace' ? highFurnaces : type === 'leaves' ? highLeaves : type === 'iron_ore' ? highIronOre : type === 'stone' ? highStone : highDirt;
                             blocks.push(type === 'grass' ? [x, y, z, 1, ...grassBiomeColor(columnAt(x, z))]
                                 : type === 'leaves' ? [x, y, z, 1, ...foliageBiomeColor(columnAt(x, z), 'oak')]
                                 : [x, y, z]);
@@ -2517,6 +2661,7 @@
                 addBlockInstances(chunkGroup, highPlanks, planksGeo, blockMat, 'planks');
                 for (const [type, blocks] of highSpeciesPlanks) addBlockInstances(chunkGroup, blocks, plankGeometries[type], blockMat, type);
                 addBlockInstances(chunkGroup, highCraftingTables, craftingTableGeo, blockMat, 'crafting_table');
+                addBlockInstances(chunkGroup, highPressTables, pressGeo, blockMat, 'press_table');
                 addBlockInstances(chunkGroup, highFurnaces, furnaceGeo, blockMat, 'furnace');
                 const placedLeaves = addBlockInstances(chunkGroup, highLeaves, leavesGeo, leavesMaterial, 'leaves');
                 if (placedLeaves) placedLeaves.userData.foliageSpecies = 'oak';
@@ -2530,7 +2675,7 @@
                 const geometries = {
                     grass: grassGeo, dirt: dirtGeo, sand: sandGeo, snow: snowGeo, wood: woodGeo,
                     leaves: leavesGeo, stone: stoneGeo, iron_ore: ironOreGeo, bedrock: bedrockGeo,
-                    planks: planksGeo, crafting_table: craftingTableGeo, furnace: furnaceGeo, ...plankGeometries, ...caveGeometries, ...relicGeometries, ...extraOreGeometries
+                    planks: planksGeo, crafting_table: craftingTableGeo, press_table: pressGeo, furnace: furnaceGeo, ...plankGeometries, ...caveGeometries, ...relicGeometries, ...extraOreGeometries
                 };
                 for (const blocksByType of [lowTerrainBlocks, lowPlacedBlocks]) {
                     for (const [type, blocks] of blocksByType) {
@@ -2804,6 +2949,7 @@
             floorGroup.remove(chunk.group);
             disposeTerrainGeometries(chunk.group);
             chunk.group.traverse(object => {
+                if (object.userData.mechanicalKey) mechanicalRotors.delete(object);
                 if (object.isInstancedMesh) object.dispose();
             });
             for (const waterKey of chunk.waterKeys) activeWaterCells.delete(waterKey);
@@ -3575,6 +3721,8 @@
             else removedBlocks.delete(key);
 
             const oldPlacedType = placedBlocks.get(key);
+            mechanicalOrientations.delete(key);
+            if (oldPlacedType && mechanicalTypes.has(oldPlacedType)) mechanicalStates.delete(key);
             if (oldPlacedType) {
                 placedBlocks.delete(key);
                 const columnKey = terrainColumnKey(edit.x, edit.z);
@@ -3587,6 +3735,9 @@
 
             if (itemDefinitions[edit.placedType]) {
                 placedBlocks.set(key, edit.placedType);
+                if (mechanicalTypes.has(edit.placedType)) {
+                    mechanicalOrientations.set(key, {axis: edit.axis, facing: edit.facing});
+                }
                 const columnKey = terrainColumnKey(edit.x, edit.z);
                 if (!placedColumns.has(columnKey)) placedColumns.set(columnKey, new Map());
                 placedColumns.get(columnKey).set(edit.y, edit.placedType);
@@ -3597,10 +3748,12 @@
 
         function currentWorldEdit(x, y, z) {
             const key = blockKey(x, y, z);
+            const orientation = mechanicalOrientations.get(key);
             return {
                 x, y, z,
                 removed: removedBlocks.has(key),
-                placedType: placedBlocks.get(key) || null
+                placedType: placedBlocks.get(key) || null,
+                ...(orientation || {})
             };
         }
 
@@ -3608,7 +3761,7 @@
         const blockReach = 5;
         blockRaycaster.far = blockReach;
         const screenCenter = new THREE.Vector2(0, 0);
-        const miningDurations = {grass: 0.45, short_grass: 0.1, dirt: 0.4, sand: 0.35, snow: 0.35, stone: 1.5, iron_ore: 1.5, coal_ore: 1.5, gold_ore: 1.5, diamond_ore: 1.5, relic_stone: 1.5, prism_tile: 1.5, wood: 0.8, leaves: 0.2};
+        const miningDurations = {grass: 0.45, short_grass: 0.1, dirt: 0.4, sand: 0.35, snow: 0.35, stone: 1.5, iron_ore: 1.5, coal_ore: 1.5, gold_ore: 1.5, diamond_ore: 1.5, zinc_ore: 1.5, relic_stone: 1.5, prism_tile: 1.5, wood: 0.8, leaves: 0.2};
         let aimedBlock = null;
         let miningActive = false;
         let miningTargetKey = null;
@@ -3697,6 +3850,21 @@
             }, 1800);
         }
 
+        function showMechanicalError(message) {
+            roomMessage.textContent = message;
+            selectedItemLabel.textContent = message;
+            selectedItemLabel.hidden = false;
+            selectedItemLabel.classList.remove('is-showing');
+            void selectedItemLabel.offsetWidth;
+            selectedItemLabel.classList.add('is-showing');
+            if (itemNoticeTimer !== null) window.clearTimeout(itemNoticeTimer);
+            itemNoticeTimer = window.setTimeout(() => {
+                selectedItemLabel.hidden = true;
+                selectedItemLabel.classList.remove('is-showing');
+                itemNoticeTimer = null;
+            }, 3000);
+        }
+
         function setBlockPaletteOpen(isOpen) {
             if (isOpen && (blockEditPending || blockEditUncertain)) return;
             if (isOpen && !creativeActive) return;
@@ -3715,6 +3883,9 @@
         }
 
         const craftingGrid = Array(9).fill(null);
+        const pressRecipe = {id: 'galvanized_iron_ingot', label: 'Galvanized Iron Ingot',
+            ingredients: {iron_nugget: 2, zinc_nugget: 2}, output: {type: 'galvanized_iron_ingot', count: 2},
+            pattern: ['iron_nugget', 'zinc_nugget', 'zinc_nugget', 'iron_nugget']};
         const craftingRecipes = [
             ...PixameEquipment.recipes,
             {id: 'planks', label: 'Oak Planks', ingredients: {wood: 1}, output: {type: 'planks', count: 4}, pattern: ['wood']},
@@ -3726,6 +3897,15 @@
             {id: 'crafting_table', label: 'Crafting Table', ingredients: {planks: 4}, output: {type: 'crafting_table', count: 1}, pattern: ['planks', 'planks', 'planks', 'planks']},
             {id: 'prism_tile', label: 'Prism Tile', ingredients: {relic_stone: 4}, output: {type: 'prism_tile', count: 4}, pattern: ['relic_stone', 'relic_stone', 'relic_stone', 'relic_stone']},
             {id: 'furnace', label: 'Furnace', ingredients: {stone: 8}, output: {type: 'furnace', count: 1}, pattern: ['stone', 'stone', 'stone', 'stone', null, 'stone', 'stone', 'stone', 'stone']},
+            {id: 'press_table', label: 'Press Workbench', ingredients: {planks: 4, iron_ingot: 1, zinc_ingot: 1, stone: 3}, output: {type: 'press_table', count: 1}, pattern: ['planks', 'iron_ingot', 'planks', 'planks', 'zinc_ingot', 'planks', 'stone', 'stone', 'stone']},
+            ...['iron', 'zinc'].flatMap(material => [
+                {id: `${material}_nugget`, label: `${material === 'iron' ? 'Iron' : 'Zinc'} Nuggets`, ingredients: {[`${material}_ingot`]: 1}, output: {type: `${material}_nugget`, count: 9}, pattern: [`${material}_ingot`]},
+                {id: `${material}_ingot`, label: `${material === 'iron' ? 'Iron' : 'Zinc'} Ingot`, ingredients: {[`${material}_nugget`]: 9}, output: {type: `${material}_ingot`, count: 1}, pattern: Array(9).fill(`${material}_nugget`)}
+            ]),
+            {id: 'shaft', label: 'Shaft', ingredients: {galvanized_iron_ingot: 2}, output: {type: 'shaft', count: 4}, pattern: ['galvanized_iron_ingot', 'galvanized_iron_ingot'], patternWidth: 1},
+            {id: 'turn_crank', label: 'Turn Crank', ingredients: {shaft: 1, planks: 2}, output: {type: 'turn_crank', count: 1}, pattern: ['shaft', 'planks', null, 'planks']},
+            {id: 'small_gear', label: 'Small Gear', ingredients: {shaft: 1, planks: 4}, output: {type: 'small_gear', count: 1}, pattern: [null, 'planks', null, 'planks', 'shaft', 'planks', null, 'planks', null]},
+            {id: 'large_gear', label: 'Large Gear', ingredients: {small_gear: 1, planks: 4}, output: {type: 'large_gear', count: 1}, pattern: [null, 'planks', null, 'planks', 'small_gear', 'planks', null, 'planks', null]},
             {id: 'protector', label: 'Tribe Protector', ingredients: {stone: 8, diamond: 1}, output: {type: 'protector', count: 1}, pattern: ['stone', 'stone', 'stone', 'stone', 'diamond', 'stone', 'stone', 'stone', 'stone']},
             {id: 'wooden_pickaxe', label: 'Wooden Pickaxe', ingredients: {planks: 5}, output: {type: 'wooden_pickaxe', count: 1}, pattern: ['planks', 'planks', 'planks', null, 'planks', null, null, 'planks', null]},
             {id: 'stone_pickaxe', label: 'Stone Pickaxe', ingredients: {stone: 3, planks: 2}, output: {type: 'stone_pickaxe', count: 1}, pattern: ['stone', 'stone', 'stone', null, 'planks', null, null, 'planks', null]},
@@ -3781,9 +3961,13 @@
             return output;
         }
 
-        function getManualRecipe() {
+        function getManualRecipe(press = false) {
             const pattern = normalizedGrid(craftingGrid).map(type => plankTypes.includes(type) ? 'planks' : type);
-            return craftingRecipes.find(recipe => JSON.stringify(recipe.pattern) === JSON.stringify(pattern)) || null;
+            const recipes = press ? [...craftingRecipes, pressRecipe] : craftingRecipes;
+            const columns = craftingGrid.flatMap((type, index) => type ? [index % 3] : []);
+            const width = columns.length ? Math.max(...columns) - Math.min(...columns) + 1 : 0;
+            return recipes.find(recipe => (!recipe.patternWidth || recipe.patternWidth === width) &&
+                JSON.stringify(recipe.pattern) === JSON.stringify(pattern)) || null;
         }
 
         function collectManualCraft(recipe) {
@@ -3875,6 +4059,7 @@
         }
 
         const personalCraftingRecipes = [
+            ...['iron', 'zinc'].map(material => ({pattern: [`${material}_ingot`], output: {type: `${material}_nugget`, count: 9}})),
             {pattern: ['wood'], output: {type: 'planks', count: 4}},
             {pattern: ['relic_stone', 'relic_stone', 'relic_stone', 'relic_stone'], output: {type: 'prism_tile', count: 4}},
             ...treeSpecies.map(species => ({pattern: [treeBlockType(species, 'wood')], output: {type: `${species}_planks`, count: 4}})),
@@ -4194,6 +4379,7 @@
             if (isOpen) refreshPlayerInventoryUI();
         }
 
+        let pressWorkbenchOpen = false;
         function refreshWorkbenchUI() {
             if (!workbenchOpen) return;
             renderInventorySlots('backpack', backpackItems, workbenchBackpackSlots);
@@ -4234,7 +4420,7 @@
                 workbenchCraftGrid.appendChild(cell);
             });
 
-            const recipe = getManualRecipe();
+            const recipe = getManualRecipe(pressWorkbenchOpen);
             if (!recipe) {
                 workbenchOutput.textContent = '';
                 workbenchOutput.setAttribute('aria-label', craftingGrid.some(Boolean) ? 'No matching recipe' : 'Crafting result: add materials');
@@ -4255,9 +4441,9 @@
             };
         }
 
-        workbenchOutput.addEventListener('click', () => collectManualCraft(getManualRecipe()));
+        workbenchOutput.addEventListener('click', () => collectManualCraft(getManualRecipe(pressWorkbenchOpen)));
 
-        function setWorkbenchOpen(isOpen) {
+        function setWorkbenchOpen(isOpen, press = false) {
             if (isOpen && (blockEditPending || blockEditUncertain)) return;
             mobileInventorySource = null;
             if (isOpen) resetMobileInput();
@@ -4265,6 +4451,8 @@
             if (isOpen && document.pointerLockElement === renderer.domElement) document.exitPointerLock();
             workbenchScreen.hidden = !isOpen;
             workbenchOpen = isOpen;
+            pressWorkbenchOpen = isOpen && press;
+            workbenchScreen.setAttribute('aria-label', pressWorkbenchOpen ? 'Press workbench' : 'Crafting table');
             document.body.classList.toggle('workbench-open', isOpen);
             if (isOpen) {
                 setPlayerInventoryOpen(false);
@@ -4581,7 +4769,10 @@
                 }
                 const normal = hit.face?.normal?.clone().transformDirection(mesh.matrixWorld);
                 if (!normal) continue;
-                normal.set(Math.round(normal.x), Math.round(normal.y), Math.round(normal.z));
+                const max = Math.max(Math.abs(normal.x), Math.abs(normal.y), Math.abs(normal.z));
+                normal.set(Math.abs(normal.x) === max ? Math.sign(normal.x) : 0,
+                    Math.abs(normal.y) === max && Math.abs(normal.x) !== max ? Math.sign(normal.y) : 0,
+                    Math.abs(normal.z) === max && Math.abs(normal.x) !== max && Math.abs(normal.y) !== max ? Math.sign(normal.z) : 0);
                 return {x, y, z, type, normal, aimPoint: hit.point.clone()};
             }
             return null;
@@ -4640,8 +4831,22 @@
             }
 
             if (button !== 2) return;
+            if (target.type === 'turn_crank') {
+                if (!socket.connected) {
+                    showMechanicalError('Connect before turning the crank.');
+                    return;
+                }
+                socket.timeout(5000).emit('turnCrank', {x: target.x, y: target.y, z: target.z}, (error, result) => {
+                    if (error || !result?.ok) showMechanicalError(error ? 'Crank request timed out; check the crank before retrying.' : result?.error || 'Could not turn the crank.');
+                });
+                return;
+            }
             if (target.type === 'crafting_table') {
                 setWorkbenchOpen(true);
+                return;
+            }
+            if (target.type === 'press_table') {
+                setWorkbenchOpen(true, true);
                 return;
             }
             if (target.type === 'furnace') {
@@ -4670,8 +4875,11 @@
 
             const selectedIndex = selectedHotbarIndex;
             const consume = !creativeActive;
+            const axis = target.normal.x ? 'x' : target.normal.y ? 'y' : 'z';
+            const orientation = mechanicalTypes.has(selected.type)
+                ? {axis, ...(selected.type === 'turn_crank' ? {facing: target.normal[axis]} : {})} : {};
             submitBlockEdit({x, y, z, removed: removedBlocks.has(key) || replaceGrass || selected.type === 'short_grass',
-                placedType: selected.type}, () => {
+                placedType: selected.type, ...orientation}, () => {
                 startHeldItemSwing('place');
                 if (consume) {
                     selected.count--;
@@ -4761,6 +4969,7 @@
         const villageEntityGeometry = new THREE.BoxGeometry(1, 1, 1);
         function createVillageEntity(kind) {
             const root = new THREE.Group();
+            const limbs = [];
             function part(material, x, y, z, width, height, depth) {
                 const mesh = new THREE.Mesh(villageEntityGeometry, villageEntityMaterials[material]);
                 mesh.position.set(x, y, z);
@@ -4769,10 +4978,21 @@
                 root.add(mesh);
                 return mesh;
             }
-            let collar = null;
+            function leg(material, x, z, width, height, depth, phase) {
+                const pivot = new THREE.Group();
+                pivot.position.set(x, height, z);
+                const mesh = new THREE.Mesh(villageEntityGeometry, villageEntityMaterials[material]);
+                mesh.position.y = -height / 2;
+                mesh.scale.set(width, height, depth);
+                mesh.castShadow = true;
+                pivot.add(mesh);
+                root.add(pivot);
+                limbs.push({pivot, phase});
+            }
+            let collar = null, tail = null;
             if (kind === 'villager') {
-                part('legs', -0.15, 0.34, 0, 0.27, 0.68, 0.28);
-                part('legs', 0.15, 0.34, 0, 0.27, 0.68, 0.28);
+                leg('legs', -0.15, 0, 0.27, 0.68, 0.28, 1);
+                leg('legs', 0.15, 0, 0.27, 0.68, 0.28, -1);
                 part('clothes', 0, 0.92, 0, 0.62, 0.65, 0.34);
                 part('clothes', 0, 0.95, -0.2, 0.68, 0.22, 0.25);
                 part('skin', 0, 1.53, 0, 0.52, 0.55, 0.48);
@@ -4782,19 +5002,19 @@
             } else {
                 part('fur', 0, 0.48, 0, 0.48, 0.48, 0.8);
                 for (const x of [-0.16, 0.16]) for (const z of [-0.28, 0.28]) {
-                    part('fur', x, 0.15, z, 0.16, 0.3, 0.16);
+                    leg('fur', x, z, 0.16, 0.3, 0.16, x * z > 0 ? 1 : -1);
                 }
                 part('fur', 0, 0.68, -0.43, 0.44, 0.42, 0.4);
                 part('fur', 0, 0.59, -0.69, 0.25, 0.2, 0.16);
                 part('dark', 0, 0.64, -0.78, 0.12, 0.09, 0.04);
                 for (const x of [-0.12, 0.12]) part('dark', x, 0.74, -0.635, 0.06, 0.07, 0.02);
                 for (const x of [-0.22, 0.22]) part('dark', x, 0.79, -0.43, 0.12, 0.24, 0.2);
-                part('fur', 0, 0.62, 0.48, 0.14, 0.14, 0.35);
+                tail = part('fur', 0, 0.62, 0.48, 0.14, 0.14, 0.35);
                 collar = part('collar', 0, 0.5, -0.28, 0.54, 0.15, 0.18);
                 collar.visible = false;
             }
             scene.add(root);
-            return {root, collar, target: new THREE.Vector3()};
+            return {root, collar, tail, limbs, phase: 0, swing: 0, idleTime: 0, target: new THREE.Vector3()};
         }
         function clearVillageEntities() {
             for (const entity of villageEntityMeshes.values()) scene.remove(entity.root);
@@ -4828,6 +5048,14 @@
                 const dx = entity.target.x - entity.root.position.x;
                 const dz = entity.target.z - entity.root.position.z;
                 if (dx * dx + dz * dz > 0.001) entity.root.rotation.y = Math.atan2(-dx, -dz);
+                const moving = dx * dx + dz * dz > 0.0004;
+                entity.swing += ((moving ? 1 : 0) - entity.swing) * Math.min(1, dt * 10);
+                if (moving) entity.phase += dt * 9;
+                entity.idleTime += dt;
+                for (const limb of entity.limbs) {
+                    limb.pivot.rotation.x = Math.sin(entity.phase) * entity.swing * 0.55 * limb.phase;
+                }
+                if (entity.tail) entity.tail.rotation.y = Math.sin(entity.idleTime * 5) * 0.3;
                 entity.root.position.lerp(entity.target, Math.min(1, dt * 5));
             }
         }
@@ -4984,6 +5212,20 @@
         socket.on('blockEdit', edit => {
             applyWorldEdit(edit);
         });
+
+        function applyMechanicalTurn(turn, serverNow) {
+            const startedAt = performance.now() - Math.max(0, serverNow - turn.startAt);
+            for (const part of turn.parts) {
+                mechanicalStates.set(part.key, {angle: part.angle, multiplier: part.multiplier,
+                    startedAt, duration: turn.duration});
+            }
+        }
+        socket.on('mechanicalSnapshot', snapshot => {
+            mechanicalStates.clear();
+            for (const [key, angle] of snapshot.angles) mechanicalStates.set(key, {angle});
+            for (const turn of snapshot.active) applyMechanicalTurn(turn, snapshot.serverNow);
+        });
+        socket.on('mechanicalTurn', data => applyMechanicalTurn(data.turn, data.serverNow));
 
         socket.on('worldEdits', edits => {
             const dirtyColumns = new Map();
@@ -6041,6 +6283,12 @@
             requestAnimationFrame(animate);
             if (roomSwitching) return;
             const dt = Math.min(clock.getDelta(), 0.05);
+            const mechanicalNow = performance.now();
+            for (const rotor of mechanicalRotors) {
+                const state = mechanicalStates.get(rotor.userData.mechanicalKey);
+                const progress = state?.duration ? Math.min(1, Math.max(0, (mechanicalNow - state.startedAt) / state.duration)) : 0;
+                rotor.rotation.x = rotor.userData.mechanicalSign * (state ? state.angle + (state.multiplier || 0) * Math.PI * 2 * progress : 0);
+            }
             if (needsPlayerCollisionRecovery) {
                 needsPlayerCollisionRecovery = false;
                 if (!recoverEmbeddedPlayer(camera.position)) {
@@ -6398,9 +6646,10 @@
                 roomMessage.textContent = error.message;
             }
         });
-        async function roomManagement(action) {
+        async function roomManagement(action, successMessage = '') {
+            const message = document.getElementById('room-management-message');
             if (!accountReady || !socket.connected) {
-                roomMessage.textContent = 'Connect to the room before managing players.';
+                message.textContent = 'Connect to the room before managing players.';
                 return;
             }
             try {
@@ -6411,7 +6660,7 @@
                 });
                 const result = await response.json();
                 if (!response.ok) throw new Error(result.error || 'Could not manage room players.');
-                if (action) return roomManagement(null);
+                if (action) return roomManagement(null, 'Room permissions updated.');
                 const list = document.getElementById('room-management-list');
                 list.replaceChildren();
                 for (const player of result.players) {
@@ -6419,10 +6668,10 @@
                     row.textContent = `${player.username}: ${player.role}${player.creative ? ' / CREATIVE' : ''}`;
                     list.appendChild(row);
                 }
-                roomMessage.textContent = '';
+                message.textContent = successMessage;
             } catch (error) {
                 console.error('Room management failed:', error);
-                roomMessage.textContent = error.message;
+                message.textContent = error.message;
             }
         }
         document.getElementById('room-management-form').addEventListener('submit', event => {
@@ -6433,6 +6682,11 @@
         for (const [id, creative] of [['room-creative-on', true], ['room-creative-off', false]]) {
             document.getElementById(id).addEventListener('click', () => roomManagement({
                 action: 'mode', username: document.getElementById('room-management-player').value, creative
+            }));
+        }
+        for (const [id, creative] of [['room-self-creative-on', true], ['room-self-creative-off', false]]) {
+            document.getElementById(id).addEventListener('click', () => roomManagement({
+                action: 'mode', self: true, creative
             }));
         }
         document.getElementById('room-management-refresh').addEventListener('click', () => roomManagement(null));

@@ -314,6 +314,11 @@
                         <button type="submit">SAVE SETTINGS</button>
                     </form>
                     <form id="room-management-form">
+                        <div class="room-self-mode">
+                            <span>MY MODE</span>
+                            <button type="button" id="room-self-creative-on">CREATIVE ON</button>
+                            <button type="button" id="room-self-creative-off">CREATIVE OFF</button>
+                        </div>
                         <label>PLAYER <input id="room-management-player" maxlength="36" placeholder="Username or friend code" required></label>
                         <label>ROLE <select id="room-management-role"><option value="member">MEMBER</option><option value="admin">ADMIN</option><option value="co-owner">CO-OWNER</option></select></label>
                         <button type="submit">SET ROLE</button>
@@ -322,6 +327,7 @@
                         <button type="button" id="room-management-refresh">REFRESH PLAYERS</button>
                     </form>
                     <div id="room-management-list"></div>
+                    <output id="room-management-message" role="status"></output>
                 </details>
             </div>
             <div class="settings-footer">

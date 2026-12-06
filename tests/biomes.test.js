@@ -33,7 +33,7 @@ test('ordinary and cave ore veins have different sizes and frequencies', () => {
     }
     assert.equal(context.undergroundBlockType(x, y, z), type);
   }
-  for (const type of ['iron_ore', 'coal_ore', 'gold_ore', 'diamond_ore']) assert.ok(counts.get(type) > 10, type);
+  for (const type of ['iron_ore', 'coal_ore', 'gold_ore', 'diamond_ore', 'zinc_ore']) assert.ok(counts.get(type) > 10, type);
   let ordinaryVeins = 0, caveVeins = 0;
   for (let vx = -16; vx < 16; vx++) for (let vy = -6; vy <= -3; vy++) for (let vz = -8; vz < 8; vz++) {
     const blocks = [];
@@ -831,6 +831,7 @@ test('natural trees are rendered and tracked in both near and distant chunks', (
     roomId: 'test', roomSeeds: {test: 1}, gameSettings: {highRenderRadius: 8, lowRenderRadius: 128},
     chunkSize: 32, worldBottomY: -32, waterSpreadRadius: 0,
     removedBlocks: new Set(), placedBlocks: new Map(), placedColumns: new Map(),
+    mechanicalTypes: new Set(),
     PixameCaves: caves, PixameRuins: ruins, PixameVillages: villages, villageGenerator: {forChunk: () => ({blocks: []})},
     caveBlockTypes: ['moss_block', 'packed_ice', 'glow_mushroom', 'mushroom_stem'],
     extraOreTypes: ['coal_ore', 'gold_ore', 'diamond_ore'],
@@ -859,7 +860,7 @@ test('natural trees are rendered and tracked in both near and distant chunks', (
     blockGeo: {}, grassGeo: {}, grassMaterials: {}, grassOverlayGeo: {}, grassOverlayMaterial: {},
     dirtGeo: {}, stoneGeo: {}, ironOreGeo: {}, bedrockGeo: {}, sandGeo: {}, snowGeo: {},
     woodGeo: {}, leavesGeo: {}, leavesMaterial: {}, blockMat: {}, planksGeo: {},
-    craftingTableGeo: {}, furnaceGeo: {},
+    craftingTableGeo: {}, furnaceGeo: {}, pressGeo: {},
     treeGeometries: { spruce: { log: {}, leaves: {} } },
     caveGeometries: {}, relicGeometries: {relic_stone: {}, prism_tile: {}},
     shortGrassGeometry: {}, shortGrassMaterial: {}

@@ -54,6 +54,118 @@ test('furnace smelts gold without mixing incompatible outputs', () => {
   assert.equal(furnace.output.type, 'gold_ingot');
 });
 
+test('furnace smelts zinc ore into zinc ingots', () => {
+  const source = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+  const start = source.indexOf('const smeltDuration =');
+  const end = source.indexOf('function getFurnaceKey(', start);
+  const context = vm.createContext({});
+  vm.runInContext(source.slice(start, end), context);
+  const furnace = {input: {type: 'zinc_ore', count: 1}, fuel: {type: 'coal', count: 1}, output: null, endAt: null};
+  context.advanceFurnace(furnace, 1000);
+  context.advanceFurnace(furnace, 11000);
+  assert.equal(furnace.output.type, 'zinc_ingot');
+  assert.equal(furnace.output.count, 1);
+});
+
+test('new metal items and press workbench survive a server restart', {timeout: 30000}, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-metal-test-'));
+  const port = await unusedPort();
+  let server = await startServer(directory, port);
+  t.after(async () => {
+    await stopServer(server);
+    fs.rmSync(directory, {recursive: true, force: true});
+  });
+  const base = `http://127.0.0.1:${port}`;
+  const guestResponse = await fetch(base + '/api/auth/guest', {method: 'POST', headers: {'X-Pixame-Room': 'lobby1'}});
+  const cookie = guestResponse.headers.get('set-cookie').split(';')[0];
+  const guest = await guestResponse.json();
+  const types = ['zinc_ore', 'zinc_ingot', 'iron_nugget', 'zinc_nugget', 'galvanized_iron_ingot', 'press_table'];
+  const profile = {hotbarItems: [...types.map(type => ({type, count: 1})), ...Array(3).fill(null)],
+    backpackItems: Array(27).fill(null), selectedHotbarIndex: 0, position: {x: 1, y: 10, z: 2}};
+  const save = await fetch(base + '/api/player-profile', {
+    method: 'POST', headers: {'Content-Type': 'application/json', 'X-Pixame-Room': 'lobby1',
+      Authorization: `Bearer ${guest.token}`, 'X-Profile-Revision': '0'}, body: JSON.stringify(profile)
+  });
+  assert.equal(save.status, 200);
+  let socket = io(base, {autoConnect: false, transports: ['websocket'], query: {room: 'lobby1'}, auth: {token: guest.token}});
+  const ready = once(socket, 'worldEdits');
+  socket.connect();
+  await ready;
+  const edit = {x: 0, y: 2, z: 1, removed: false, placedType: 'press_table'};
+  assert.deepEqual(await socket.timeout(3000).emitWithAck('blockEdit', edit), {ok: true});
+  socket.disconnect();
+  await stopServer(server);
+  server = await startServer(directory, port);
+  const restored = await (await fetch(base + '/api/auth/guest', {
+    method: 'POST', headers: {Cookie: cookie, 'X-Pixame-Room': 'lobby1'}
+  })).json();
+  assert.deepEqual(restored.profile.hotbarItems, profile.hotbarItems);
+  socket = io(base, {autoConnect: false, transports: ['websocket'], query: {room: 'lobby1'}, auth: {token: restored.token}});
+  t.after(() => socket.disconnect());
+  const world = once(socket, 'worldEdits');
+  socket.connect();
+  assert.ok((await world)[0].some(saved => saved.placedType === 'press_table' && saved.x === 0 && saved.y === 2 && saved.z === 1));
+});
+
+test('mechanical turns synchronize within a room and orientations survive restart', {timeout: 30000}, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-mechanical-test-'));
+  const port = await unusedPort();
+  let server = await startServer(directory, port);
+  const sockets = [];
+  t.after(async () => {
+    for (const socket of sockets) socket.disconnect();
+    await stopServer(server);
+    fs.rmSync(directory, {recursive: true, force: true});
+  });
+  const base = `http://127.0.0.1:${port}`;
+  const guestResponse = await fetch(base + '/api/auth/guest', {method: 'POST', headers: {'X-Pixame-Room': 'lobby1'}});
+  const cookie = guestResponse.headers.get('set-cookie').split(';')[0];
+  const guest = await guestResponse.json();
+  async function connect(token, room) {
+    const socket = io(base, {autoConnect: false, transports: ['websocket'], query: {room}, auth: {token}});
+    sockets.push(socket);
+    const world = once(socket, 'worldEdits');
+    const snapshot = once(socket, 'mechanicalSnapshot');
+    socket.connect();
+    return {socket, world: (await world)[0], snapshot: (await snapshot)[0]};
+  }
+  const first = await connect(guest.token, 'lobby1');
+  const second = await connect(guest.token, 'lobby1');
+  const elsewhere = await connect(guest.token, 'lobby2');
+  let outsideEvents = 0;
+  elsewhere.socket.on('mechanicalTurn', () => outsideEvents++);
+  const crank = {x: 0, y: 2, z: 0, removed: false, placedType: 'turn_crank', axis: 'x', facing: -1};
+  const large = {x: 1, y: 2, z: 0, removed: false, placedType: 'large_gear', axis: 'x'};
+  const small = {x: 1, y: 3, z: 0, removed: false, placedType: 'small_gear', axis: 'x'};
+  for (const edit of [crank, large, small]) assert.equal((await first.socket.timeout(3000).emitWithAck('blockEdit', edit)).ok, true);
+  assert.match((await first.socket.timeout(3000).emitWithAck('blockEdit', {...crank, axis: 'bad'})).error, /Invalid/);
+  first.socket.emit('move', {x: 0.5, y: 3, z: 0.5});
+  const fromFirst = once(first.socket, 'mechanicalTurn');
+  const fromSecond = once(second.socket, 'mechanicalTurn');
+  assert.equal((await first.socket.timeout(3000).emitWithAck('turnCrank', crank)).ok, true);
+  const a = (await fromFirst)[0], b = (await fromSecond)[0];
+  assert.deepEqual(a, b);
+  assert.equal(a.turn.duration, 1875);
+  assert.equal(a.turn.parts.find(part => part.key === '1,3,0').multiplier, -2);
+  assert.equal(outsideEvents, 0);
+  assert.match((await first.socket.timeout(3000).emitWithAck('turnCrank', crank)).error, /still turning/);
+  assert.match((await first.socket.timeout(3000).emitWithAck('blockEdit',
+    {...large, placedType: null, axis: undefined})).error, /stops turning/);
+  const late = await connect(guest.token, 'lobby1');
+  assert.equal(late.snapshot.active.length, 1);
+  first.socket.emit('move', {x: 100, y: 3, z: 0});
+  assert.match((await first.socket.timeout(3000).emitWithAck('turnCrank', crank)).error, /closer/);
+  for (const socket of sockets) socket.disconnect();
+  await stopServer(server);
+  server = await startServer(directory, port);
+  const restored = await (await fetch(base + '/api/auth/guest', {
+    method: 'POST', headers: {Cookie: cookie, 'X-Pixame-Room': 'lobby1'}
+  })).json();
+  const after = await connect(restored.token, 'lobby1');
+  assert.deepEqual(after.world.find(edit => edit.placedType === 'turn_crank'), crank);
+  assert.equal(after.snapshot.active.length, 0);
+});
+
 test('room join asks for a password only when required and clears it when switching rooms', async () => {
   const source = fs.readFileSync(path.join(root, 'menu.js'), 'utf8');
   const clearStart = source.indexOf('function clearRoomPassword()');
@@ -90,6 +202,45 @@ test('room join asks for a password only when required and clears it when switch
   assert.deepEqual(requests[2], {id: 'lobby1'});
   assert.equal(context.roomPassword.value, '');
   assert.match(destinations[0], /room=lobby1/);
+});
+
+test('room management buttons switch the current player without a username and show errors in settings', async () => {
+  const source = fs.readFileSync(path.join(root, 'game.js'), 'utf8');
+  const start = source.indexOf('        async function roomManagement(');
+  const end = source.indexOf('        async function leaveRoomAndGo(', start);
+  assert.ok(start !== -1 && end !== -1);
+  const handlers = {}, elements = {}, requests = [];
+  for (const id of ['room-management-message', 'room-management-list', 'room-management-form',
+    'room-management-player', 'room-management-role', 'room-creative-on', 'room-creative-off',
+    'room-self-creative-on', 'room-self-creative-off', 'room-management-refresh']) {
+    elements[id] = {
+      value: '', textContent: '', children: [],
+      addEventListener(type, handler) { handlers[`${id}:${type}`] = handler; },
+      replaceChildren() { this.children = []; },
+      appendChild(child) { this.children.push(child); }
+    };
+  }
+  let fail = false;
+  const context = vm.createContext({
+    accountReady: true, accountSession: {token: 'token'}, roomId: '321', socket: {connected: true},
+    roomSettings: {addEventListener() {}},
+    document: {getElementById: id => elements[id], createElement: () => ({textContent: ''})},
+    fetch: async (url, init) => {
+      requests.push(init.body ? JSON.parse(init.body) : null);
+      return {ok: !fail, json: async () => fail ? {error: 'Permission denied.'} :
+        {players: [{username: 'Owner', role: 'owner', creative: true}]}};
+    },
+    console: {error() {}}
+  });
+  vm.runInContext(source.slice(start, end), context);
+  await handlers['room-self-creative-on:click']();
+  assert.equal(JSON.stringify(requests[0]), JSON.stringify({action: 'mode', self: true, creative: true}));
+  assert.match(elements['room-management-list'].children[0].textContent, /Owner: owner \/ CREATIVE/);
+  assert.match(elements['room-management-message'].textContent, /updated/);
+  fail = true;
+  await handlers['room-self-creative-off:click']();
+  assert.equal(JSON.stringify(requests[2]), JSON.stringify({action: 'mode', self: true, creative: false}));
+  assert.equal(elements['room-management-message'].textContent, 'Permission denied.');
 });
 
 test('tribe invitations notify players and update the special badge without duplicates', () => {
@@ -576,6 +727,7 @@ test('room and tribe roles, creative mode and protected chunks persist and enfor
   assert.equal((await manage(deputy, {action: 'role', username: 'RoleOwner', role: 'member'})).status, 403);
   assert.equal((await manage(deputy, {action: 'role', username: 'RoleMember', role: 'admin'})).status, 200);
   assert.equal((await manage(member, {action: 'mode', username: 'RoleMember', creative: true})).status, 403);
+  assert.equal((await manage(member, {action: 'mode', self: true, creative: true})).status, 403);
   assert.equal((await manage(deputy, {action: 'mode', username: 'RoleMember', creative: true})).status, 200);
   assert.equal((await (await request('/api/rooms/current?id=321', null, member)).json()).creative, true);
   assert.equal((await request('/api/admin/status', null, member)).status, 403);
@@ -601,12 +753,27 @@ test('room and tribe roles, creative mode and protected chunks persist and enfor
   const connect = async token => {
     const socket = io(base, {autoConnect: false, reconnection: false, transports: ['websocket'], query: {room: '321'}, auth: {token}, timeout: 3000});
     sockets.push(socket);
+    const initialPermissions = once(socket, 'roomPermissions');
     socket.connect();
     await once(socket, 'connect');
+    await initialPermissions;
     return socket;
   };
   let a = await connect(owner);
   let b = await connect(deputy);
+  const secondOwner = await connect(owner);
+  let ownerPermissions = once(a, 'roomPermissions');
+  const secondOwnerPermissions = once(secondOwner, 'roomPermissions');
+  assert.equal((await manage(owner, {action: 'mode', self: true, username: 'RoleMember', creative: true})).status, 200);
+  assert.deepEqual((await ownerPermissions)[0], {role: 'owner', creative: true});
+  assert.deepEqual((await secondOwnerPermissions)[0], {role: 'owner', creative: true});
+  assert.equal((await (await request('/api/rooms/current?id=321', null, owner)).json()).creative, true);
+  assert.equal((await manage(deputy, {action: 'mode', username: 'RoleOwner', creative: false})).status, 403);
+  assert.equal((await manage(owner, {action: 'mode', username: 'RoleOwner', creative: false})).status, 200);
+  assert.equal((await (await request('/api/rooms/current?id=321', null, owner)).json()).creative, false);
+  assert.equal((await manage(owner, {action: 'mode', username: 'RoleOwner', creative: true})).status, 200);
+  assert.equal((await manage(deputy, {action: 'mode', self: true, creative: true})).status, 200);
+  assert.equal((await (await request('/api/rooms/current?id=321', null, deputy)).json()).creative, true);
   const edit = (socket, x, z, placedType) => socket.timeout(3000).emitWithAck('blockEdit', {x, y: 3, z, removed: false, placedType});
   assert.deepEqual(await edit(a, -2, -2, 'furnace'), {ok: true});
   assert.deepEqual(await edit(a, -1, -1, 'protector'), {ok: true});
@@ -625,11 +792,15 @@ test('room and tribe roles, creative mode and protected chunks persist and enfor
   deputy = await sign('login', 'RoleDeputy');
   member = await sign('login', 'RoleMember');
   assert.equal((await (await request('/api/rooms/current?id=321', null, member)).json()).creative, true);
+  assert.equal((await (await request('/api/rooms/current?id=321', null, owner)).json()).creative, true);
   view = await (await tribe(owner, null)).json();
   assert.equal(view.tribe.announcement, 'Build safely');
   assert.equal(view.tribe.members.find(item => item.id === memberId).title, 'Builder');
   a = await connect(owner);
   b = await connect(deputy);
+  ownerPermissions = once(a, 'roomPermissions');
+  assert.equal((await manage(owner, {action: 'mode', self: true, creative: false})).status, 200);
+  assert.deepEqual((await ownerPermissions)[0], {role: 'owner', creative: false});
   assert.match((await edit(b, -3, -1, 'stone')).error, /protected/);
   assert.deepEqual(await edit(a, -1, -1, null), {ok: true});
   assert.deepEqual(await edit(b, -3, -1, 'stone'), {ok: true});

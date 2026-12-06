@@ -52,10 +52,8 @@ function create(seed, worldEdits, savedDogs, saveDogs) {
     for (const villager of village.villagers) {
       if (entities.has(`villager:${villager.id}`)) continue;
       if (standAt(Math.floor(villager.x), Math.floor(villager.z), villager.y, 2) !== villager.y) continue;
-      const house = village.houses[Number(villager.id.split(':').pop())];
       entities.set(`villager:${villager.id}`, {id: `villager:${villager.id}`, kind: 'villager',
-        x: villager.x, y: villager.y, z: villager.z, nodes,
-        start: {x: village.centerX + house.landingX, z: village.centerZ + house.landingZ}});
+        x: villager.x, y: villager.y, z: villager.z, nodes});
     }
     for (let i = 0; i < Math.min(2, village.roadCenters.length); i++) {
       const id = `dog:${village.id}:${i}`;
@@ -64,7 +62,7 @@ function create(seed, worldEdits, savedDogs, saveDogs) {
       if (standAt(home.x, home.z, home.y) !== home.y) continue;
       const saved = savedDogs[id];
       entities.set(id, {id, kind: 'dog', x: home.x + 0.5, y: home.y, z: home.z + 0.5,
-        owner: saved?.owner || null, home: {x: home.x + 0.5, y: home.y, z: home.z + 0.5}});
+        owner: saved?.owner || null, nodes, home: {x: home.x + 0.5, y: home.y, z: home.z + 0.5}});
     }
   }
 
@@ -81,6 +79,28 @@ function create(seed, worldEdits, savedDogs, saveDogs) {
         }
       }
     }
+  }
+
+  function wander(entity) {
+    if (!entity.nodes) return;
+    const salt = Array.from(entity.id).reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) >>> 0, 0);
+    if ((step + salt) % 4 !== 0) return;
+    const x = Math.floor(entity.x), z = Math.floor(entity.z);
+    let neighbors = [[1, 0], [0, 1], [-1, 0], [0, -1]]
+      .map(([dx, dz]) => entity.nodes.get(`${x + dx},${z + dz}`))
+      .filter(node => node && Math.abs(node.y - entity.y) <= 1 &&
+        (entity.kind !== 'dog' || Math.hypot(node.x + 0.5 - entity.home.x, node.z + 0.5 - entity.home.z) <= 10) &&
+        standAt(node.x, node.z, node.y, entity.kind === 'villager' ? 2 : 1) === node.y);
+    if (neighbors.length > 1) {
+      const forward = neighbors.filter(node => `${node.x},${node.z}` !== entity.previousCell);
+      if (forward.length) neighbors = forward;
+    }
+    if (!neighbors.length) return;
+    const next = neighbors[(Math.floor((step + salt) / 4) + salt) % neighbors.length];
+    entity.previousCell = `${x},${z}`;
+    entity.x = next.x + 0.5;
+    entity.y = next.y;
+    entity.z = next.z + 0.5;
   }
 
   function update(players) {
@@ -100,17 +120,7 @@ function create(seed, worldEdits, savedDogs, saveDogs) {
         continue;
       }
       if (entity.kind === 'villager') {
-        if (step % 4 !== 0) continue;
-        const x = Math.floor(entity.x), z = Math.floor(entity.z);
-        const neighbors = [[1, 0], [0, 1], [-1, 0], [0, -1]]
-          .map(([dx, dz]) => entity.nodes.get(`${x + dx},${z + dz}`))
-          .filter(node => node && Math.abs(node.y - entity.y) <= 1 &&
-            standAt(node.x, node.z, node.y, 2) === node.y);
-        const start = entity.nodes.get(`${entity.start.x},${entity.start.z}`);
-        const next = neighbors.length ? neighbors[(step + id.length) % neighbors.length] : start;
-        if (next && Math.abs(next.y - entity.y) <= 1 && standAt(next.x, next.z, next.y, 2) === next.y) {
-          entity.x = next.x + 0.5; entity.y = next.y; entity.z = next.z + 0.5;
-        }
+        wander(entity);
       } else if (owner) {
         const distance = Math.hypot(owner.x - entity.x, owner.z - entity.z);
         if (distance <= 2.5) continue;
@@ -137,6 +147,8 @@ function create(seed, worldEdits, savedDogs, saveDogs) {
             break;
           }
         }
+      } else {
+        wander(entity);
       }
     }
   }

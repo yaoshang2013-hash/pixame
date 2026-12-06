@@ -8,6 +8,7 @@ const { OAuth2Client } = require('google-auth-library');
 const equipment = require('./equipment.js');
 const { chunkSize } = require('./biomes.js');
 const villageEntities = require('./village-entities.js');
+const mechanics = require('./mechanics.js');
 
 const app = express();
 const server = http.createServer(app);
@@ -44,10 +45,10 @@ app.use(express.static(__dirname));
 const treeSpecies = ['spruce', 'jungle', 'acacia', 'cherry', 'birch', 'dark_oak'];
 const treeWoodTypes = new Set(['wood', ...treeSpecies.map(species => `${species}_wood`)]);
 const plankTypes = new Set(['planks', ...treeSpecies.map(species => `${species}_planks`)]);
-const blockTypes = new Set(['grass', 'short_grass', 'dirt', 'sand', 'snow', 'stone', 'iron_ore', 'coal_ore', 'gold_ore', 'diamond_ore', 'wood', 'leaves', 'planks', 'crafting_table', 'furnace',
+const blockTypes = new Set(['grass', 'short_grass', 'dirt', 'sand', 'snow', 'stone', 'iron_ore', 'coal_ore', 'gold_ore', 'diamond_ore', 'zinc_ore', 'wood', 'leaves', 'planks', 'crafting_table', 'furnace', 'press_table', ...mechanics.types,
   'moss_block', 'packed_ice', 'glow_mushroom', 'mushroom_stem', 'relic_stone', 'prism_tile', 'protector',
   ...treeSpecies.flatMap(species => [`${species}_wood`, `${species}_leaves`, `${species}_planks`])]);
-const itemTypes = new Set([...blockTypes, 'iron_ingot', 'gold_ingot', 'coal', 'diamond', 'wooden_pickaxe', 'stone_pickaxe', 'wooden_axe', 'stone_axe', 'wooden_sword', 'stone_sword', 'torch', ...Object.keys(equipment.definitions)]);
+const itemTypes = new Set([...blockTypes, 'iron_ingot', 'gold_ingot', 'zinc_ingot', 'iron_nugget', 'zinc_nugget', 'galvanized_iron_ingot', 'coal', 'diamond', 'wooden_pickaxe', 'stone_pickaxe', 'wooden_axe', 'stone_axe', 'wooden_sword', 'stone_sword', 'torch', ...Object.keys(equipment.definitions)]);
 const accountSavePath = path.join(saveDirectory, 'accounts.json');
 const playerSavePath = path.join(saveDirectory, 'players.json');
 const furnaceSavePath = path.join(saveDirectory, 'furnace-state.json');
@@ -405,6 +406,8 @@ function isValidWorldEdit(edit) {
   return edit && Number.isInteger(edit.x) && Number.isInteger(edit.y) && Number.isInteger(edit.z)
     && typeof edit.removed === 'boolean'
     && (edit.placedType === null || blockTypes.has(edit.placedType))
+    && (mechanics.types.has(edit.placedType) ? mechanics.axes.has(edit.axis) : edit.axis === undefined)
+    && (edit.placedType === 'turn_crank' ? edit.facing === 1 || edit.facing === -1 : edit.facing === undefined)
     && (edit.placedType === 'protector'
       ? typeof edit.protectorTribe === 'string' && /^[a-f0-9-]{36}$/i.test(edit.protectorTribe)
       : edit.protectorTribe === undefined);
@@ -573,6 +576,7 @@ function createRoom(id, seed = id === 'legacy' ? 1 : roomRegistry[id].seed) {
     tribes,
     claims,
     worldEdits,
+    mechanicalRuntime: mechanics.createRuntime(),
     villageEntities: villageEntities.create(seed, worldEdits, savedDogs,
       dogs => saveJson(dogsSavePath, dogs)),
     playerProfiles,
@@ -811,8 +815,9 @@ app.post('/api/rooms/management', requireAccount, (request, response) => {
   const rank = roomRank(entry, request.account.id);
   if (rank < 2) return response.status(403).json({error: 'Only the room owner or co-owner can manage roles and modes.'});
   const name = typeof request.body?.username === 'string' ? request.body.username.trim().toLowerCase() : '';
-  const target = Object.values(accounts).find(item => item.id === request.body?.id ||
-    name && (item.username.toLowerCase() === name || item.id.toLowerCase() === name));
+  const target = request.body?.action === 'mode' && request.body?.self === true ? request.account :
+    Object.values(accounts).find(item => item.id === request.body?.id ||
+      name && (item.username.toLowerCase() === name || item.id.toLowerCase() === name));
   if (!target) return response.status(404).json({error: 'Player not found.'});
   const targetRank = roomRank(entry, target.id);
   const updated = {...entry, staff: {...entry.staff}, creative: [...(entry.creative || [])]};
@@ -1087,7 +1092,7 @@ app.post('/api/tribe', requireAccount, (request, response) => {
 });
 
 const smeltDuration = 10000;
-const smeltResults = {iron_ore: 'iron_ingot', gold_ore: 'gold_ingot'};
+const smeltResults = {iron_ore: 'iron_ingot', gold_ore: 'gold_ingot', zinc_ore: 'zinc_ingot'};
 
 function advanceFurnace(furnace, now) {
   let time = furnace.endAt || now;
@@ -1316,6 +1321,7 @@ io.on('connection', socket => {
     socket.emit('combatHealth', {health: room.combat.get(account.id).health});
     socket.emit('state', players);
     socket.emit('worldEdits', Array.from(worldEdits.values()));
+    socket.emit('mechanicalSnapshot', room.mechanicalRuntime.snapshot(Date.now()));
     socket.emit('roomPermissions', {
       role: ['member', 'admin', 'co-owner', 'owner'][roomRank(roomRegistry[room.id], account.id)],
       creative: roomCreative(room.id, account)
@@ -1782,6 +1788,23 @@ io.on('connection', socket => {
     reply({room: invite.room});
   });
 
+  socket.on('turnCrank', (position, acknowledge) => {
+    const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
+    if (!room || !position || !['x', 'y', 'z'].every(axis => Number.isInteger(position[axis]))) {
+      return reply({error: 'Invalid crank position.'});
+    }
+    const player = players[socket.id];
+    if (!player || Math.hypot(player.x - position.x - 0.5, player.y - position.y - 0.5,
+      player.z - position.z - 0.5) > 6) return reply({error: 'Move closer to the crank.'});
+    if (!canEditClaim(room, account.id, position.x, position.z)) {
+      return reply({error: 'This chunk is protected by a tribe.'});
+    }
+    const result = room.mechanicalRuntime.begin(worldEdits, mechanics.key(position.x, position.y, position.z), Date.now());
+    if (result.error) return reply(result);
+    io.to(room.id).emit('mechanicalTurn', result);
+    reply({ok: true});
+  });
+
   socket.on('blockEdit', (edit, acknowledge) => {
     const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
     if (!room) {
@@ -1789,7 +1812,9 @@ io.on('connection', socket => {
     }
     if (!edit || !Number.isInteger(edit.x) || !Number.isInteger(edit.y) || !Number.isInteger(edit.z) ||
         edit.y === -32 || typeof edit.removed !== 'boolean' ||
-        (edit.placedType !== null && !blockTypes.has(edit.placedType))) {
+        (edit.placedType !== null && !blockTypes.has(edit.placedType)) ||
+        (mechanics.types.has(edit.placedType) ? !mechanics.axes.has(edit.axis) : edit.axis !== undefined) ||
+        (edit.placedType === 'turn_crank' ? edit.facing !== 1 && edit.facing !== -1 : edit.facing !== undefined)) {
       return reply({error: 'Invalid world edit.'});
     }
     const key = `${edit.x},${edit.y},${edit.z}`;
@@ -1799,8 +1824,13 @@ io.on('connection', socket => {
     }
     const previousEdit = worldEdits.get(key);
     if (edit.expected && (edit.expected.removed !== (previousEdit?.removed || false) ||
-        edit.expected.placedType !== (previousEdit?.placedType || null))) {
+        edit.expected.placedType !== (previousEdit?.placedType || null) ||
+        edit.expected.axis !== previousEdit?.axis || edit.expected.facing !== previousEdit?.facing)) {
       return reply({error: 'This block changed. Try again.'});
+    }
+    if ((mechanics.types.has(previousEdit?.placedType) || mechanics.types.has(edit.placedType)) &&
+        room.mechanicalRuntime.locked(edit.x, edit.y, edit.z, Date.now())) {
+      return reply({error: 'Wait until the nearby machinery stops turning.'});
     }
     const claimKey = `${Math.floor(edit.x / chunkSize)},${Math.floor(edit.z / chunkSize)}`;
     let protectorTribe;
@@ -1826,6 +1856,8 @@ io.on('connection', socket => {
       z: edit.z,
       removed: edit.removed,
       placedType: edit.placedType,
+      ...(mechanics.types.has(edit.placedType) ? {axis: edit.axis} : {}),
+      ...(edit.placedType === 'turn_crank' ? {facing: edit.facing} : {}),
       ...(protectorTribe ? {protectorTribe} : {})
     };
     worldEdits.set(key, worldEdit);
@@ -1840,6 +1872,7 @@ io.on('connection', socket => {
       return;
     }
     if (previousEdit?.placedType === 'furnace' && edit.placedType !== 'furnace') delete furnaces[key];
+    if (mechanics.types.has(previousEdit?.placedType)) room.mechanicalRuntime.remove(key);
     if (previousEdit?.placedType === 'protector') room.claims.delete(claimKey);
     if (protectorTribe) room.claims.set(claimKey, worldEdit);
     socket.broadcast.to(room.id).emit('blockEdit', worldEdit);

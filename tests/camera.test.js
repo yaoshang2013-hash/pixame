@@ -15,6 +15,29 @@ const end = source.indexOf("        window.addEventListener('keydown'", start);
 assert.ok(aimStart !== -1 && aimEnd !== -1 && localAimStart !== -1 &&
   localAimEnd !== -1 && start !== -1 && end !== -1);
 
+test('village characters animate their legs while moving and dogs wag their tails', () => {
+  const createStart = source.indexOf('        const villageEntityMaterials =');
+  const createEnd = source.indexOf('        function clearVillageEntities()', createStart);
+  const updateStart = source.indexOf('        function updateVillageEntities(dt)');
+  const updateEnd = source.indexOf('        function interactVillageEntity()', updateStart);
+  assert.ok(createStart !== -1 && createEnd !== -1 && updateStart !== -1 && updateEnd !== -1);
+  const context = vm.createContext({THREE, scene: new THREE.Scene(), villageEntityMeshes: new Map()});
+  vm.runInContext(source.slice(createStart, createEnd) + source.slice(updateStart, updateEnd), context);
+  for (const kind of ['villager', 'dog']) {
+    const entity = context.createVillageEntity(kind);
+    context.villageEntityMeshes.set(kind, entity);
+    entity.target.set(3, 0, 0);
+    context.updateVillageEntities(0.1);
+    assert.ok(entity.limbs.some(limb => Math.abs(limb.pivot.rotation.x) > 0.1));
+    assert.ok(entity.limbs[0].pivot.rotation.x * entity.limbs[1].pivot.rotation.x < 0);
+    if (kind === 'dog') assert.ok(Math.abs(entity.tail.rotation.y) > 0.01);
+    entity.target.copy(entity.root.position);
+    for (let i = 0; i < 10; i++) context.updateVillageEntities(0.1);
+    assert.ok(entity.limbs.every(limb => Math.abs(limb.pivot.rotation.x) < 0.001));
+    context.villageEntityMeshes.clear();
+  }
+});
+
 test('new key defaults do not replace older saved custom bindings', () => {
   const start = source.indexOf("        const perspectiveModes =");
   const end = source.indexOf('        const gameSettings = loadGameSettings();', start);
@@ -388,7 +411,7 @@ test('placing a block triggers first-person placement motion only on success', (
   const actions = [], emitted = [];
   const selected = {type: 'stone', count: 2};
   const context = vm.createContext({
-    THREE, hotbarItems: [selected], selectedHotbarIndex: 0, placeableBlockTypes: new Set(['stone']),
+    THREE, hotbarItems: [selected], selectedHotbarIndex: 0, placeableBlockTypes: new Set(['stone']), mechanicalTypes: new Set(),
     placedBlocks: new Map(), placedColumns: new Map(), removedBlocks: new Set(),
     blockKey: (x, y, z) => `${x},${y},${z}`, terrainColumnKey: (x, z) => `${x},${z}`,
     findAimedBlock: () => null, isSolidBlockAt: () => false,
@@ -421,7 +444,7 @@ test('block placement waits for confirmation and does not consume items on rejec
   const selected = {type: 'stone', count: 2};
   const applied = [];
   const context = vm.createContext({
-    THREE, hotbarItems: [selected], selectedHotbarIndex: 0, placeableBlockTypes: new Set(['stone']),
+    THREE, hotbarItems: [selected], selectedHotbarIndex: 0, placeableBlockTypes: new Set(['stone']), mechanicalTypes: new Set(),
     placedBlocks: new Map(), removedBlocks: new Set(), creativeActive: false,
     blockEditPending: false, blockEditUncertain: false, furnacePending: false, furnaceSaveUncertain: false,
     blockKey: (x, y, z) => `${x},${y},${z}`, isSolidBlockAt: () => false,
@@ -445,6 +468,34 @@ test('block placement waits for confirmation and does not consume items on rejec
   assert.equal(selected.count, 2);
   assert.equal(context.blockEditUncertain, true);
   assert.match(context.roomMessage.textContent, /Reload/);
+});
+
+test('mechanical placement follows the clicked face and crank interactions do not place a block', () => {
+  const start = source.indexOf('        function minedItemType(');
+  const end = source.indexOf("        renderer.domElement.addEventListener('contextmenu'", start);
+  const events = [];
+  const selected = {type: 'turn_crank', count: 2};
+  const context = vm.createContext({
+    THREE, hotbarItems: [selected], selectedHotbarIndex: 0,
+    placeableBlockTypes: new Set(['turn_crank']), mechanicalTypes: new Set(['turn_crank']),
+    placedBlocks: new Map(), removedBlocks: new Set(), creativeActive: false,
+    blockEditPending: false, blockEditUncertain: false, furnacePending: false, furnaceSaveUncertain: false,
+    blockKey: (x, y, z) => `${x},${y},${z}`, isSolidBlockAt: () => false,
+    createPlayerBox: () => new THREE.Box3(), camera: {position: new THREE.Vector3()},
+    boxesOverlapStrict: () => false, startHeldItemSwing() {}, updateHotbar() {}, applyWorldEdit() {},
+    currentWorldEdit: () => ({removed: false, placedType: null}), roomMessage: {}, window: {alert() {}},
+    socket: {connected: true, timeout: () => ({emit: (event, data, callback) => {
+      events.push({event, data}); callback(null, event === 'blockEdit' ? {ok: true, edit: data} : {ok: true});
+    }})}
+  });
+  vm.runInContext(source.slice(start, end), context);
+  context.performBlockAction(2, {type: 'stone', x: 0, y: 1, z: 0, normal: {x: 0, y: 0, z: -1}});
+  assert.equal(events[0].data.axis, 'z');
+  assert.equal(events[0].data.facing, -1);
+  context.performBlockAction(2, {type: 'turn_crank', x: 0, y: 1, z: -1});
+  assert.equal(events[1].event, 'turnCrank');
+  assert.equal(events.length, 2);
+  assert.equal(selected.count, 1);
 });
 
 test('sprint braking travels half a block with smooth, frame-independent deceleration', () => {

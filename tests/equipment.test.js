@@ -118,6 +118,51 @@ test('all armor recipes match the workbench and equipment validates its slot', (
   assert.ok(Math.abs(equipment.damage('stone_sword', diamond) - 1) < 1e-8);
 });
 
+test('metal recipes require the correct workbench and mixed wood is accepted', () => {
+  const species = ['spruce', 'jungle', 'acacia', 'cherry', 'birch', 'dark_oak'];
+  const plankTypes = ['planks', ...species.map(name => `${name}_planks`)];
+  const itemDefinitions = Object.fromEntries(plankTypes.map(type => [type, {label: type}]));
+  const context = vm.createContext({
+    treeSpecies: species, plankTypes, itemDefinitions, PixameEquipment: equipment,
+    treeBlockType: (name, part) => `${name}_${part}`
+  });
+  const recipesStart = source.indexOf('        const craftingGrid =');
+  const recipesEnd = source.indexOf('        let activePalettePage', recipesStart);
+  const manualStart = source.indexOf('        function normalizedGrid(');
+  const manualEnd = source.indexOf('        function collectManualCraft(', manualStart);
+  vm.runInContext(source.slice(recipesStart, recipesEnd) + source.slice(manualStart, manualEnd) +
+    '\nthis.grid = craftingGrid; this.recipes = craftingRecipes;', context);
+  const grid = context.grid;
+  const setGrid = values => { grid.fill(null); values.forEach((value, i) => { grid[i] = value; }); };
+  setGrid(['spruce_planks', 'iron_ingot', 'planks', 'birch_planks', 'zinc_ingot',
+    'jungle_planks', 'stone', 'stone', 'stone']);
+  assert.equal(context.getManualRecipe().output.type, 'press_table');
+  setGrid(['iron_nugget', 'zinc_nugget', null, 'zinc_nugget', 'iron_nugget']);
+  assert.equal(context.getManualRecipe(), null);
+  assert.equal(context.getManualRecipe(true).output.type, 'galvanized_iron_ingot');
+  assert.equal(context.getManualRecipe(true).output.count, 2);
+  setGrid(['zinc_nugget', 'iron_nugget', null, 'iron_nugget', 'zinc_nugget']);
+  assert.equal(context.getManualRecipe(true), null);
+  for (const metal of ['iron', 'zinc']) {
+    setGrid([`${metal}_ingot`]);
+    assert.equal(context.getManualRecipe().output.count, 9);
+    setGrid(Array(9).fill(`${metal}_nugget`));
+    assert.equal(context.getManualRecipe().output.type, `${metal}_ingot`);
+  }
+  setGrid(['galvanized_iron_ingot', null, null, 'galvanized_iron_ingot']);
+  assert.equal(context.getManualRecipe().output.type, 'shaft');
+  assert.equal(context.getManualRecipe().output.count, 4);
+  setGrid(['galvanized_iron_ingot', 'galvanized_iron_ingot']);
+  assert.equal(context.getManualRecipe(), null);
+  setGrid(['shaft', 'planks', null, null, 'spruce_planks']);
+  assert.equal(context.getManualRecipe().output.type, 'turn_crank');
+  setGrid([null, 'planks', null, 'spruce_planks', 'shaft', 'planks', null, 'birch_planks']);
+  assert.equal(context.getManualRecipe().output.type, 'small_gear');
+  grid[4] = 'small_gear';
+  assert.equal(context.getManualRecipe().output.type, 'large_gear');
+  assert.ok(!context.recipes.some(recipe => recipe.output.type === 'galvanized_iron_ingot'));
+});
+
 test('different tree species craft their own planks and mixed planks work in recipes', () => {
   const species = ['spruce', 'jungle', 'acacia', 'cherry', 'birch', 'dark_oak'];
   const plankTypes = ['planks', ...species.map(name => `${name}_planks`)];
@@ -256,7 +301,7 @@ test('workbench result is an empty slot or an icon with an accessible label', ()
   };
   let recipe = null;
   const context = vm.createContext({
-    workbenchOpen: true, renderInventorySlots() {}, backpackItems: [], workbenchBackpackSlots: {},
+    workbenchOpen: true, pressWorkbenchOpen: false, renderInventorySlots() {}, backpackItems: [], workbenchBackpackSlots: {},
     hotbarItems: [], workbenchHotbarSlots: {}, craftingGrid: Array(9).fill(null),
     workbenchCraftGrid: {replaceChildren() {}, appendChild() {}}, workbenchOutput: output,
     document: {createElement: () => ({addEventListener() {}})},
