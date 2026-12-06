@@ -797,6 +797,12 @@ body.palette-open #mobile-controls, body.palette-open #admin-open, body.palette-
 .personal-crafting { display: grid; grid-template-columns: max-content 20px minmax(0, 1fr); align-items: center; gap: 4px; min-width: 0; }
 .personal-crafting .craft-section-title { overflow-wrap: anywhere; }
 .title-screen-layout { width: min(470px, 100%); grid-template-columns: minmax(0, 1fr); }
+#auth-screen .title-screen-layout { width: min(728px, 100%); justify-items: center; gap: 12px; }
+#auth-screen .auth-card { max-width: 470px; }
+#menu-ad { width: 728px; color: white; text-align: center; font: 10px monospace; }
+#menu-ad[hidden] { display: none; }
+#menu-ad > span { display: block; margin-bottom: 4px; }
+#menu-ad-frame { display: block; border: 0; }
 .inventory-window-header, .palette-header { justify-content: flex-end; }
 .inventory-feature #player-craft-output, .inventory-feature #workbench-output {
     position: relative;

@@ -20,6 +20,9 @@ const roomPassword = document.getElementById('menu-room-password');
 const roomPasswordRow = document.getElementById('room-password-row');
 const joinRoomForm = document.getElementById('join-room-form');
 const createRoomForm = document.getElementById('create-room-form');
+const menuAd = document.getElementById('menu-ad');
+const menuAdFrame = document.getElementById('menu-ad-frame');
+const adViewport = window.matchMedia('(min-width: 776px) and (min-height: 600px)');
 let session = null;
 let signingUp = false;
 let busy = false;
@@ -69,10 +72,20 @@ if (requestedRoom) roomInput.value = requestedRoom;
 menu.hidden = false;
 options.hidden = true;
 
+function updateMenuAd() {
+    const home = menu.querySelector('[data-menu-section="home"]');
+    const visible = adViewport.matches && !menu.hidden && !home.hidden;
+    menuAd.hidden = !visible;
+    if (visible && !menuAdFrame.hasAttribute('src')) menuAdFrame.src = '/menu-ad.html';
+}
+adViewport.addEventListener('change', updateMenuAd);
+updateMenuAd();
+
 function showMenuSection(name) {
     menu.querySelectorAll('[data-menu-section]').forEach(section => {
         section.hidden = section.dataset.menuSection !== name;
     });
+    updateMenuAd();
     if (name !== 'play') clearRoomPassword();
     message.textContent = '';
 }
@@ -238,6 +251,7 @@ document.getElementById('rename-form').addEventListener('submit', async event =>
 login.addEventListener('click', () => {
     menu.hidden = true;
     options.hidden = false;
+    updateMenuAd();
     social.closeChat();
     document.getElementById('social-panel').hidden = true;
     message.textContent = '';

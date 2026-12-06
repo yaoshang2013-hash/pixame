@@ -93,6 +93,15 @@ invalid structure, the server refuses to load it rather than replacing it with
 empty data. A room with invalid state is likewise unavailable. Keep the affected
 files and their backups intact and inspect the server error before recovery.
 
+### Main-menu advertisement
+
+The home menu can load a 728×90 Adsterra banner on viewports at least 776×600.
+The third-party script runs in a sandboxed iframe and is not loaded during play.
+Small screens do not load the banner. Before enabling this for real players,
+review the provider's age-appropriate content settings, privacy requirements and
+any required consent. Ad blockers or the iframe sandbox may prevent ads from
+appearing; verify the provider's actual delivery without clicking your own ads.
+
 ## Controls and pages
 
 The room options are separate main-menu pages. Settings, inventory, crafting,

@@ -314,6 +314,44 @@ async function stopServer(child) {
   await exited;
 }
 
+test('menu ads load only on a large home screen and hide on other screens', () => {
+  const source = fs.readFileSync(path.join(root, 'menu.js'), 'utf8');
+  const start = source.indexOf('function updateMenuAd()');
+  const end = source.indexOf('function showMenuSection(', start);
+  assert.ok(start !== -1 && end !== -1);
+  const home = {hidden: false};
+  const menu = {hidden: false, querySelector: () => home};
+  const menuAd = {hidden: true};
+  let src;
+  const menuAdFrame = {
+    hasAttribute: () => src !== undefined,
+    set src(value) { src = value; }
+  };
+  let onResize;
+  const adViewport = {matches: false, addEventListener: (event, callback) => { onResize = callback; }};
+  const context = vm.createContext({home, menu, menuAd, menuAdFrame, adViewport});
+  vm.runInContext(source.slice(start, end), context);
+  assert.equal(src, undefined);
+  assert.equal(menuAd.hidden, true);
+  adViewport.matches = true;
+  onResize();
+  assert.equal(src, '/menu-ad.html');
+  assert.equal(menuAd.hidden, false);
+  home.hidden = true;
+  context.updateMenuAd();
+  assert.equal(menuAd.hidden, true);
+  home.hidden = false;
+  menu.hidden = true;
+  context.updateMenuAd();
+  assert.equal(menuAd.hidden, true);
+  menu.hidden = false;
+  context.updateMenuAd();
+  assert.equal(menuAd.hidden, false);
+  adViewport.matches = false;
+  onResize();
+  assert.equal(menuAd.hidden, true);
+});
+
 test('corrupt legacy saves prevent startup without changing the files', {timeout: 30000}, async t => {
   const cases = [
     ['accounts.json', '{"broken"'],
