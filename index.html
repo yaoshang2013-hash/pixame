@@ -4,15 +4,24 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>pixame</title>
+    <link rel="icon" type="image/svg+xml" href="/assets/images/pixame-icon.svg">
     <link rel="stylesheet" href="/style.css">
+    <link rel="stylesheet" href="/hub.css">
     <script src="/node_modules/three/build/three.min.js"></script>
     <script src="/equipment.js"></script>
+    <script src="/mods/mechanics/content.js"></script>
+    <script src="/mods/mechanics/recipes.js"></script>
+    <script src="/mods/mechanics/visuals.js"></script>
+    <script src="/node_modules/fflate/umd/index.js"></script>
+    <script src="/player-skins.js"></script>
+    <script src="/skin-package.js"></script>
     <script src="/player-avatar.js"></script>
     <script src="/pixel-shadows.js"></script>
     <script src="/sun-raytrace.js"></script>
     <script src="/godrays.js"></script>
     <script src="/atmosphere.js"></script>
     <script src="/lighting.js"></script>
+    <script src="/texture-packs.js"></script>
     <script src="/socket.io/socket.io.js"></script>
     <script src="/social.js"></script>
 </head>
@@ -22,41 +31,190 @@
         <div class="title-screen-layout">
             <div class="auth-card">
                 <div id="main-menu" hidden>
+                    <aside class="hub-sidebar">
+                        <div class="hub-logo">PIX<span>A</span>ME<span>.</span><small>YOUR WORLD, TOGETHER</small></div>
+                        <div class="hub-account">
+                            <div class="hub-avatar" aria-hidden="true"></div>
+                            <div><strong>YOUR ADVENTURER</strong><p id="menu-player">Connecting...</p></div>
+                        </div>
+                        <div class="hub-side-panel hub-friend-panel">
+                            <strong>FRIENDS ✦</strong>
+                            <p>Friends, invitations and messages.</p>
+                            <button type="button" id="hub-friends"><span class="home-button-art art-friends" aria-hidden="true"></span><span class="home-button-label">VIEW FRIENDS</span></button>
+                        </div>
+                        <div class="hub-side-panel hub-quick-panel">
+                            <strong>QUICK ACCESS ↗</strong>
+                            <button type="button" data-menu-open="play">JOIN / CREATE ROOM</button>
+                            <button type="button" data-menu-open="market">RESOURCE CENTER</button>
+                        </div>
+                        <div class="hub-account-actions">
+                            <button class="menu-page-link" type="button" data-menu-open="rename"><span class="home-button-art art-rename" aria-hidden="true"></span><span class="home-button-label">CHANGE PLAYER NAME</span></button>
+                            <button id="menu-retry" type="button" hidden><span class="home-button-art art-retry" aria-hidden="true"></span><span class="home-button-label">RETRY CONNECTION</span></button>
+                            <button id="menu-login" type="button"><span class="home-button-art art-signin" aria-hidden="true"></span><span class="home-button-label">SIGN IN / CREATE ACCOUNT</span></button>
+                            <button id="menu-logout" type="button" hidden><span class="home-button-art art-logout" aria-hidden="true"></span><span class="home-button-label">LOG OUT</span></button>
+                        </div>
+                    </aside>
+                    <main class="hub-main">
                     <section class="menu-home" data-menu-section="home">
-                    <p id="menu-player">Connecting...</p>
-                    <button id="start-game" type="button" data-menu-open="play">START GAME</button>
-                    <button class="menu-page-link" type="button" data-menu-open="rename">CHANGE PLAYER NAME</button>
-                    <button id="menu-retry" type="button" hidden>RETRY CONNECTION</button>
-                    <button id="menu-login" type="button">SIGN IN / CREATE ACCOUNT</button>
-                    <button id="menu-logout" type="button" hidden>LOG OUT</button>
+                        <div class="home-center">
+                            <header class="home-brand"><div><span class="home-kicker">YOUR WORLD, TOGETHER</span><h1>PIXAME</h1></div><p>BUILD · EXPLORE · BELONG</p></header>
+                            <div class="home-section-heading"><h2>YOUR ADVENTURE</h2><span>CHOOSE WHERE TO START</span></div>
+                            <nav class="home-actions" aria-label="Main menu">
+                                <button id="start-game" class="home-action home-play" type="button" data-menu-open="play"><span class="home-button-art art-play" aria-hidden="true"></span><span class="home-action-copy"><strong>PLAY</strong><small>Explore worlds and join friends</small></span></button>
+                                <button class="home-action home-resources" type="button" data-menu-open="market"><span class="home-button-art art-resources" aria-hidden="true"></span><span class="home-action-copy"><strong>RESOURCE CENTER</strong><small>Discover ideas for your world</small></span></button>
+                                <button class="home-action home-community" type="button" data-hub-title="CREATOR COMMUNITY" data-hub-description="A future idea for a separate site where players can create and share content. Not available yet."><span class="home-button-art art-community" aria-hidden="true"></span><span class="home-action-copy"><strong>CREATOR COMMUNITY</strong><small>Future idea · learn more</small></span></button>
+                            </nav>
+                            <div class="home-section-heading"><h2>EXPLORE PIXAME</h2><span>IN THE GAME</span></div>
+                            <nav class="home-discover" aria-label="Explore Pixame">
+                                <button type="button" data-menu-open="play"><span class="home-discover-art discover-textures"><img src="/assets/textures/block/grass_block_side.png" alt=""></span><span><strong>WORLDS &amp; ROOMS</strong><small>Play together →</small></span></button>
+                                <button type="button" data-hub-title="MECHANICAL COMPONENTS" data-hub-description="Craft shafts, gears and a turn crank to build hand-powered mechanical networks. Powered machines are not available yet."><span class="home-discover-art discover-mods"><img src="/assets/textures/block/press_front.png" alt=""></span><span><strong>MECHANICS</strong><small>Build with gears →</small></span></button>
+                                <button type="button" data-hub-title="UNDERGROUND ORES" data-hub-description="Explore caves and mine coal, iron, zinc, gold and diamonds. Different ores need suitable tools."><span class="home-discover-art discover-maps"><img src="/assets/textures/block/diamond_ore.png" alt=""></span><span><strong>MINING</strong><small>Find ores →</small></span></button>
+                                <button type="button" data-hub-title="ANCIENT RELICS" data-hub-description="Explore ruins across the world and craft Prism Tiles from Relic Stone. Relic sites do not contain loot chests."><span class="home-discover-art discover-skins"><img src="/assets/textures/block/chiseled_stone_bricks.png" alt=""></span><span><strong>RELICS</strong><small>Explore ruins →</small></span></button>
+                            </nav>
+                            <div class="home-section-heading"><h2>DISCOVER RESOURCES</h2><span>PACKS &amp; CONCEPTS</span></div>
+                            <nav class="home-discover" aria-label="Resource categories">
+                                <button type="button" data-menu-open="market" data-market-open="mods"><span class="home-discover-art discover-mods"><img src="/assets/textures/block/press_front.png" alt=""></span><span><strong>MOD IDEAS</strong><small>Explore concepts →</small></span></button>
+                                <button type="button" data-menu-open="market" data-market-open="textures"><span class="home-discover-art discover-textures"><img src="/assets/textures/block/grass_block_side.png" alt=""></span><span><strong>TEXTURE PACKS</strong><small>Choose a pack →</small></span></button>
+                                <button type="button" data-menu-open="market" data-market-open="skins"><span class="home-discover-art discover-skins"><span class="hub-avatar" aria-hidden="true"></span></span><span><strong>SKINS</strong><small>Choose your look →</small></span></button>
+                                <button type="button" data-menu-open="market" data-market-open="maps"><span class="home-discover-art discover-maps"><img src="/assets/textures/block/oak_planks.png" alt=""></span><span><strong>MAPS</strong><small>Future ideas →</small></span></button>
+                            </nav>
+                        </div>
+                        <aside id="menu-square-ad" aria-label="Advertisement" hidden>
+                            <span>ADVERTISEMENT</span>
+                            <iframe id="menu-square-ad-frame" title="Advertisement" width="300" height="250"
+                                sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"></iframe>
+                        </aside>
+                        <aside id="menu-native-ad" aria-label="Advertisement" hidden>
+                            <span>ADVERTISEMENT</span>
+                            <iframe id="menu-native-ad-frame" title="Advertisement" width="300" height="250"
+                                sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"></iframe>
+                        </aside>
                     </section>
-                    <section class="menu-subpage" data-menu-section="play" hidden>
+                    <section class="hub-page" data-menu-section="play" hidden>
+                        <header class="hub-topbar"><div><strong>WORLDS &amp; ROOMS</strong><small>Explore with your friends</small></div></header>
+                        <button class="hub-back" type="button" data-menu-open="home">← BACK TO LOBBY</button>
+                        <div class="hub-banner">
+                            <span class="hub-eyebrow">PIXAME · SURVIVAL WORLD</span><h1>YOUR ADVENTURE STARTS HERE</h1>
+                            <p>Join a world by room ID, or create a private room and invite friends.</p>
+                            <button class="hub-primary" type="button" id="hub-focus-room">JOIN A ROOM ↓</button>
+                        </div>
+                        <div class="hub-join-panel">
+                        <h2>ENTER A WORLD</h2>
+                        <p>Enter a numbered room or an existing room ID. A new numbered ID creates a public room.</p>
                         <form id="join-room-form" class="auth-form">
-                            <label>JOIN SERVER
+                            <label>ROOM ID
                                 <input id="menu-room" list="available-rooms" maxlength="24" autocomplete="off" placeholder="Number or public room ID" required>
                             </label>
                             <datalist id="available-rooms"></datalist>
                             <label id="room-password-row" hidden>ROOM PASSWORD
                                 <input id="menu-room-password" type="password" maxlength="128" autocomplete="off">
                             </label>
-                            <button id="menu-play" type="submit" disabled>JOIN SERVER</button>
+                            <button id="menu-play" class="hub-primary" type="submit" disabled>JOIN ROOM</button>
                         </form>
                         <details class="menu-extra">
-                            <summary>CREATE LOBBY</summary>
+                            <summary>CREATE PRIVATE ROOM</summary>
                             <form id="create-room-form" class="auth-form">
                                 <label>PRIVATE LOBBY ID<input id="create-room-id" maxlength="24" placeholder="Letters, numbers, _ or -" required></label>
                                 <button type="submit">CREATE AND ENTER</button>
                             </form>
                         </details>
-                        <button type="button" data-menu-open="home">BACK</button>
+                        </div>
+                        <div class="hub-heading"><div><h2>DISCOVER WORLDS</h2><p>Public rooms and rooms you own or can access</p></div></div>
+                        <div class="hub-tabs" aria-label="Room lists">
+                            <button type="button" data-room-tab="public" aria-pressed="true">PUBLIC ROOMS</button>
+                            <button type="button" data-room-tab="mine" aria-pressed="false">MY ROOMS</button>
+                            <button type="button" id="hub-refresh-rooms">REFRESH</button>
+                        </div>
+                        <div id="hub-room-list" class="hub-room-grid" aria-live="polite"></div>
                     </section>
-                    <section class="menu-subpage" data-menu-section="rename" hidden>
+                    <section class="hub-page" data-menu-section="market" hidden>
+                        <header class="hub-topbar"><div><strong>PIXAME RESOURCE CENTER</strong><small>Discover resources for your next adventure</small></div><span class="market-preview-label">PACKS &amp; CONCEPTS</span></header>
+                        <button class="hub-back" type="button" data-menu-open="home">← BACK TO LOBBY</button>
+                        <nav class="market-views" aria-label="Resource center views">
+                            <button type="button" data-market-view="discover" aria-pressed="true">✦ DISCOVER</button>
+                            <button type="button" data-market-view="manage" aria-pressed="false">▣ MY MODS</button>
+                        </nav>
+                        <div data-market-panel="discover">
+                        <div class="market-search-bar">
+                            <label for="market-search">SEARCH RESOURCES</label>
+                            <input id="market-search" type="search" autocomplete="off" placeholder="Search examples by name or description">
+                        </div>
+                        <nav class="hub-tabs" aria-label="Resource categories">
+                            <button type="button" data-market-filter="all" aria-pressed="true">ALL</button>
+                            <button type="button" data-market-filter="mods" aria-pressed="false">MODS</button>
+                            <button type="button" data-market-filter="textures" aria-pressed="false">TEXTURE PACKS</button>
+                            <button type="button" data-market-filter="skins" aria-pressed="false">SKINS</button>
+                            <button type="button" data-market-filter="maps" aria-pressed="false">MAPS</button>
+                        </nav>
+                        <div class="hub-heading market-result-heading"><h2>DISCOVER RESOURCES</h2><span id="market-result-count" role="status" aria-live="polite"></span></div>
+                        <div class="hub-cards hub-market-cards">
+                            <button class="hub-card" type="button" data-market-category="textures" data-texture-pack="classic" data-hub-title="PIXAME CLASSIC" data-hub-description="The original Pixame textures." data-hub-meta="TEXTURE PACK · AVAILABLE">
+                                <div class="hub-art textures"><span class="hub-status" data-pack-status>AVAILABLE</span><div class="hub-tiles"><img alt="" src="/assets/textures/block/stone.png"><img alt="" src="/assets/textures/block/grass_block_side.png"><img alt="" src="/assets/textures/block/cherry_leaves.png"></div></div><div class="hub-card-body"><strong>PIXAME CLASSIC</strong><p>Familiar blocks and natural colors.</p><span>TEXTURE PACK →</span></div>
+                            </button>
+                            <button class="hub-card" type="button" data-market-category="textures" data-texture-pack="detailed-pixel" data-hub-title="DETAILED PIXEL" data-hub-description="An 8×8 texture pack. Textures not included in this pack use Pixame Classic." data-hub-meta="TEXTURE PACK · AVAILABLE">
+                                <div class="hub-art textures"><span class="hub-status" data-pack-status>AVAILABLE</span><div class="hub-tiles"><img alt="" src="/assets(new%20tpack)/block/stone.png"><img alt="" src="/assets(new%20tpack)/block/grass_block_side.png"><img alt="" src="/assets(new%20tpack)/block/oak_leaves.png"></div></div><div class="hub-card-body"><strong>DETAILED PIXEL</strong><p>Detailed 8×8 blocks and items.</p><span>TEXTURE PACK →</span></div>
+                            </button>
+                            <button class="hub-card" type="button" data-market-category="mods" data-hub-title="MECHANICAL WORKSHOP" data-hub-description="Gears, shafts and other mechanical content already exist in the game. A separately installable mod is only an idea." data-hub-meta="EXISTING GAME CONTENT · NOT AN INSTALLABLE MOD">
+                                <div class="hub-art workshop"><span class="hub-status">EXISTING CONTENT</span><div class="hub-tiles"><img alt="" src="/assets/textures/block/zinc_ore.png"><img alt="" src="/assets/textures/block/press_front.png"><img alt="" src="/assets/textures/block/iron_block.png"></div></div><div class="hub-card-body"><strong>MECHANICAL WORKSHOP</strong><p>Get creative with gears and shafts.</p><span>MOD IDEA · SHOWCASE →</span></div>
+                            </button>
+                            <button class="hub-card" type="button" data-market-category="textures" data-hub-title="WARM AUTUMN" data-hub-description="A concept for a future texture pack; not available for download.">
+                                <div class="hub-art autumn"><span class="hub-status planned">CONCEPT</span><div class="hub-tiles"><img alt="" src="/assets/textures/block/terracotta.png"><img alt="" src="/assets/textures/block/cherry_planks.png"><img alt="" src="/assets/textures/block/oak_planks.png"></div></div><div class="hub-card-body"><strong>WARM AUTUMN</strong><p>Soft warm colors for your builds.</p><span>TEXTURES · CONCEPT →</span></div>
+                            </button>
+                            <button class="hub-card" type="button" data-market-category="mods" data-hub-title="CREATIVE BUILDING TOOLS" data-hub-description="A future mod concept; not implemented or available for download.">
+                                <div class="hub-art textures"><span class="hub-status planned">CONCEPT</span><div class="hub-tiles"><img alt="" src="/assets/textures/block/diamond_ore.png"><img alt="" src="/assets/textures/block/crafting_table_top.png"><img alt="" src="/assets/textures/block/gold_block.png"></div></div><div class="hub-card-body"><strong>CREATIVE BUILDING TOOLS</strong><p>Imagine new building possibilities.</p><span>MOD · CONCEPT →</span></div>
+                            </button>
+                            <button class="hub-card" type="button" data-market-category="mods" data-hub-title="FARM &amp; KITCHEN" data-hub-description="An idea for growing ingredients and cooking meals. Farming, chickens and cooking are not implemented yet." data-hub-meta="MOD · FUTURE CONCEPT">
+                                <div class="hub-art autumn"><span class="hub-status planned">CONCEPT</span><div class="hub-tiles"><img alt="" src="/assets/textures/block/wheat_stage7.png"><img alt="" src="/assets/textures/block/crafting_table_top.png"><img alt="" src="/assets/textures/block/oak_planks.png"></div></div><div class="hub-card-body"><strong>FARM &amp; KITCHEN</strong><p>Imagine growing ingredients and making meals.</p><span>MOD · CONCEPT →</span></div>
+                            </button>
+                            <button class="hub-card" type="button" data-market-category="mods" data-hub-title="MECHANICAL KITCHEN" data-hub-description="A future compatibility idea connecting machinery and cooking. Neither the integration nor the cooking mod is implemented." data-hub-meta="COMPATIBILITY · FUTURE CONCEPT">
+                                <div class="hub-art workshop"><span class="hub-status planned">CONCEPT</span><div class="hub-tiles"><img alt="" src="/assets/textures/block/iron_block.png"><img alt="" src="/assets/textures/block/press_front.png"><img alt="" src="/assets/textures/block/wheat_stage7.png"></div></div><div class="hub-card-body"><strong>MECHANICAL KITCHEN</strong><p>Imagine machines helping in the kitchen.</p><span>COMPATIBILITY · CONCEPT →</span></div>
+                            </button>
+                            <button class="hub-card" type="button" data-market-category="mods" data-market-alias="skins" data-hub-skin-picker data-hub-title="PLAYER SKINS" data-hub-description="Load, choose and remove skin packages. Other players in your room can see your active skin." data-hub-meta="SKIN PACKAGES · IMAGE DATA ONLY">
+                                <div class="hub-art mods"><span class="hub-status">AVAILABLE</span><div class="hub-tiles"><div class="hub-avatar" aria-hidden="true"></div></div></div><div class="hub-card-body"><strong>PLAYER SKINS</strong><p>Load skin packages for your character.</p><span>SKIN · MANAGE →</span></div>
+                            </button>
+                            <button class="hub-card" type="button" data-market-category="maps" data-hub-title="FOREST ADVENTURE" data-hub-description="A future map concept; not an existing downloadable map.">
+                                <div class="hub-art textures"><span class="hub-status planned">CONCEPT</span><div class="hub-tiles"><img alt="" src="/assets/textures/block/grass_block_side.png"><img alt="" src="/assets/textures/block/oak_planks.png"><img alt="" src="/assets/textures/block/cherry_leaves.png"></div></div><div class="hub-card-body"><strong>FOREST ADVENTURE</strong><p>Start a new story in the forest.</p><span>MAP · CONCEPT →</span></div>
+                            </button>
+                        </div>
+                        <div class="market-empty" id="market-empty" hidden>No resources match this search and category. Try a different search.</div>
+                        <div class="hub-notice">Texture packs and skin packages are available locally. Most other resources are showcases or concepts.</div>
+                        </div>
+                        <section class="market-management" data-market-panel="manage" hidden>
+                            <div class="market-management-icon" aria-hidden="true">▣</div>
+                            <span class="hub-eyebrow">YOUR MODS · COMING LATER</span>
+                            <h2>YOUR ADVENTURE, YOUR RULES</h2>
+                            <p>Installed mods, room selection and compatibility status will appear here once the mod system is built.</p>
+                            <div class="market-management-note"><strong>NOT AVAILABLE YET</strong><span>There is no mod installation, enabling or compatibility checking in Pixame today. Mechanical content is built into the game.</span></div>
+                            <button type="button" class="hub-primary" data-market-view="discover">EXPLORE RESOURCES →</button>
+                        </section>
+                    </section>
+                    <section class="hub-page hub-rename" data-menu-section="rename" hidden>
+                        <h2>CHANGE PLAYER NAME</h2>
                         <form id="rename-form" class="auth-form">
                             <label>NEW NAME<input id="rename-name" minlength="3" maxlength="24" autocomplete="off" required></label>
                             <button type="submit">CHANGE NAME</button>
                         </form>
                         <button type="button" data-menu-open="home">BACK</button>
                     </section>
+                    <dialog id="hub-detail" aria-labelledby="hub-detail-title">
+                        <span id="hub-detail-meta" class="hub-eyebrow" hidden></span><h2 id="hub-detail-title"></h2><p id="hub-detail-description"></p>
+                        <button type="button" id="hub-select-texture" hidden>USE TEXTURE PACK</button>
+                        <p id="hub-texture-message" role="status" hidden></p>
+                        <div id="hub-skin-controls" hidden>
+                            <label for="hub-skin-select">PLAYER SKIN</label>
+                            <select id="hub-skin-select"></select>
+                            <button type="button" id="hub-select-skin">USE SKIN</button>
+                            <strong>LOADED PACKAGES</strong>
+                            <div id="hub-loaded-skins"></div>
+                            <label for="hub-import-skin">IMPORT .PIXSKIN</label>
+                            <input id="hub-import-skin" type="file" accept=".pixskin,application/zip">
+                            <strong>OFFICIAL PACKAGES</strong>
+                            <div id="hub-official-skins"></div>
+                            <p id="hub-skin-message" role="status" hidden></p>
+                        </div>
+                        <button type="button" id="hub-detail-close">CLOSE</button>
+                    </dialog>
+                    </main>
                 </div>
                 <div id="account-options">
                 <h2 id="auth-title">SIGN IN</h2>
@@ -180,6 +338,8 @@
                 <button type="button" data-settings-tab="controls" aria-pressed="true" aria-controls="settings-controls">CONTROLS</button>
                 <button type="button" data-settings-tab="graphics" aria-pressed="false" aria-controls="settings-graphics">GRAPHICS &amp; DISPLAY</button>
                 <button type="button" data-settings-tab="camera" aria-pressed="false" aria-controls="settings-camera">CAMERA &amp; PLAYER</button>
+                <button type="button" data-settings-tab="room" aria-pressed="false" aria-controls="settings-room">ROOM SETTINGS</button>
+                <button type="button" data-settings-tab="mods" aria-pressed="false" aria-controls="settings-mods">MODS</button>
             </nav>
             <div class="settings-pages">
             <section id="settings-controls" class="settings-category" data-settings-page="controls" aria-label="Controls">
@@ -308,9 +468,9 @@
                 </select>
             </label>
             </section>
-            </div>
-            </div>
-            <div id="room-picker">
+            <section id="settings-room" class="settings-category" data-settings-page="room" aria-label="Room settings" hidden>
+                <p id="room-settings-unavailable" hidden>Only the room owner or co-owner can manage room settings.</p>
+                <div id="room-picker">
                 <details id="room-settings" hidden>
                     <summary>ROOM SETTINGS</summary>
                     <form id="room-settings-form">
@@ -333,7 +493,22 @@
                     </form>
                     <div id="room-management-list"></div>
                     <output id="room-management-message" role="status"></output>
+                    <output id="room-settings-message" role="status"></output>
                 </details>
+                </div>
+            </section>
+            <section id="settings-mods" class="settings-category" data-settings-page="mods" aria-label="Mods" hidden>
+                <h2>LOADED MODS</h2>
+                <div id="settings-loaded-mods" aria-live="polite"></div>
+                <output id="settings-mods-message" role="status"></output>
+                <button id="settings-browse-mods" type="button" aria-expanded="false" aria-controls="settings-mod-catalog">BROWSE MODS</button>
+                <div id="settings-mod-catalog" hidden>
+                    <h2>AVAILABLE MODS</h2>
+                    <div id="settings-available-mods"></div>
+                    <p>Player-made mods and importing packages are not available yet.</p>
+                </div>
+            </section>
+            </div>
             </div>
             <div class="settings-footer">
                 <button id="settings-reset" type="button">RESET DEFAULTS</button>

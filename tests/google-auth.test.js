@@ -6,6 +6,8 @@ const os = require('node:os');
 const path = require('node:path');
 const net = require('node:net');
 const vm = require('node:vm');
+const crypto = require('node:crypto');
+const fflate = require('fflate');
 const { once } = require('node:events');
 const { io } = require('../node_modules/socket.io/client-dist/socket.io.js');
 
@@ -37,7 +39,7 @@ test('furnace smelts gold without mixing incompatible outputs', () => {
   const start = source.indexOf('const smeltDuration =');
   const end = source.indexOf('function getFurnaceKey(', start);
   assert.ok(start !== -1 && end !== -1);
-  const context = vm.createContext({});
+  const context = vm.createContext({mechanicalContent: require('../mods/mechanics/content.js')});
   vm.runInContext(source.slice(start, end), context);
   const furnace = {input: {type: 'gold_ore', count: 2}, fuel: {type: 'coal', count: 2}, output: null, endAt: null};
   context.advanceFurnace(furnace, 1000);
@@ -59,13 +61,35 @@ test('furnace smelts zinc ore into zinc ingots', () => {
   const source = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
   const start = source.indexOf('const smeltDuration =');
   const end = source.indexOf('function getFurnaceKey(', start);
-  const context = vm.createContext({});
+  const context = vm.createContext({mechanicalContent: require('../mods/mechanics/content.js')});
   vm.runInContext(source.slice(start, end), context);
   const furnace = {input: {type: 'zinc_ore', count: 1}, fuel: {type: 'coal', count: 1}, output: null, endAt: null};
   context.advanceFurnace(furnace, 1000);
   context.advanceFurnace(furnace, 11000);
   assert.equal(furnace.output.type, 'zinc_ingot');
   assert.equal(furnace.output.count, 1);
+});
+
+test('server serves mechanical client scripts from the verified package', {timeout: 30000}, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-mod-test-'));
+  const port = await unusedPort();
+  const server = await startServer(directory, port);
+  t.after(async () => {
+    await stopServer(server);
+    fs.rmSync(directory, {recursive: true, force: true});
+  });
+  const {entries, manifest} = require('../mods/mechanics-package.js').loadOfficialMechanics();
+  const modsResponse = await fetch(`http://127.0.0.1:${port}/api/mods`);
+  assert.equal(modsResponse.status, 200);
+  assert.deepEqual(await modsResponse.json(), {loaded: [{
+    id: manifest.id, name: manifest.name, version: manifest.version, source: 'official'
+  }]});
+  for (const name of ['content.js', 'recipes.js', 'visuals.js']) {
+    const response = await fetch(`http://127.0.0.1:${port}/mods/mechanics/${name}`);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type'), /javascript/);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), Buffer.from(entries[name]));
+  }
 });
 
 test('new metal items and press workbench survive a server restart', {timeout: 30000}, async t => {
@@ -165,6 +189,244 @@ test('mechanical turns synchronize within a room and orientations survive restar
   const after = await connect(restored.token, 'lobby1');
   assert.deepEqual(after.world.find(edit => edit.placedType === 'turn_crank'), crank);
   assert.equal(after.snapshot.active.length, 0);
+});
+
+test('social notices remain available when lobby chat is disabled', () => {
+  const source = fs.readFileSync(path.join(root, 'social.js'), 'utf8');
+  const start = source.indexOf('    function addChatLine(');
+  const end = source.indexOf('    function closePrivate()', start);
+  assert.ok(start !== -1 && end !== -1);
+  const notices = [], lines = [];
+  let focused = false;
+  const context = vm.createContext({
+    chatEnabled: false, onSocialNotice: text => notices.push(text),
+    chatLog: {children: lines, appendChild: line => lines.push(line), scrollHeight: 1},
+    chatInput: {focus() { focused = true; }},
+    canOpen: () => true,
+    document: {createElement: () => ({textContent: ''})}
+  });
+  vm.runInContext(source.slice(start, end), context);
+  context.addChatLine('Friend request received');
+  context.openChat();
+  assert.deepEqual(notices, ['Friend request received']);
+  assert.equal(lines.length, 0);
+  assert.equal(focused, false);
+  context.chatEnabled = true;
+  context.addChatLine('In-game message');
+  context.openChat();
+  assert.equal(lines[0].textContent, 'In-game message');
+  assert.equal(focused, true);
+});
+
+test('texture pack selection persists and resolves provided textures with classic fallbacks', () => {
+  const packs = require('../texture-packs.js');
+  const values = new Map();
+  const storage = {
+    getItem: key => values.has(key) ? values.get(key) : null,
+    setItem: (key, value) => values.set(key, value)
+  };
+  assert.equal(packs.selected(storage), 'classic');
+  packs.select(storage, 'detailed-pixel');
+  assert.equal(packs.selected(storage), 'detailed-pixel');
+  for (const [kind, name, file] of [
+    ['block', 'stone', 'stone'],
+    ['block', 'pixame_workbench_front', 'crafting_table_front'],
+    ['block', 'short_grass', 'short_grass'],
+    ['item', 'wooden_pickaxe', 'wooden_pickaxe']
+  ]) {
+    assert.equal(packs.url('detailed-pixel', kind, name), `/assets(new%20tpack)/${kind}/${file}.png`);
+    assert.ok(fs.existsSync(path.join(root, 'assets(new tpack)', kind, `${file}.png`)));
+  }
+  for (const kind of ['block', 'item']) {
+    for (const file of fs.readdirSync(path.join(root, 'assets(new tpack)', kind)).filter(name => name.endsWith('.png'))) {
+      assert.equal(packs.url('detailed-pixel', kind, path.basename(file, '.png')), `/assets(new%20tpack)/${kind}/${file}`);
+    }
+  }
+  assert.equal(packs.url('detailed-pixel', 'block', 'snow'), '/assets/textures/block/snow.png');
+  assert.equal(packs.url('detailed-pixel', 'item', 'wooden_axe'), '/assets/textures/item/wooden_axe.png');
+  assert.equal(packs.url('classic', 'block', 'stone'), '/assets/textures/block/stone.png');
+  packs.select(storage, 'classic');
+  assert.equal(packs.selected(storage), 'classic');
+  assert.throws(() => packs.select(storage, 'unknown'), /Unknown texture pack/);
+  assert.throws(() => packs.url('classic', 'block', '../stone'), /Invalid texture path/);
+  storage.setItem('pixame.texture-pack.v1', 'unknown');
+  assert.throws(() => packs.selected(storage), /Unknown texture pack/);
+});
+
+test('resource search combines category and case-insensitive text matching', () => {
+  const source = fs.readFileSync(path.join(root, 'menu.js'), 'utf8');
+  const start = source.indexOf('function matchesMarketCard(');
+  const end = source.indexOf('function updateMarketResults()', start);
+  assert.ok(start !== -1 && end !== -1);
+  const context = vm.createContext({});
+  vm.runInContext(source.slice(start, end), context);
+  const card = {
+    dataset: {hubTitle: 'MECHANICAL WORKSHOP', hubDescription: 'Gears and shafts', marketCategory: 'mods'},
+    textContent: 'Get creative with gears'
+  };
+  assert.equal(context.matchesMarketCard(card, 'mods', '  WoRkShOp  '), true);
+  assert.equal(context.matchesMarketCard(card, 'all', 'creative'), true);
+  assert.equal(context.matchesMarketCard(card, 'textures', 'workshop'), false);
+  assert.equal(context.matchesMarketCard(card, 'mods', 'missing'), false);
+  const skins = {dataset: {hubTitle: 'PLAYER SKINS', hubDescription: 'Pick a skin',
+    marketCategory: 'mods', marketAlias: 'skins'}, textContent: ''};
+  assert.equal(context.matchesMarketCard(skins, 'mods', 'skin'), true);
+  assert.equal(context.matchesMarketCard(skins, 'skins', 'skin'), true);
+});
+
+test('lobby skin selection preserves other settings and rejects malformed storage', () => {
+  const skins = require('../player-skins.js');
+  const values = new Map();
+  const storage = {
+    getItem: key => values.has(key) ? values.get(key) : null,
+    setItem: (key, value) => values.set(key, value)
+  };
+  assert.equal(skins.selected(storage), 'classic');
+  storage.setItem('pixame.settings.v1', JSON.stringify({cameraView: 'thirdBack', keybindings: {jump: ['KeyJ']}}));
+  skins.select(storage, 'frost');
+  assert.equal(skins.selected(storage), 'frost');
+  assert.deepEqual(JSON.parse(values.get('pixame.settings.v1')),
+    {cameraView: 'thirdBack', keybindings: {jump: ['KeyJ']}});
+  const pixels = Buffer.alloc(64 * 64 * 4, 17);
+  const pack = {id: `custom-${crypto.createHash('sha256').update(pixels).digest('hex')}`,
+    name: 'Test skin', pixels: pixels.toString('base64')};
+  skins.install(storage, pack);
+  assert.throws(() => skins.install(storage, pack), /already loaded/);
+  skins.select(storage, pack.id);
+  assert.equal(skins.selected(storage), pack.id);
+  skins.uninstall(storage, pack.id);
+  assert.equal(skins.selected(storage), 'classic');
+  assert.equal(skins.packages(storage).length, 0);
+  assert.throws(() => skins.select(storage, '../invalid'), /Unknown player skin/);
+  values.set('pixame.skin-packages.v1', '{broken');
+  assert.throws(() => skins.select(storage, 'ember'), SyntaxError);
+  assert.equal(values.get('pixame.skin-packages.v1'), '{broken');
+});
+
+test('skin archives accept only bounded manifests and 64x64 PNG files', () => {
+  const packages = require('../skin-package.js');
+  const png = fs.readFileSync(path.join(root, 'assets', 'skins', 'frost.png'));
+  const archive = files => fflate.zipSync(files);
+  const manifest = fflate.strToU8(JSON.stringify({format: 1, name: 'Ice'}));
+  const good = archive({'manifest.json': manifest, 'skin.png': png});
+  assert.equal(packages.unpack(good, fflate).name, 'Ice');
+  assert.throws(() => packages.unpack(archive({'manifest.json': manifest, 'skin.png': png,
+    'script.js': fflate.strToU8('bad')}), fflate), /unexpected/);
+  assert.throws(() => packages.unpack(archive({'manifest.json': fflate.strToU8('x'.repeat(1025)),
+    'skin.png': png}), fflate), /oversized/);
+  const wrongSize = Buffer.from(png);
+  wrongSize.writeUInt32BE(128, 16);
+  assert.throws(() => packages.unpack(archive({'manifest.json': manifest, 'skin.png': wrongSize}), fflate), /64 by 64/);
+  assert.throws(() => packages.unpack(new Uint8Array(32769), fflate), /32 KB/);
+  for (const id of ['frost', 'mechanic', 'ranger', 'ember']) {
+    const bytes = fs.readFileSync(path.join(root, 'assets', 'skins', 'packages', `${id}.pixskin`));
+    const unpacked = packages.unpack(bytes, fflate);
+    assert.ok(unpacked.name);
+    assert.deepEqual(Buffer.from(unpacked.png), fs.readFileSync(path.join(root, 'assets', 'skins', `${id}.png`)));
+  }
+});
+
+test('custom skin pixels are shared only with players in the same room', {timeout: 30000}, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-skins-test-'));
+  const port = await unusedPort();
+  const server = await startServer(directory, port);
+  const sockets = [];
+  t.after(async () => {
+    sockets.forEach(socket => socket.disconnect());
+    await stopServer(server);
+    fs.rmSync(directory, {recursive: true, force: true});
+  });
+  const base = `http://127.0.0.1:${port}`;
+  const guest = await (await fetch(base + '/api/auth/guest', {method: 'POST',
+    headers: {'X-Pixame-Room': 'lobby1'}})).json();
+  const created = await fetch(base + '/api/rooms/create', {method: 'POST',
+    headers: {'Content-Type': 'application/json', Authorization: `Bearer ${guest.token}`},
+    body: JSON.stringify({id: 'privateskins'})});
+  assert.equal(created.status, 201);
+  async function connect(room) {
+    const socket = io(base, {autoConnect: false, transports: ['websocket'], query: {room}, auth: {token: guest.token}});
+    sockets.push(socket);
+    const ready = once(socket, 'worldEdits');
+    socket.connect();
+    await ready;
+    return socket;
+  }
+  const first = await connect('lobby1');
+  const peer = await connect('lobby1');
+  const privateFirst = await connect('privateskins');
+  const privatePeer = await connect('privateskins');
+  const pixels = Buffer.alloc(64 * 64 * 4, 45);
+  const id = `custom-${crypto.createHash('sha256').update(pixels).digest('hex')}`;
+  const payload = {id, pixels: pixels.toString('base64')};
+  assert.match((await peer.timeout(3000).emitWithAck('setPlayerSkin', {...payload, id: `custom-${'0'.repeat(64)}`})).error, /Invalid/);
+  peer.emit('move', {x: 0, y: 3, z: 0, skin: id});
+  const spoofed = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Missing unregistered skin state')), 3000);
+    const handler = state => {
+      if (!state[peer.id]) return;
+      clearTimeout(timer);
+      first.off('state', handler);
+      resolve(state[peer.id]);
+    };
+    first.on('state', handler);
+  });
+  assert.equal(spoofed.skin, 'classic');
+  for (const [source, viewer] of [[first, peer], [privateFirst, privatePeer]]) {
+    assert.deepEqual(await source.timeout(3000).emitWithAck('setPlayerSkin', payload), {ok: true});
+    source.emit('move', {x: 0, y: 3, z: 0, skin: id});
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Missing custom skin state')), 3000);
+      const handler = state => {
+        if (state[source.id]?.skin !== id) return;
+        clearTimeout(timer);
+        viewer.off('state', handler);
+        resolve();
+      };
+      viewer.on('state', handler);
+    });
+    assert.deepEqual(await viewer.timeout(3000).emitWithAck('getPlayerSkin', {player: source.id, id}),
+      {ok: true, pixels: payload.pixels});
+  }
+  assert.match((await peer.timeout(3000).emitWithAck('getPlayerSkin', {player: privateFirst.id, id})).error, /unavailable/);
+  const firstId = first.id;
+  first.disconnect();
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.match((await peer.timeout(3000).emitWithAck('getPlayerSkin', {player: firstId, id})).error, /unavailable/);
+});
+
+test('lobby room cards show real room names and join the selected room', () => {
+  const source = fs.readFileSync(path.join(root, 'menu.js'), 'utf8');
+  const start = source.indexOf('function renderRoomList()');
+  const end = source.indexOf('function resetRoomList()', start);
+  assert.ok(start !== -1 && end !== -1);
+  function element() {
+    return {
+      children: [], textContent: '', disabled: false,
+      replaceChildren() { this.children = []; },
+      append(...children) { this.children.push(...children); },
+      addEventListener(name, callback) { this[name] = callback; }
+    };
+  }
+  const list = element();
+  const calls = [];
+  const context = vm.createContext({
+    document: {getElementById: () => list, createElement: element},
+    roomLists: {public: [{id: '<room>', private: false, requiresPassword: true}], mine: []},
+    roomListTab: 'public', roomListState: 'ready', session: {token: 'test'}, busy: false,
+    roomInput: {value: ''}, clearRoomPassword: () => calls.push('clear'),
+    enterRoom: id => calls.push(id)
+  });
+  vm.runInContext(source.slice(start, end), context);
+  context.renderRoomList();
+  const [label, title, button] = list.children[0].children;
+  assert.equal(label.textContent, 'PASSWORD PROTECTED');
+  assert.equal(title.textContent, '<room>');
+  button.click();
+  assert.equal(context.roomInput.value, '<room>');
+  assert.deepEqual(calls, ['clear', '<room>']);
+  context.roomListState = 'error';
+  context.renderRoomList();
+  assert.match(list.children[0].textContent, /Could not load rooms/);
 });
 
 test('room join asks for a password only when required and clears it when switching rooms', async () => {
@@ -315,60 +577,101 @@ async function stopServer(child) {
 }
 
 test('menu ads load only on a large home screen and hide on other screens', async () => {
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  const squareTemplate = fs.readFileSync(path.join(root, 'menu-square-ad.html'), 'utf8');
+  const nativeTemplate = fs.readFileSync(path.join(root, 'menu-native-ad.html'), 'utf8');
+  assert.match(html, /id="menu-square-ad-frame"[^>]*sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"/s);
+  assert.match(html, /id="menu-native-ad-frame"[^>]*sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"/s);
+  assert.match(squareTemplate, /'height'\s*:\s*250/);
+  assert.match(squareTemplate, /'width'\s*:\s*300/);
+  assert.match(squareTemplate, /https:\/\/bauval\.org\/22\/8720f0288ea41d6e44119471ed368fd9/);
+  assert.match(nativeTemplate, /https:\/\/bauval\.org\/21\/48d62869ea0332b2ed5cdf7f89bdcbb6/);
+  assert.match(nativeTemplate, /id="container-48d62869ea0332b2ed5cdf7f89bdcbb6"/);
   const source = fs.readFileSync(path.join(root, 'menu.js'), 'utf8');
   const start = source.indexOf('function updateMenuAd()');
   const end = source.indexOf('function showMenuSection(', start);
   assert.ok(start !== -1 && end !== -1);
   const home = {hidden: false};
   const menu = {hidden: false, querySelector: () => home};
-  const menuAd = {hidden: true};
-  let src;
-  const menuAdFrame = {
-    hasAttribute: () => src !== undefined,
-    set src(value) { src = value; }
-  };
-  let resolveTemplate;
-  const fetch = () => new Promise(resolve => { resolveTemplate = resolve; });
-  let onResize;
-  const adViewport = {matches: false, addEventListener: (event, callback) => { onResize = callback; }};
-  const context = vm.createContext({home, menu, menuAd, menuAdFrame, adViewport, fetch, adMarkup: null, adLoading: false});
+  function makeAd(template) {
+    let src;
+    return {
+      container: {hidden: true},
+      frame: {hasAttribute: () => src !== undefined, get src() { return src; }, set src(value) { src = value; }},
+      viewport: {matches: false, addEventListener(event, callback) { this.onResize = callback; }},
+      template, markup: null, loading: false
+    };
+  }
+  const banner = makeAd('/menu-ad.html');
+  const square = makeAd('/menu-square-ad.html');
+  const native = makeAd('/menu-native-ad.html');
+  const menuAds = [banner, square, native];
+  const pending = new Map();
+  const fetch = url => new Promise(resolve => { pending.set(url, resolve); });
+  const context = vm.createContext({home, menu, menuAds, fetch});
   vm.runInContext(source.slice(start, end), context);
-  assert.equal(src, undefined);
-  assert.equal(menuAd.hidden, true);
-  adViewport.matches = true;
-  onResize();
-  assert.equal(menuAd.hidden, false);
+  assert.equal(banner.frame.src, undefined);
+  assert.equal(square.frame.src, undefined);
+  assert.equal(native.frame.src, undefined);
+  banner.viewport.matches = true;
+  banner.viewport.onResize();
+  assert.equal(banner.container.hidden, false);
+  assert.equal(square.container.hidden, true);
+  assert.equal(pending.has('/menu-square-ad.html'), false);
+  assert.equal(pending.has('/menu-native-ad.html'), false);
+  square.viewport.matches = true;
+  square.viewport.onResize();
+  assert.equal(square.container.hidden, false);
+  assert.equal(native.container.hidden, true);
+  native.viewport.matches = true;
+  native.viewport.onResize();
+  assert.equal(native.container.hidden, false);
   home.hidden = true;
   context.updateMenuAd();
-  assert.equal(menuAd.hidden, true);
-  resolveTemplate({ok: true, text: async () => '<p>test ad</p>'});
+  assert.equal(banner.container.hidden, true);
+  assert.equal(square.container.hidden, true);
+  assert.equal(native.container.hidden, true);
+  pending.get('/menu-ad.html')({ok: true, text: async () => '<p>banner</p>'});
+  pending.get('/menu-square-ad.html')({ok: true, text: async () => '<p>square</p>'});
+  pending.get('/menu-native-ad.html')({ok: true, text: async () => '<p>native</p>'});
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(src, undefined);
+  assert.equal(banner.frame.src, undefined);
+  assert.equal(square.frame.src, undefined);
+  assert.equal(native.frame.src, undefined);
   home.hidden = false;
   menu.hidden = true;
   context.updateMenuAd();
-  assert.equal(menuAd.hidden, true);
+  assert.equal(banner.container.hidden, true);
+  assert.equal(square.container.hidden, true);
+  assert.equal(native.container.hidden, true);
   menu.hidden = false;
   context.updateMenuAd();
-  assert.equal(src, `data:text/html;charset=utf-8,${encodeURIComponent('<p>test ad</p>')}`);
-  assert.equal(menuAd.hidden, false);
-  adViewport.matches = false;
-  onResize();
-  assert.equal(menuAd.hidden, true);
-  src = undefined;
-  context.adMarkup = null;
+  assert.equal(banner.frame.src, `data:text/html;charset=utf-8,${encodeURIComponent('<p>banner</p>')}`);
+  assert.equal(square.frame.src, `data:text/html;charset=utf-8,${encodeURIComponent('<p>square</p>')}`);
+  assert.equal(native.frame.src, `data:text/html;charset=utf-8,${encodeURIComponent('<p>native</p>')}`);
+  native.viewport.matches = false;
+  native.viewport.onResize();
+  assert.equal(native.container.hidden, true);
+  assert.equal(square.container.hidden, false);
+  square.viewport.matches = false;
+  square.viewport.onResize();
+  assert.equal(square.container.hidden, true);
+  assert.equal(banner.container.hidden, false);
+
+  const retry = makeAd('/retry.html');
+  retry.viewport.matches = true;
+  context.menuAds = [retry];
   const errors = [];
   context.console = {error: (...args) => errors.push(args)};
   context.fetch = async () => ({ok: false, status: 503});
-  adViewport.matches = true;
-  onResize();
+  context.updateMenuAd();
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(src, undefined);
+  assert.equal(retry.frame.src, undefined);
   assert.equal(errors.length, 1);
   context.fetch = async () => ({ok: true, text: async () => '<p>retry</p>'});
   context.updateMenuAd();
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(src, `data:text/html;charset=utf-8,${encodeURIComponent('<p>retry</p>')}`);
+  assert.equal(retry.frame.src, `data:text/html;charset=utf-8,${encodeURIComponent('<p>retry</p>')}`);
 });
 
 test('corrupt legacy saves prevent startup without changing the files', {timeout: 30000}, async t => {
@@ -2026,7 +2329,7 @@ test('rooms isolate players, world edits, furnaces and player profiles across re
   assert.deepEqual((await observed)[0], edit);
   await new Promise(resolve => setTimeout(resolve, 200));
   assert.equal(leakedEdit, false);
-  first.socket.emit('move', { x: 2, y: 3, z: 4, swimming: true, floating: true });
+  first.socket.emit('move', { x: 2, y: 3, z: 4, swimming: true, floating: true, skin: 'frost' });
   const peerState = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Missing room player state')), 3000);
     peer.socket.on('state', state => {
@@ -2039,6 +2342,19 @@ test('rooms isolate players, world edits, furnaces and player profiles across re
   assert.ok(peerState[first.socket.id]);
   assert.equal(peerState[first.socket.id].swimming, true);
   assert.equal(peerState[first.socket.id].floating, true);
+  assert.equal(peerState[first.socket.id].skin, 'frost');
+  first.socket.emit('move', {x: 2, y: 3, z: 4, skin: '../untrusted'});
+  const invalidSkinState = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Missing sanitized player skin')), 3000);
+    const handler = state => {
+      if (state[first.socket.id]?.skin !== 'classic') return;
+      clearTimeout(timer);
+      peer.socket.off('state', handler);
+      resolve(state);
+    };
+    peer.socket.on('state', handler);
+  });
+  assert.equal(invalidSkinState[first.socket.id].skin, 'classic');
   const otherState = (await once(second.socket, 'state'))[0];
   assert.equal(otherState[first.socket.id], undefined);
   assert.deepEqual(await first.socket.timeout(3000).emitWithAck('roomSwitchBarrier'), { ok: true });

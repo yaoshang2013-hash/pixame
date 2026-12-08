@@ -1,7 +1,8 @@
 'use strict';
 
 function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, onDisconnect, onRenamed,
-    onTribeUpdate = () => {}, onTeleportPosition = () => ({error: 'Enter a room first.'})}) {
+    onTribeUpdate = () => {}, onTeleportPosition = () => ({error: 'Enter a room first.'}),
+    chatEnabled = true, onSocialNotice = () => {}}) {
     const socialPanel = document.getElementById('social-panel');
     const specialWindow = document.getElementById('special-window');
     const playersWindow = document.getElementById('players-window');
@@ -11,6 +12,8 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
     const chatLog = document.getElementById('chat-log');
     const chatForm = document.getElementById('chat-form');
     const chatInput = document.getElementById('chat-input');
+    chatLog.hidden = !chatEnabled;
+    chatForm.hidden = !chatEnabled;
     const friendsPanel = document.getElementById('friends-panel');
     const playersMessage = document.getElementById('players-message');
     const friendsList = document.getElementById('friends-list');
@@ -44,6 +47,10 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
     let knownAnnouncement = null;
     const privateSeen = new Set();
     function addChatLine(text) {
+        if (!chatEnabled) {
+            onSocialNotice(text);
+            return;
+        }
         const line = document.createElement('div');
         line.textContent = text;
         chatLog.appendChild(line);
@@ -51,7 +58,7 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
         chatLog.scrollTop = chatLog.scrollHeight;
     }
     function openChat() {
-        if (!canOpen()) return;
+        if (!chatEnabled || !canOpen()) return;
         chatInput.focus();
     }
     function closePrivate() {
@@ -128,23 +135,25 @@ function createSocialUI({socket, canOpen, prepareInput, currentRoom, joinRoom, o
         specialWindow.hidden = false;
         document.getElementById('chat-friends').click();
     });
-    chatForm.addEventListener('submit', event => {
-        event.preventDefault();
-        if (!socket.connected) return addChatLine('Not connected to the server.');
-        const text = chatInput.value.trim();
-        if (!text) return;
-        const generation = socialGeneration;
-        socket.timeout(5000).emit('chatMessage', text, (error, result) => {
-            if (generation !== socialGeneration) return;
-            if (error || !result?.ok) addChatLine(result?.error || 'Message could not be sent.');
-            else if (chatInput.value.trim() === text) {
-                chatInput.value = '';
-                if (chatForm.contains(document.activeElement)) document.activeElement.blur();
-            }
+    if (chatEnabled) {
+        chatForm.addEventListener('submit', event => {
+            event.preventDefault();
+            if (!socket.connected) return addChatLine('Not connected to the server.');
+            const text = chatInput.value.trim();
+            if (!text) return;
+            const generation = socialGeneration;
+            socket.timeout(5000).emit('chatMessage', text, (error, result) => {
+                if (generation !== socialGeneration) return;
+                if (error || !result?.ok) addChatLine(result?.error || 'Message could not be sent.');
+                else if (chatInput.value.trim() === text) {
+                    chatInput.value = '';
+                    if (chatForm.contains(document.activeElement)) document.activeElement.blur();
+                }
+            });
         });
-    });
-    socket.on('chatMessage', message => addChatLine(`${message.username}: ${message.text}`));
-    socket.on('socialNotice', message => addChatLine(`${message.username} ${message.joined ? 'joined' : 'left'} the server.`));
+        socket.on('chatMessage', message => addChatLine(`${message.username}: ${message.text}`));
+        socket.on('socialNotice', message => addChatLine(`${message.username} ${message.joined ? 'joined' : 'left'} the server.`));
+    }
     socket.on('socialPending', notice => {
         if (notice.error) addChatLine(notice.error);
         if (notice.requests) addChatLine(`You have ${notice.requests} pending friend request(s).`);

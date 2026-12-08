@@ -1,6 +1,6 @@
 'use strict';
 
-const types = new Set(['shaft', 'turn_crank', 'small_gear', 'large_gear']);
+const types = new Set(require('./content.js').componentTypes);
 const gears = new Set(['small_gear', 'large_gear']);
 const axes = new Set(['x', 'y', 'z']);
 const directions = [

@@ -2,9 +2,25 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
 const THREE = require('three');
-const mechanics = require('../mechanics.js');
+const {loadOfficialMechanics, unpackOfficialMechanics} = require('../mods/mechanics-package.js');
+const mechanics = loadOfficialMechanics().runtime;
+const createMechanicalVisuals = require('../mods/mechanics/visuals.js');
+
+test('only the unchanged official mechanics package can be loaded', () => {
+  const file = path.join(__dirname, '..', 'mods', 'mechanics.pixmod');
+  const bytes = fs.readFileSync(file);
+  const entries = unpackOfficialMechanics(bytes);
+  for (const name of ['content.js', 'recipes.js', 'runtime.js', 'visuals.js']) {
+    assert.deepEqual(Buffer.from(entries[name]), fs.readFileSync(path.join(__dirname, '..', 'mods', 'mechanics', name)));
+  }
+  for (const name of Object.keys(entries).filter(name => name.startsWith('textures/'))) {
+    assert.deepEqual(Buffer.from(entries[name]), fs.readFileSync(path.join(__dirname, '..', 'assets', name)));
+  }
+  const tampered = Buffer.from(bytes);
+  tampered[tampered.length - 1] ^= 1;
+  assert.throws(() => unpackOfficialMechanics(tampered), /integrity hash/);
+});
 
 function world(parts) {
   return new Map(parts.map(([x, y, z, placedType, axis = 'x']) => [
@@ -59,17 +75,11 @@ test('turns last one 32 RPM revolution, reject overlapping sources and preserve 
 });
 
 test('mechanical models preserve axis, facing and hit information', () => {
-  const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
-  const start = source.indexOf('        const mechanicalBox =');
-  const end = source.indexOf('        function buildTerrainChunk(', start);
-  const context = vm.createContext({
-    THREE, mechanicalRotors: new Set(), blockKey: mechanics.key,
-    document: {createElement: () => ({getContext: () => ({fillRect() {}})})}
-  });
-  vm.runInContext(source.slice(start, end), context);
+  const createMechanicalModel = createMechanicalVisuals(THREE, new Set(), mechanics.key,
+    {createElement: () => ({getContext: () => ({fillRect() {}})})});
   for (const [type, axis, facing] of [['shaft', 'x', 1], ['turn_crank', 'x', -1],
     ['small_gear', 'y', 1], ['large_gear', 'z', 1]]) {
-    const root = context.createMechanicalModel(type, 2, 3, 4, {axis, facing});
+    const root = createMechanicalModel(type, 2, 3, 4, {axis, facing});
     const direction = new THREE.Vector3(1, 0, 0).applyQuaternion(root.quaternion);
     const expected = new THREE.Vector3(axis === 'x' ? facing : 0, axis === 'y' ? facing : 0, axis === 'z' ? facing : 0);
     assert.ok(direction.distanceTo(expected) < 1e-10);
@@ -86,7 +96,7 @@ test('mechanical models preserve axis, facing and hit information', () => {
   }
   for (const type of ['small_gear', 'large_gear']) {
     for (const axis of ['x', 'y', 'z']) {
-      const root = context.createMechanicalModel(type, 2, 3, 4, {axis});
+      const root = createMechanicalModel(type, 2, 3, 4, {axis});
       root.updateMatrixWorld(true);
       const axle = root.children[0].children.find(mesh => mesh.scale.x === 1);
       assert.ok(axle, `${type} must reach both block faces`);

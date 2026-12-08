@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('three');
+const PixameSkins = require('../player-skins.js');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
 const aimStart = source.indexOf('        function findAimedBlock()');
@@ -44,7 +45,7 @@ test('new key defaults do not replace older saved custom bindings', () => {
   assert.ok(start !== -1 && end !== -1);
   function load(saved) {
     const context = vm.createContext({
-      console, localStorage: {getItem: () => saved === null ? null : JSON.stringify(saved)}
+      console, PixameSkins, localStorage: {getItem: () => saved === null ? null : JSON.stringify(saved)}
     });
     vm.runInContext(source.slice(start, end), context);
     return context.loadGameSettings();
@@ -67,7 +68,7 @@ test('graphics options preserve defaults for older settings and restore saved ch
   const end = source.indexOf('        const gameSettings = loadGameSettings();', start);
   assert.ok(start !== -1 && end !== -1);
   function load(saved) {
-    const context = vm.createContext({console, localStorage: {getItem: () => JSON.stringify(saved)}});
+    const context = vm.createContext({console, PixameSkins, localStorage: {getItem: () => JSON.stringify(saved)}});
     vm.runInContext(source.slice(start, end), context);
     return context.loadGameSettings();
   }
@@ -81,6 +82,8 @@ test('graphics options preserve defaults for older settings and restore saved ch
   assert.equal(saved.pixelatedShadows, true);
   assert.equal(saved.shadowPixelsPerBlock, 16);
   assert.equal(saved.antialias, false);
+  assert.equal(load({skin: 'frost'}).skin, 'frost');
+  assert.equal(load({skin: 'unknown'}).skin, 'classic');
 });
 
 test('new ores require the correct pickaxe and drop the intended item', () => {
@@ -102,7 +105,8 @@ test('protector crafting requires eight stone around one diamond', () => {
   const start = source.indexOf('        const craftingGrid =');
   const end = source.indexOf('        let activePalettePage', start);
   assert.ok(start !== -1 && end !== -1);
-  const context = vm.createContext({PixameEquipment: {recipes: []}, treeSpecies: []});
+  const context = vm.createContext({PixameEquipment: {recipes: []},
+    PixameMechanicalRecipes: require('../mods/mechanics/recipes.js'), treeSpecies: []});
   const recipe = vm.runInContext(`${source.slice(start, end)}\ncraftingRecipes.find(recipe => recipe.id === 'protector')`, context);
   assert.deepEqual(Array.from(recipe.pattern), ['stone', 'stone', 'stone', 'stone', 'diamond', 'stone', 'stone', 'stone', 'stone']);
   assert.deepEqual(JSON.parse(JSON.stringify(recipe.ingredients)), {stone: 8, diamond: 1});
@@ -263,7 +267,7 @@ test('settings categories switch independently and cancel pending key capture', 
   const start = source.indexOf("        const settingsTabs = settingsScreen.querySelectorAll('[data-settings-tab]')");
   const end = source.indexOf("        coordinatesSelect.addEventListener('change'", start);
   assert.ok(start !== -1 && end !== -1);
-  const names = ['controls', 'graphics', 'camera'];
+  const names = ['controls', 'graphics', 'camera', 'room', 'mods'];
   const tabs = names.map(name => ({
     dataset: {settingsTab: name},
     addEventListener(event, callback) { this.click = callback; },
@@ -271,21 +275,128 @@ test('settings categories switch independently and cancel pending key capture', 
   }));
   const pages = names.map(name => ({dataset: {settingsPage: name}, hidden: name !== 'controls'}));
   let renders = 0;
+  let refreshes = 0;
+  const roomSettings = {hidden: false, open: false};
+  const browseButton = {addEventListener() {}};
   const context = vm.createContext({
     settingsScreen: {querySelectorAll: selector => selector === '[data-settings-tab]' ? tabs : pages},
     pendingKeybinding: 'moveForward', settingsMessage: {textContent: 'Press a key'},
-    renderKeybindings: () => { renders++; }
+    renderKeybindings: () => { renders++; }, roomSettings,
+    roomManagement: () => { refreshes++; },
+    document: {getElementById: () => browseButton}
   });
   vm.runInContext(source.slice(start, end), context);
   tabs[1].click();
-  assert.deepEqual(pages.map(page => page.hidden), [true, false, true]);
-  assert.deepEqual(tabs.map(tab => tab['aria-pressed']), ['false', 'true', 'false']);
+  assert.deepEqual(pages.map(page => page.hidden), [true, false, true, true, true]);
+  assert.deepEqual(tabs.map(tab => tab['aria-pressed']), ['false', 'true', 'false', 'false', 'false']);
   assert.equal(context.pendingKeybinding, null);
   assert.equal(context.settingsMessage.textContent, '');
   assert.equal(renders, 1);
   tabs[2].click();
-  assert.deepEqual(pages.map(page => page.hidden), [true, true, false]);
+  assert.deepEqual(pages.map(page => page.hidden), [true, true, false, true, true]);
   assert.equal(renders, 1);
+  tabs[3].click();
+  assert.equal(pages[3].hidden, false);
+  assert.equal(roomSettings.open, true);
+  tabs[3].click();
+  assert.equal(refreshes, 1);
+  roomSettings.hidden = true;
+  tabs[3].click();
+  assert.equal(refreshes, 1);
+});
+
+test('mods settings show verified server status, browse the catalog and report failures', async () => {
+  const start = source.indexOf("        const settingsTabs = settingsScreen.querySelectorAll('[data-settings-tab]')");
+  const end = source.indexOf("        coordinatesSelect.addEventListener('change'", start);
+  const element = () => ({
+    children: [], hidden: false, textContent: '',
+    replaceChildren() { this.children = []; },
+    appendChild(child) { this.children.push(child); },
+    addEventListener(event, callback) { this[event] = callback; },
+    setAttribute(name, value) { this[name] = value; }
+  });
+  const elements = Object.fromEntries(['settings-browse-mods', 'settings-mod-catalog', 'settings-loaded-mods',
+    'settings-available-mods', 'settings-mods-message'].map(id => [id, element()]));
+  elements['settings-mod-catalog'].hidden = true;
+  let response = {ok: true, json: async () => ({loaded: [
+    {id: 'pixame.mechanics', name: 'Mechanics', version: '1.0.0', source: 'official'}
+  ]})};
+  const errors = [];
+  const context = vm.createContext({
+    settingsScreen: {querySelectorAll: () => []},
+    document: {getElementById: id => elements[id], createElement: element},
+    fetch: async () => response, console: {error: (...args) => errors.push(args)}
+  });
+  vm.runInContext(source.slice(start, end), context);
+  await context.refreshSettingsMods();
+  assert.match(elements['settings-loaded-mods'].children[0].textContent, /Mechanics 1\.0\.0.*ACTIVE IN ALL ROOMS/);
+  assert.equal(elements['settings-available-mods'].children.length, 1);
+  elements['settings-browse-mods'].click();
+  assert.equal(elements['settings-mod-catalog'].hidden, false);
+  assert.equal(elements['settings-browse-mods']['aria-expanded'], 'true');
+  response = {ok: false, status: 404};
+  await context.refreshSettingsMods();
+  assert.equal(elements['settings-loaded-mods'].children.length, 0);
+  assert.match(elements['settings-mods-message'].textContent, /Could not load/);
+  assert.equal(errors.length, 1);
+});
+
+test('room settings respond to permission changes and refresh after access is restored', () => {
+  const start = source.indexOf("        socket.on('roomPermissions'");
+  const end = source.indexOf("        socket.on('moderationAction'", start);
+  assert.ok(start !== -1 && end !== -1);
+  let handler;
+  let refreshes = 0;
+  const roomSettings = {hidden: false, open: true};
+  const notice = {hidden: true};
+  const context = vm.createContext({
+    socket: {on(event, callback) { handler = callback; }}, isRoomCreative: false,
+    roomSettings, roomSettingsUnavailable: notice,
+    document: {getElementById: () => ({hidden: false})},
+    roomManagement: () => { refreshes++; }, setAdminStatus() {}, isPlayerAdmin: false,
+    creativeActive: true, setBlockPaletteOpen() {}
+  });
+  vm.runInContext(source.slice(start, end), context);
+  handler({role: 'member', creative: false});
+  assert.equal(roomSettings.hidden, true);
+  assert.equal(notice.hidden, false);
+  handler({role: 'co-owner', creative: false});
+  assert.equal(roomSettings.hidden, false);
+  assert.equal(notice.hidden, true);
+  assert.equal(refreshes, 1);
+});
+
+test('skin selection ignores outdated loads and reports a failed texture', async () => {
+  const start = source.indexOf('        let playerAvatar = null;');
+  const end = source.indexOf('        function updateEquipmentAppearance()', start);
+  assert.ok(start !== -1 && end !== -1);
+  const loads = {};
+  const selected = [];
+  const context = vm.createContext({
+    PixameSkins, selected, gameSettings: {skin: 'classic'},
+    settingsMessage: {textContent: ''}, settingsLoadError: '', roomMessage: {textContent: ''},
+    heldItemArms: {}, socket: {connected: false}, renderInventoryPreview() {}, saveGameSettings() {},
+    console: {error() {}},
+    THREE: {TextureLoader: class {
+      load(url, resolve, progress, reject) { loads[url] = {resolve, reject}; }
+    }}
+  });
+  vm.runInContext(source.slice(start, end), context);
+  vm.runInContext("playerAvatar = {}; avatarFactory = {setSkin: (_, texture) => selected.push(texture)};", context);
+  const old = context.selectPlayerSkin('frost');
+  const current = context.selectPlayerSkin('mechanic');
+  const texture = {image: {width: 64, height: 64}};
+  loads[PixameSkins.catalog.mechanic.path].resolve(texture);
+  await current;
+  loads[PixameSkins.catalog.frost.path].resolve({image: {width: 64, height: 64}});
+  await old;
+  assert.deepEqual(selected, [texture]);
+  assert.equal(context.gameSettings.skin, 'mechanic');
+  const failed = context.selectPlayerSkin('ranger');
+  loads[PixameSkins.catalog.ranger.path].reject(new Error('Network failed'));
+  await failed;
+  assert.equal(context.gameSettings.skin, 'mechanic');
+  assert.match(context.settingsMessage.textContent, /Could not load/);
 });
 
 test('floating joystick scales movement with displacement and resets on release', () => {
@@ -627,10 +738,10 @@ test('remote players receive movement and selected mining hand', () => {
   const end = source.indexOf("        socket.on('state'", start);
   assert.ok(start !== -1 && end !== -1);
   const context = vm.createContext({
-    THREE, standingPlayerEyeHeight: 1.8, crouchedPlayerEyeHeight: 1.5, avatarFactory: {setFacingYaw() {}, setEquipment() {}}
+    THREE, PixameSkins, standingPlayerEyeHeight: 1.8, crouchedPlayerEyeHeight: 1.5, avatarFactory: {setFacingYaw() {}, setEquipment() {}}
   });
   vm.runInContext(source.slice(start, end), context);
-  const remote = {avatar: {root: new THREE.Group()}, lastPosition: new THREE.Vector3(), username: 'Player'};
+  const remote = {avatar: {root: new THREE.Group()}, skin: 'classic', lastPosition: new THREE.Vector3(), username: 'Player'};
   context.updateRemotePlayer(remote, {x: 0.2, y: 1.8, z: 0, braking: true, hand: 'left'});
   assert.equal(remote.animation.moving, true);
   assert.equal(remote.animation.braking, true);

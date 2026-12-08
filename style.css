@@ -1045,6 +1045,11 @@ body.menu-mode #social-panel.social-page-open { bottom: 12px; }
 }
 #room-picker::before { display: none; }
 #room-management-list { max-height: none; }
+#settings-room #room-settings { margin: 0; padding: 0; border: 0; background: transparent; }
+#settings-mods h2 { margin: 0 0 10px; font: bold 13px monospace; }
+#settings-mods-message, #room-settings-message { display: block; margin: 8px 0; }
+.settings-mod-item { margin-bottom: 8px; padding: 8px; border: 1px solid #6f806c; overflow-wrap: anywhere; }
+#settings-mod-catalog { margin-top: 16px; }
 #hotbar-container {
     --hotbar-slot-size: min(52px, calc((100vw - 46px) / 11));
     isolation: isolate;

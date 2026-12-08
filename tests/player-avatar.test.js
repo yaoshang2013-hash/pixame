@@ -43,6 +43,30 @@ test('first-person arm reuses the player skin and sleeve overlay', () => {
   assert.equal(arm.children.length, 2);
 });
 
+test('skin changes are per avatar and preserve armor and first-person shadows', () => {
+  const avatars = factory();
+  const first = avatars.create();
+  const second = avatars.create();
+  const arm = avatars.createFirstPersonArm();
+  const texture = {image: {width: 64, height: 64}};
+  avatars.setEquipment(first, [null, {type: 'iron_chestplate', count: 1}, null, null]);
+  avatars.setFirstPersonEquipment(arm, [null, {type: 'iron_chestplate', count: 1}, null, null]);
+  const armor = first.armor[1][0].material;
+  const armArmor = arm.userData.armorMesh.material;
+  avatars.setShadowOnly(first, true);
+  avatars.setSkin(first, texture);
+  avatars.setFirstPersonSkin(arm, texture);
+  assert.equal(first.limbs.head.children[0].material.map, texture);
+  assert.equal(first.limbs.head.children[0].material.colorWrite, false);
+  assert.notEqual(second.limbs.head.children[0].material.map, texture);
+  assert.equal(arm.children[0].material.map, texture);
+  assert.equal(arm.userData.armorMesh.material, armArmor);
+  avatars.setShadowOnly(first, false);
+  assert.equal(first.limbs.head.children[0].material.map, texture);
+  assert.equal(first.armor[1][0].material, armor);
+  assert.throws(() => avatars.setSkin(first, {image: {width: 32, height: 32}}), /dimensions/);
+});
+
 test('first-person avatar writes neither color nor depth but still casts shadows', () => {
   const avatars = factory();
   const avatar = avatars.create();

@@ -124,6 +124,7 @@ test('metal recipes require the correct workbench and mixed wood is accepted', (
   const itemDefinitions = Object.fromEntries(plankTypes.map(type => [type, {label: type}]));
   const context = vm.createContext({
     treeSpecies: species, plankTypes, itemDefinitions, PixameEquipment: equipment,
+    PixameMechanicalRecipes: require('../mods/mechanics/recipes.js'),
     treeBlockType: (name, part) => `${name}_${part}`
   });
   const recipesStart = source.indexOf('        const craftingGrid =');
@@ -169,6 +170,7 @@ test('different tree species craft their own planks and mixed planks work in rec
   const itemDefinitions = Object.fromEntries(plankTypes.map(type => [type, {label: type}]));
   const context = vm.createContext({
     treeSpecies: species, plankTypes, itemDefinitions, PixameEquipment: equipment,
+    PixameMechanicalRecipes: require('../mods/mechanics/recipes.js'),
     treeBlockType: (name, part) => `${name}_${part}`, craftingGrid: Array(9).fill(null),
     personalCraftingGrid: Array(4).fill(null)
   });
@@ -265,17 +267,25 @@ test('personal crafting result is an icon slot with an accessible label and coun
     querySelector() { return {}; }
   };
   let recipe = null;
+  const cells = [];
   const context = vm.createContext({
     renderEquipmentSlots() {}, renderInventoryPreview() {}, renderInventorySlots() {},
     backpackItems: [], backpackSlots: {}, hotbarItems: [], inventoryHotbarSlots: {},
-    playerCraftGrid: {replaceChildren() {}, appendChild() {}},
+    playerCraftGrid: {replaceChildren() { cells.length = 0; }, appendChild(cell) { cells.push(cell); }},
     personalCraftingGrid: [null, null, null, null], playerCraftOutput: output,
-    document: {createElement: () => ({addEventListener() {}})},
+    document: {createElement: () => ({addEventListener() {}, setAttribute(name, value) { this[name] = value; }, querySelector() { return {}; }})},
     getPersonalCraftingRecipe: () => recipe, canStoreItems: () => true,
     itemDefinitions: {planks: {label: 'Planks'}}, drawItemIcon() {}
   });
 
+  vm.runInContext(source.slice(source.indexOf('        function craftSlotLabel('), source.indexOf('        function refreshCraftingUI()')), context);
   vm.runInContext(source.slice(start, end), context);
+  context.refreshPlayerInventoryUI();
+  assert.equal(cells[0]['aria-label'], 'Crafting slot 1: empty');
+  context.personalCraftingGrid[1] = 'planks';
+  context.refreshPlayerInventoryUI();
+  assert.equal(cells[1]['aria-label'], 'Crafting slot 2: Planks');
+  context.personalCraftingGrid[1] = null;
   context.refreshPlayerInventoryUI();
   assert.equal(output.textContent, '');
   assert.equal(output.disabled, true);
@@ -300,15 +310,23 @@ test('workbench result is an empty slot or an icon with an accessible label', ()
     querySelector() { return {}; }
   };
   let recipe = null;
+  const cells = [];
   const context = vm.createContext({
     workbenchOpen: true, pressWorkbenchOpen: false, renderInventorySlots() {}, backpackItems: [], workbenchBackpackSlots: {},
     hotbarItems: [], workbenchHotbarSlots: {}, craftingGrid: Array(9).fill(null),
-    workbenchCraftGrid: {replaceChildren() {}, appendChild() {}}, workbenchOutput: output,
-    document: {createElement: () => ({addEventListener() {}})},
+    workbenchCraftGrid: {replaceChildren() { cells.length = 0; }, appendChild(cell) { cells.push(cell); }}, workbenchOutput: output,
+    document: {createElement: () => ({addEventListener() {}, setAttribute(name, value) { this[name] = value; }, querySelector() { return {}; }})},
     getManualRecipe: () => recipe, canStoreItems: () => true,
     itemDefinitions: {spruce_planks: {label: 'Spruce Planks'}}, drawItemIcon() {}
   });
+  vm.runInContext(source.slice(source.indexOf('        function craftSlotLabel('), source.indexOf('        function refreshCraftingUI()')), context);
   vm.runInContext(source.slice(start, end), context);
+  context.refreshWorkbenchUI();
+  assert.equal(cells[0]['aria-label'], 'Crafting slot 1: empty');
+  context.craftingGrid[8] = 'spruce_planks';
+  context.refreshWorkbenchUI();
+  assert.equal(cells[8]['aria-label'], 'Crafting slot 9: Spruce Planks');
+  context.craftingGrid[8] = null;
   context.refreshWorkbenchUI();
   assert.equal(output.textContent, '');
   assert.equal(output.disabled, true);

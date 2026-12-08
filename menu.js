@@ -20,18 +20,27 @@ const roomPassword = document.getElementById('menu-room-password');
 const roomPasswordRow = document.getElementById('room-password-row');
 const joinRoomForm = document.getElementById('join-room-form');
 const createRoomForm = document.getElementById('create-room-form');
-const menuAd = document.getElementById('menu-ad');
-const menuAdFrame = document.getElementById('menu-ad-frame');
-const adViewport = window.matchMedia('(min-width: 776px) and (min-height: 600px)');
-let adMarkup = null;
-let adLoading = false;
+const menuAds = [
+    {container: document.getElementById('menu-ad'), frame: document.getElementById('menu-ad-frame'),
+        viewport: window.matchMedia('(min-width: 776px) and (min-height: 600px)'), template: '/menu-ad.html', markup: null, loading: false},
+    {container: document.getElementById('menu-square-ad'), frame: document.getElementById('menu-square-ad-frame'),
+        viewport: window.matchMedia('(min-width: 1280px) and (min-height: 700px)'), template: '/menu-square-ad.html', markup: null, loading: false},
+    {container: document.getElementById('menu-native-ad'), frame: document.getElementById('menu-native-ad-frame'),
+        viewport: window.matchMedia('(min-width: 1600px) and (min-height: 700px)'), template: '/menu-native-ad.html', markup: null, loading: false}
+];
 let session = null;
 let signingUp = false;
 let busy = false;
 let googleStarted = false;
+let roomLists = {public: [], mine: []};
+let roomListTab = 'public';
+let roomListState = 'loading';
+let roomListRequest = 0;
 const socket = io({autoConnect: false, query: {scope: 'menu'}});
 const social = createSocialUI({
     socket,
+    chatEnabled: false,
+    onSocialNotice: notice => { message.textContent = notice; },
     canOpen: () => !!session && !menu.hidden,
     prepareInput: () => {},
     currentRoom: null,
@@ -48,15 +57,12 @@ const social = createSocialUI({
         catch (error) { console.error('Could not save updated name:', error); message.textContent = 'Could not save updated name locally.'; }
     }
 });
+menu.querySelector('.hub-sidebar').insertBefore(document.getElementById('social-panel'), menu.querySelector('.hub-account-actions'));
 window.addEventListener('keydown', event => {
     if (event.isComposing) return;
     if (event.key === 'Escape' && social.isOpen()) {
         social.closeChat();
         event.preventDefault();
-    } else if ((event.code === 'Enter' || event.code === 'KeyT') && !event.repeat &&
-        event.target === document.body && session && !menu.hidden && !social.isOpen()) {
-        event.preventDefault();
-        social.openChat();
     }
 });
 socket.on('connect_error', error => { message.textContent = `Chat connection failed: ${error.message}`; });
@@ -64,6 +70,7 @@ socket.on('moderationAction', ({message: reason}) => {
     socket.disconnect();
     social.reset();
     session = null;
+    resetRoomList();
     localStorage.removeItem(storageKey);
     renderSession();
     message.textContent = reason;
@@ -76,30 +83,32 @@ options.hidden = true;
 
 function updateMenuAd() {
     const home = menu.querySelector('[data-menu-section="home"]');
-    const visible = adViewport.matches && !menu.hidden && !home.hidden;
-    menuAd.hidden = !visible;
-    if (!visible || menuAdFrame.hasAttribute('src')) return;
-    if (adMarkup !== null) {
-        menuAdFrame.src = `data:text/html;charset=utf-8,${encodeURIComponent(adMarkup)}`;
-    } else if (!adLoading) {
-        loadMenuAd();
+    for (const ad of menuAds) {
+        const visible = ad.viewport.matches && !menu.hidden && !home.hidden;
+        ad.container.hidden = !visible;
+        if (!visible || ad.frame.hasAttribute('src')) continue;
+        if (ad.markup !== null) {
+            ad.frame.src = `data:text/html;charset=utf-8,${encodeURIComponent(ad.markup)}`;
+        } else if (!ad.loading) {
+            loadMenuAd(ad);
+        }
     }
 }
 
-async function loadMenuAd() {
-    adLoading = true;
+async function loadMenuAd(ad) {
+    ad.loading = true;
     try {
-        const response = await fetch('/menu-ad.html');
+        const response = await fetch(ad.template);
         if (!response.ok) throw new Error(`Advertisement template returned HTTP ${response.status}`);
-        adMarkup = await response.text();
+        ad.markup = await response.text();
     } catch (error) {
-        console.error('Could not load advertisement template:', error);
+        console.error(`Could not load advertisement template ${ad.template}:`, error);
     } finally {
-        adLoading = false;
+        ad.loading = false;
     }
-    if (adMarkup !== null) updateMenuAd();
+    if (ad.markup !== null) updateMenuAd();
 }
-adViewport.addEventListener('change', updateMenuAd);
+menuAds.forEach(ad => ad.viewport.addEventListener('change', updateMenuAd));
 updateMenuAd();
 
 function showMenuSection(name) {
@@ -109,6 +118,8 @@ function showMenuSection(name) {
     updateMenuAd();
     if (name !== 'play') clearRoomPassword();
     message.textContent = '';
+    document.getElementById('auth-screen').scrollTop = 0;
+    if (name === 'play' && session) refreshRooms(session.token);
 }
 
 function clearRoomPassword() {
@@ -119,8 +130,298 @@ function clearRoomPassword() {
 
 menu.addEventListener('click', event => {
     const button = event.target.closest('button[data-menu-open]');
-    if (button) showMenuSection(button.dataset.menuOpen);
+    if (button) {
+        if (button.dataset.menuOpen === 'market') {
+            setMarketView('discover');
+            if (button.dataset.marketOpen) {
+                marketSearch.value = '';
+                setMarketFilter(button.dataset.marketOpen);
+            }
+        }
+        showMenuSection(button.dataset.menuOpen);
+    }
 });
+
+const marketSearch = document.getElementById('market-search');
+let marketCategory = 'all';
+function matchesMarketCard(card, category, query) {
+    const text = `${card.dataset.hubTitle} ${card.dataset.hubDescription} ${card.dataset.marketCategory} ${card.textContent}`.toLowerCase();
+    return (category === 'all' || card.dataset.marketCategory === category || card.dataset.marketAlias === category) &&
+        text.includes(query.trim().toLowerCase());
+}
+function updateMarketResults() {
+    const cards = [...menu.querySelectorAll('[data-market-category]')];
+    let visible = 0;
+    for (const card of cards) {
+        card.hidden = !matchesMarketCard(card, marketCategory, marketSearch.value);
+        if (!card.hidden) visible++;
+    }
+    document.getElementById('market-result-count').textContent = `${visible} ${visible === 1 ? 'RESOURCE' : 'RESOURCES'}`;
+    document.getElementById('market-empty').hidden = visible !== 0;
+}
+function setMarketFilter(category) {
+    marketCategory = category;
+    menu.querySelectorAll('[data-market-filter]').forEach(button => {
+        button.setAttribute('aria-pressed', String(button.dataset.marketFilter === category));
+    });
+    updateMarketResults();
+}
+function setMarketView(view) {
+    menu.querySelectorAll('.market-views [data-market-view]').forEach(button => {
+        button.setAttribute('aria-pressed', String(button.dataset.marketView === view));
+    });
+    menu.querySelectorAll('[data-market-panel]').forEach(panel => {
+        panel.hidden = panel.dataset.marketPanel !== view;
+    });
+}
+menu.querySelectorAll('[data-market-filter]').forEach(button => {
+    button.addEventListener('click', () => setMarketFilter(button.dataset.marketFilter));
+});
+menu.querySelectorAll('[data-market-view]').forEach(button => {
+    button.addEventListener('click', () => setMarketView(button.dataset.marketView));
+});
+marketSearch.addEventListener('input', updateMarketResults);
+updateMarketResults();
+const detail = document.getElementById('hub-detail');
+const textureSelect = document.getElementById('hub-select-texture');
+const textureMessage = document.getElementById('hub-texture-message');
+const skinControls = document.getElementById('hub-skin-controls');
+const skinSelect = document.getElementById('hub-skin-select');
+const skinButton = document.getElementById('hub-select-skin');
+const skinMessage = document.getElementById('hub-skin-message');
+const loadedSkins = document.getElementById('hub-loaded-skins');
+const officialSkins = document.getElementById('hub-official-skins');
+const skinImport = document.getElementById('hub-import-skin');
+let selectedTexturePack = null;
+let detailTexturePack = null;
+let selectedSkin = null;
+function updateSkinButton() {
+    skinButton.disabled = skinSelect.value === selectedSkin;
+    skinButton.textContent = skinButton.disabled ? 'SELECTED' : 'USE SKIN';
+}
+function showSkinMessage(text) {
+    skinMessage.textContent = text;
+    skinMessage.hidden = false;
+}
+function renderSkinPackages() {
+    selectedSkin = PixameSkins.selected(localStorage);
+    const packages = PixameSkins.packages(localStorage);
+    skinSelect.replaceChildren();
+    loadedSkins.replaceChildren();
+    function option(id, name) {
+        const element = document.createElement('option');
+        element.value = id;
+        element.textContent = name;
+        skinSelect.appendChild(element);
+    }
+    option('classic', 'CLASSIC');
+    if (selectedSkin !== 'classic' && !PixameSkins.custom(selectedSkin)) {
+        option(selectedSkin, `${PixameSkins.catalog[selectedSkin].name} (LEGACY)`);
+    }
+    for (const pack of packages) {
+        option(pack.id, pack.name);
+        const row = document.createElement('div');
+        row.className = 'hub-skin-row';
+        const name = document.createElement('span');
+        name.textContent = pack.name;
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.textContent = 'UNLOAD';
+        remove.addEventListener('click', () => {
+            try {
+                PixameSkins.uninstall(localStorage, pack.id);
+                renderSkinPackages();
+                showSkinMessage('Package unloaded. If it was selected, Classic is now active.');
+            } catch (error) {
+                console.error('Could not unload skin package:', error);
+                showSkinMessage(`Could not unload package: ${error.message}`);
+            }
+        });
+        row.append(name, remove);
+        loadedSkins.appendChild(row);
+    }
+    if (!packages.length) loadedSkins.textContent = 'No skin packages loaded.';
+    skinSelect.value = selectedSkin;
+    skinSelect.disabled = false;
+    updateSkinButton();
+}
+async function installSkinPackage(bytes) {
+    const pack = await PixameSkinPackage.decode(bytes, fflate);
+    PixameSkins.install(localStorage, pack);
+    renderSkinPackages();
+    showSkinMessage(`${pack.name} loaded. Select it above to use it.`);
+}
+for (const id of ['frost', 'mechanic', 'ranger', 'ember']) {
+    const row = document.createElement('div');
+    row.className = 'hub-skin-row';
+    const name = document.createElement('span');
+    name.textContent = PixameSkins.catalog[id].name;
+    const load = document.createElement('button');
+    load.type = 'button';
+    load.textContent = 'LOAD';
+    const download = document.createElement('a');
+    download.href = `/assets/skins/packages/${id}.pixskin`;
+    download.download = `${id}.pixskin`;
+    download.textContent = 'DOWNLOAD';
+    load.addEventListener('click', async () => {
+        load.disabled = true;
+        try {
+            const response = await fetch(download.href);
+            if (!response.ok) throw new Error(`Package request failed: HTTP ${response.status}`);
+            await installSkinPackage(new Uint8Array(await response.arrayBuffer()));
+        } catch (error) {
+            console.error('Could not load official skin package:', error);
+            showSkinMessage(`Could not load package: ${error.message}`);
+        } finally {
+            load.disabled = false;
+        }
+    });
+    row.append(name, load, download);
+    officialSkins.appendChild(row);
+}
+skinImport.addEventListener('change', async () => {
+    const file = skinImport.files[0];
+    if (!file) return;
+    try {
+        if (file.size > PixameSkinPackage.maxArchiveBytes) throw new Error('Skin package must be at most 32 KB.');
+        await installSkinPackage(new Uint8Array(await file.arrayBuffer()));
+    } catch (error) {
+        console.error('Could not import skin package:', error);
+        showSkinMessage(`Could not import package: ${error.message}`);
+    } finally {
+        skinImport.value = '';
+    }
+});
+try {
+    selectedTexturePack = PixameTexturePacks.selected(localStorage);
+} catch (error) {
+    console.error('Could not read the texture pack selection:', error);
+    message.textContent = 'Could not read your texture pack selection. Select a pack again.';
+}
+function updateTexturePackCards() {
+    menu.querySelectorAll('[data-texture-pack]').forEach(card => {
+        card.querySelector('[data-pack-status]').textContent = card.dataset.texturePack === selectedTexturePack ? 'SELECTED' : 'AVAILABLE';
+    });
+}
+updateTexturePackCards();
+menu.querySelectorAll('[data-hub-title]').forEach(button => button.addEventListener('click', () => {
+    document.getElementById('hub-detail-title').textContent = button.dataset.hubTitle;
+    document.getElementById('hub-detail-description').textContent = button.dataset.hubDescription;
+    const meta = document.getElementById('hub-detail-meta');
+    meta.textContent = button.dataset.hubMeta || (button.dataset.marketCategory ? 'CONCEPT SHOWCASE · NOT AVAILABLE FOR DOWNLOAD' : '');
+    meta.hidden = !meta.textContent;
+    detailTexturePack = button.dataset.texturePack || null;
+    textureSelect.hidden = !detailTexturePack;
+    textureSelect.disabled = detailTexturePack === selectedTexturePack;
+    textureSelect.textContent = textureSelect.disabled ? 'SELECTED' : 'USE TEXTURE PACK';
+    textureMessage.hidden = true;
+    textureMessage.textContent = '';
+    skinControls.hidden = button.dataset.hubSkinPicker === undefined;
+    skinMessage.hidden = true;
+    skinMessage.textContent = '';
+    if (!skinControls.hidden) {
+        try {
+            renderSkinPackages();
+        } catch (error) {
+            console.error('Could not read the player skin selection:', error);
+            selectedSkin = null;
+            skinSelect.disabled = true;
+            showSkinMessage('Could not read saved skin packages. Check browser storage.');
+        }
+        if (skinSelect.disabled) skinButton.disabled = true;
+    }
+    detail.showModal();
+}));
+textureSelect.addEventListener('click', () => {
+    if (!detailTexturePack) return;
+    try {
+        PixameTexturePacks.select(localStorage, detailTexturePack);
+        selectedTexturePack = detailTexturePack;
+        updateTexturePackCards();
+        textureSelect.disabled = true;
+        textureSelect.textContent = 'SELECTED';
+        textureMessage.textContent = 'Selected for this browser. It will be used when you enter a room.';
+    } catch (error) {
+        console.error('Could not save the texture pack selection:', error);
+        textureMessage.textContent = 'Could not save the texture pack selection. Check browser storage and try again.';
+    }
+    textureMessage.hidden = false;
+});
+skinSelect.addEventListener('change', () => {
+    skinMessage.hidden = true;
+    updateSkinButton();
+});
+skinButton.addEventListener('click', () => {
+    try {
+        PixameSkins.select(localStorage, skinSelect.value);
+        selectedSkin = skinSelect.value;
+        updateSkinButton();
+        skinMessage.textContent = 'Selected for this browser. It will be used when you enter a room.';
+    } catch (error) {
+        console.error('Could not save the player skin selection:', error);
+        skinMessage.textContent = 'Could not save the skin. Check browser storage and try again.';
+    }
+    skinMessage.hidden = false;
+});
+document.getElementById('hub-detail-close').addEventListener('click', () => detail.close());
+document.getElementById('hub-focus-room').addEventListener('click', () => roomInput.focus());
+document.getElementById('hub-friends').addEventListener('click', () => {
+    if (!socket.connected) {
+        message.textContent = 'Connect to the server to view friends.';
+        return;
+    }
+    document.getElementById('friends-open').click();
+});
+menu.querySelectorAll('[data-room-tab]').forEach(button => button.addEventListener('click', () => {
+    roomListTab = button.dataset.roomTab;
+    menu.querySelectorAll('[data-room-tab]').forEach(tab => tab.setAttribute('aria-pressed', String(tab === button)));
+    renderRoomList();
+}));
+document.getElementById('hub-refresh-rooms').addEventListener('click', () => {
+    if (session) refreshRooms(session.token);
+    else message.textContent = 'Connect to the server to load rooms.';
+});
+
+function renderRoomList() {
+    const list = document.getElementById('hub-room-list');
+    list.replaceChildren();
+    if (roomListState !== 'ready' || roomLists[roomListTab].length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'hub-room-empty';
+        empty.textContent = roomListState === 'loading' ? 'Loading rooms…' :
+            roomListState === 'error' ? 'Could not load rooms. Try refreshing.' :
+            roomListTab === 'mine' ? 'No owned or accessible private rooms yet.' : 'No public rooms to display.';
+        list.append(empty);
+        return;
+    }
+    for (const room of roomLists[roomListTab]) {
+        const card = document.createElement('article');
+        card.className = 'hub-room-card';
+        const kind = document.createElement('small');
+        kind.textContent = room.private ? 'PRIVATE ROOM' : room.requiresPassword ? 'PASSWORD PROTECTED' : 'PUBLIC ROOM';
+        const title = document.createElement('h3');
+        title.textContent = room.id;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = 'JOIN ROOM →';
+        button.disabled = !session || busy;
+        button.addEventListener('click', () => {
+            roomInput.value = room.id;
+            clearRoomPassword();
+            enterRoom(room.id);
+        });
+        card.append(kind, title, button);
+        list.append(card);
+    }
+}
+
+function resetRoomList() {
+    roomListRequest++;
+    roomLists = {public: [], mine: []};
+    roomListState = 'loading';
+    availableRooms.replaceChildren();
+    renderRoomList();
+}
 
 function showMenu() {
     options.hidden = true;
@@ -140,6 +441,7 @@ function renderSession() {
     createRoomForm.querySelector('button').disabled = !session || busy;
     login.hidden = !!session && session.provider !== 'guest';
     logout.hidden = !session || session.provider === 'guest';
+    renderRoomList();
 }
 
 function saveSession(payload) {
@@ -168,19 +470,28 @@ async function requestJson(url, init) {
 }
 
 async function refreshRooms(token) {
+    const request = ++roomListRequest;
+    roomListState = 'loading';
+    renderRoomList();
     try {
         const [publicRooms, ownRooms] = await Promise.all([
             requestJson('/api/rooms'),
             requestJson('/api/rooms/mine', {headers: {Authorization: `Bearer ${token}`}})
         ]);
-        if (session?.token !== token) return;
+        if (session?.token !== token || request !== roomListRequest) return;
+        roomLists = {public: publicRooms, mine: ownRooms};
+        roomListState = 'ready';
         const combined = new Map([...publicRooms, ...ownRooms].map(room => [room.id, room]));
         availableRooms.replaceChildren(...Array.from(combined.values(), room =>
             new Option(`${room.id}${room.private ? ' (PRIVATE)' : room.requiresPassword ? ' (PASSWORD)' : ''}`, room.id)));
         renderSession();
     } catch (error) {
-        if (session?.token !== token) return;
+        if (session?.token !== token || request !== roomListRequest) return;
         console.error('Could not refresh rooms:', error);
+        roomLists = {public: [], mine: []};
+        roomListState = 'error';
+        availableRooms.replaceChildren();
+        renderRoomList();
         message.textContent = 'Could not refresh your room list.';
     }
 }
@@ -229,6 +540,7 @@ async function initialize() {
             } else if (response.status === 401) {
                 localStorage.removeItem(storageKey);
                 session = null;
+                resetRoomList();
             } else {
                 throw new Error('Could not restore the player session.');
             }

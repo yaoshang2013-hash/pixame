@@ -6,9 +6,13 @@ const crypto = require('crypto');
 const { Server } = require('socket.io');
 const { OAuth2Client } = require('google-auth-library');
 const equipment = require('./equipment.js');
+const playerSkins = require('./player-skins.js');
 const { chunkSize } = require('./biomes.js');
 const villageEntities = require('./village-entities.js');
-const mechanics = require('./mechanics.js');
+const {loadOfficialMechanics} = require('./mods/mechanics-package.js');
+const mechanicalPackage = loadOfficialMechanics();
+const mechanics = mechanicalPackage.runtime;
+const mechanicalContent = mechanicalPackage.content;
 
 const app = express();
 const server = http.createServer(app);
@@ -18,6 +22,14 @@ if (saveDirectory === path.resolve(__dirname)) throw new Error('The save directo
 
 app.use(express.json({ limit: '64kb' }));
 app.use('/save-data', (request, response) => response.sendStatus(404));
+app.get('/mods/mechanics/:file', (request, response, next) => {
+  if (!['content.js', 'recipes.js', 'visuals.js'].includes(request.params.file)) return next();
+  response.type('js').send(Buffer.from(mechanicalPackage.entries[request.params.file]));
+});
+app.get('/api/mods', (request, response) => {
+  const {id, name, version} = mechanicalPackage.manifest;
+  response.json({loaded: [{id, name, version, source: 'official'}]});
+});
 app.use((request, response, next) => {
   let pathname;
   try {
@@ -45,10 +57,10 @@ app.use(express.static(__dirname));
 const treeSpecies = ['spruce', 'jungle', 'acacia', 'cherry', 'birch', 'dark_oak'];
 const treeWoodTypes = new Set(['wood', ...treeSpecies.map(species => `${species}_wood`)]);
 const plankTypes = new Set(['planks', ...treeSpecies.map(species => `${species}_planks`)]);
-const blockTypes = new Set(['grass', 'short_grass', 'dirt', 'sand', 'snow', 'stone', 'iron_ore', 'coal_ore', 'gold_ore', 'diamond_ore', 'zinc_ore', 'wood', 'leaves', 'planks', 'crafting_table', 'furnace', 'press_table', ...mechanics.types,
+const blockTypes = new Set(['grass', 'short_grass', 'dirt', 'sand', 'snow', 'stone', 'iron_ore', 'coal_ore', 'gold_ore', 'diamond_ore', 'wood', 'leaves', 'planks', 'crafting_table', 'furnace', ...mechanicalContent.blockTypes,
   'moss_block', 'packed_ice', 'glow_mushroom', 'mushroom_stem', 'relic_stone', 'prism_tile', 'protector',
   ...treeSpecies.flatMap(species => [`${species}_wood`, `${species}_leaves`, `${species}_planks`])]);
-const itemTypes = new Set([...blockTypes, 'iron_ingot', 'gold_ingot', 'zinc_ingot', 'iron_nugget', 'zinc_nugget', 'galvanized_iron_ingot', 'coal', 'diamond', 'wooden_pickaxe', 'stone_pickaxe', 'wooden_axe', 'stone_axe', 'wooden_sword', 'stone_sword', 'torch', ...Object.keys(equipment.definitions)]);
+const itemTypes = new Set([...blockTypes, 'iron_ingot', 'gold_ingot', ...mechanicalContent.itemTypes, 'coal', 'diamond', 'wooden_pickaxe', 'stone_pickaxe', 'wooden_axe', 'stone_axe', 'wooden_sword', 'stone_sword', 'torch', ...Object.keys(equipment.definitions)]);
 const accountSavePath = path.join(saveDirectory, 'accounts.json');
 const playerSavePath = path.join(saveDirectory, 'players.json');
 const furnaceSavePath = path.join(saveDirectory, 'furnace-state.json');
@@ -1100,7 +1112,7 @@ app.post('/api/tribe', requireAccount, (request, response) => {
 });
 
 const smeltDuration = 10000;
-const smeltResults = {iron_ore: 'iron_ingot', gold_ore: 'gold_ingot', zinc_ore: 'zinc_ingot'};
+const smeltResults = {iron_ore: 'iron_ingot', gold_ore: 'gold_ingot', ...mechanicalContent.smeltResults};
 
 function advanceFurnace(furnace, now) {
   let time = furnace.endAt || now;
@@ -1336,12 +1348,47 @@ io.on('connection', socket => {
     });
   }
 
+  let lastSkinUploadAt = 0;
+  let skinRequestsAt = 0;
+  let skinRequests = 0;
+  socket.on('setPlayerSkin', (payload, acknowledge) => {
+    const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
+    if (!room || !payload || !playerSkins.custom(payload.id) || !playerSkins.validPixels(payload.pixels)) {
+      return reply({error: 'Invalid skin data.'});
+    }
+    if (Date.now() - lastSkinUploadAt < 1000) return reply({error: 'Please wait before changing skins.'});
+    lastSkinUploadAt = Date.now();
+    const pixels = Buffer.from(payload.pixels, 'base64');
+    if (pixels.length !== 64 * 64 * 4 || pixels.toString('base64') !== payload.pixels ||
+        `custom-${crypto.createHash('sha256').update(pixels).digest('hex')}` !== payload.id) {
+      return reply({error: 'Invalid skin data.'});
+    }
+    socket.data.customSkin = {id: payload.id, pixels: payload.pixels};
+    reply({ok: true});
+  });
+  socket.on('getPlayerSkin', (payload, acknowledge) => {
+    const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
+    if (!room || !payload || typeof payload.player !== 'string' || payload.player.length > 80 ||
+        !playerSkins.custom(payload.id)) return reply({error: 'Invalid skin request.'});
+    if (Date.now() - skinRequestsAt >= 5000) {
+      skinRequestsAt = Date.now();
+      skinRequests = 0;
+    }
+    if (++skinRequests > 50) return reply({error: 'Too many skin requests.'});
+    const target = io.sockets.sockets.get(payload.player);
+    if (!target || target.data.room !== room || !players[payload.player] ||
+        target.data.customSkin?.id !== payload.id) return reply({error: 'Player skin is unavailable.'});
+    reply({ok: true, pixels: target.data.customSkin.pixels});
+  });
+
   socket.on('move', pos => {
     if (!room) return;
     if (!pos || typeof pos !== 'object' ||
         !['x', 'y', 'z'].every(axis => Number.isFinite(pos[axis]))) return;
     const savedEquipment = room.playerProfiles[account.id]?.equipment;
     players[socket.id] = {...pos, username: account.username, accountId: account.id,
+      skin: playerSkins.valid(pos.skin) && (!playerSkins.custom(pos.skin) ||
+        socket.data.customSkin?.id === pos.skin) ? pos.skin : 'classic',
       equipment: equipment.validEquipment(savedEquipment) ? savedEquipment : [null, null, null, null]};
   });
 

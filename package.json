@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "express": "^5.2.1",
+    "fflate": "^0.8.2",
     "google-auth-library": "^11.3.4",
     "socket.io": "^4.8.3",
     "three": "0.128.0"

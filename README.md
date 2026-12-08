@@ -31,8 +31,10 @@ password account, the new name is also the username for future sign-ins.
 
 ## Rooms
 
-Open START GAME and type a server ID to join; the field suggests public rooms
-and your own or invited lobbies. Use EXIT ROOM to return to the menu. Room
+Open PLAY and type a server ID to join; the field suggests public rooms
+and your own or invited lobbies. The lobby also lists public rooms and rooms
+you own or have access to; select a room to join, or refresh the lists.
+Use EXIT ROOM to return to the menu. Room
 terrain seeds, world edits, furnaces, inventory and player position are independent.
 Return items from crafting grids before exiting. Room saves are stored under
 `save-data/rooms/`; the previous world and player saves are retained separately.
@@ -40,7 +42,7 @@ Return items from crafting grids before exiting. Room saves are stored under
 Enter a positive number (up to 24 digits, without leading zeroes) to join or
 automatically create a numbered public room owned by your account, or type the ID of an existing
 public room. Password-protected rooms request their password when needed.
-CREATE LOBBY under START GAME creates a private named room owned
+CREATE PRIVATE ROOM under PLAY creates a private named room owned
 by the current account; IDs start with a letter and use 3–24 lowercase letters,
 numbers, underscores or hyphens. Existing ownerless numbered rooms stay ownerless.
 The owner and co-owners can change visibility in ROOM
@@ -95,27 +97,42 @@ files and their backups intact and inspect the server error before recovery.
 
 ### Main-menu advertisement
 
-The home menu can load a 728×90 Adsterra banner on viewports at least 776×600.
-The third-party script runs in a sandboxed data-URL iframe with an opaque origin
-and is not loaded during play. Do not replace its data URL with a same-origin
+The home menu can load a 728×90 Adsterra banner on viewports at least 776×600,
+a separate 300×250 advertisement at least 1280×700, and a native advertisement
+in a scrollable 300×250 slot at least 1600×700. The advertisements are hidden
+on other menu pages and are not loaded during play.
+Each third-party script runs in a sandboxed data-URL iframe with an opaque
+origin. Do not replace its data URL with a same-origin
 page while allowing both scripts and same-origin access: that would allow the
 script to access the game page.
-Small screens do not load the banner. Before enabling this for real players,
+Small screens do not load either advertisement. Before enabling this for real players,
 review the provider's age-appropriate content settings, privacy requirements and
 any required consent. Ad blockers or the iframe sandbox may prevent ads from
 appearing; verify the provider's actual delivery without clicking your own ads.
 
 ## Controls and pages
 
+The main-menu buttons use 24×8 pixel animations, scaled proportionally and
+center-cropped to fill each button; reduced-motion preferences show still images
+instead. The home page includes shortcuts to resource categories.
+The lobby resource center lets players select Pixame Classic or Detailed Pixel
+textures. The selection is saved in this browser and applied when entering a
+room; textures missing from Detailed Pixel use Pixame Classic. Other resources
+are examples or concepts. The My Mods page is a preview only: installation, enabling,
+per-room mod selection and compatibility checking are not implemented. It does not
+download, install, sell, or upload resources; existing mechanical content is
+part of the game rather than an installable mod.
 The room options are separate main-menu pages. Settings, inventory, crafting,
 furnaces and the creative palette open over the full screen. The players icon
-sits beside the settings icon, while the chat box stays at the upper left.
+sits beside the settings icon, while the in-game chat box stays at the upper
+left. The lobby has no public chat; friends and private messages remain available.
 In a room, players and special features open in separate centered windows over
 a blurred background. Special features have TP and TRIBE tabs stacked vertically.
 The main menu and inventory windows use pixel-style
 lettering and stepped corners. Inventory, crafting table and furnace windows
 place their functional area above the backpack and hotbar. The personal crafting
 result appears as an item slot; its tooltip identifies the item and quantity.
+Crafting input slots identify their position and contents for assistive tools.
 Settings uses tabs for controls, graphics and camera options; exit the room from its
 upper-left button. Coordinates can be enabled in graphics and display settings
 and show the player's block position at their feet. The hotbar has nine item
@@ -202,6 +219,23 @@ arrange iron and zinc nuggets diagonally in a 2×2 checkerboard (iron in the
 upper-left) to make two galvanized iron ingots.
 
 ## Mechanical components
+
+The experimental official `mods/mechanics.pixmod` contains mechanical definitions,
+recipes, models, server-side transmission logic and textures. The server verifies
+the bundled archive against its built-in SHA-256 hash before loading its code;
+it does not load arbitrary uploaded mods. Mechanical gameplay is still enabled
+in every room. Room-specific selection, unknown-block handling, inventory
+conversion and a general mod loader are not implemented yet.
+In the in-game Settings, MODS shows the official package actually loaded by
+the server and a Browse Mods list. Player-made packages, importing mods and
+installing or disabling mods from this screen are not available yet. Room
+management is in the ROOM SETTINGS category and remains restricted to room
+owners and co-owners.
+
+After changing the mechanical package sources, run
+`node scripts/build-mechanics-pixmod.js` and update the official digest in
+`mods/mechanics-package.js`. The game refuses to start if the bundled package
+is missing or its hash does not match.
 
 On a crafting table, two galvanized iron ingots vertically make four shafts.
 For a turn crank, put a shaft at the top left and planks at the top right and
@@ -382,6 +416,25 @@ selected hand. In first person, the hand and held item bob gently while walking
 and move forward when mining. The invisible first-person body still casts a
 shadow, and arms retract around solid blocks. Sprint braking still affects
 movement but no longer has a separate animation.
+
+In the lobby, open RESOURCE CENTER → MODS → PLAYER SKINS to load, choose or
+unload skin packages. Classic is always available; four official packages can
+be loaded or downloaded there. Imported packages and the selection are stored
+in this browser (at most ten packages); unloading does not delete the original
+file. Other players in the same public or private room can see the chosen skin.
+Importing requires HTTPS or localhost because it uses the browser's secure
+cryptography API.
+The server holds its pixel data only while the player is connected; it does not
+save uploaded skins to the world or account.
+
+A `.pixskin` is a ZIP of at most 32 KB containing exactly `manifest.json` and
+`skin.png` at the root. The manifest is UTF-8 JSON such as
+`{"format":1,"name":"My Skin"}`; names are 1–32 characters. The PNG must be
+64×64 pixels, use the player model's texture layout, and be at most 24 KB.
+Packages contain image data only; scripts and other files are not allowed.
+The official atlases can be regenerated with
+`python scripts/generate-player-skins.py` (requires Pillow), then packaged
+with `node scripts/build-player-skin-packages.js`.
 
 Custom animation playback and the `animation` URL parameter are disabled; the
 original animation assets and conversion tool remain available as source files.

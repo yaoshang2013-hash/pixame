@@ -4,10 +4,19 @@
         const roomId = Object.hasOwn(roomSeeds, requestedRoom) ? requestedRoom : Object.keys(roomSeeds)[0];
         const leaveRoom = document.getElementById('leave-room');
         const roomMessage = document.getElementById('room-message');
+        let texturePack = 'classic';
+        try {
+            texturePack = PixameTexturePacks.selected(localStorage);
+        } catch (error) {
+            console.error('Could not read the texture pack selection:', error);
+            roomMessage.textContent = 'Could not read the texture pack selection; using Pixame Classic.';
+        }
         const roomSwitchScreen = document.getElementById('room-switching');
         const roomInfo = window.pixameRooms.find(room => room.id === roomId);
         const roomSettings = document.getElementById('room-settings');
+        const roomSettingsUnavailable = document.getElementById('room-settings-unavailable');
         roomSettings.hidden = !['owner', 'co-owner'].includes(roomInfo?.role);
+        roomSettingsUnavailable.hidden = !roomSettings.hidden;
         document.getElementById('room-visibility').value = roomInfo?.private ? 'private' : 'public';
         if (requestedRoom && !Object.hasOwn(roomSeeds, requestedRoom)) roomMessage.textContent = `Room unavailable; using ${roomId}.`;
         let roomSwitching = false;
@@ -37,6 +46,7 @@
             cameraSensitivity: 1, mobileControlScale: 1, cameraView: 'first', mobileMode: null,
             shoulderSide: 'right', thirdPersonFacing: 'camera', thirdPersonDistance: 4.5,
             dominantHand: 'right', highRenderRadius: 15, lowRenderRadius: 128, renderScale: 1,
+            skin: 'classic',
             sunRaytrace: false, godrays: false, lightingQuality: 'off', showCoordinates: false,
             shadowsEnabled: true, pixelatedShadows: false, shadowPixelsPerBlock: 8, antialias: true
         };
@@ -166,6 +176,10 @@
                     lowRenderRadius = defaultSettings.lowRenderRadius;
                 }
                 let lightingQuality = saved.lightingQuality === undefined ? defaultSettings.lightingQuality : saved.lightingQuality;
+                if (saved.skin !== undefined && !PixameSkins.valid(saved.skin)) {
+                    console.warn('Invalid saved player skin; using default.');
+                    settingsLoadError = 'Invalid player skin was reset to default.';
+                }
                 if (!lightingLevels.includes(lightingQuality)) {
                     console.warn('Invalid saved lighting quality; using default.');
                     settingsLoadError = 'Invalid lighting quality was reset to default.';
@@ -191,6 +205,7 @@
                         ? Math.max(2, Math.min(8, saved.thirdPersonDistance)) : defaultSettings.thirdPersonDistance,
                     renderScale: [1, 0.75, 0.5].includes(saved.renderScale) ? saved.renderScale : defaultSettings.renderScale,
                     dominantHand: saved.dominantHand === 'left' ? 'left' : defaultSettings.dominantHand,
+                    skin: PixameSkins.valid(saved.skin) ? saved.skin : defaultSettings.skin,
                     sunRaytrace: saved.sunRaytrace === true,
                     godrays: saved.godrays === true,
                     showCoordinates: saved.showCoordinates === true,
@@ -210,6 +225,13 @@
             }
         }
         const gameSettings = loadGameSettings();
+        try {
+            gameSettings.skin = PixameSkins.selected(localStorage);
+        } catch (error) {
+            console.error('Could not read saved skin packages:', error);
+            settingsLoadError = 'Could not load saved skin packages.';
+            gameSettings.skin = 'classic';
+        }
         let perspectiveModeIndex = Math.max(0, perspectiveModes.indexOf(gameSettings.cameraView));
         function isKeyBound(action, event) {
             return gameSettings.keybindings[action].includes(event.code);
@@ -913,12 +935,12 @@
             let failed = false;
             let done = false;
             const canUseCrossOrigin = location.protocol !== 'file:';
-            const prefixes = ['assets/textures/block/'];
             function finish() {
                 if (done) return;
                 done = true;
                 if (failed) {
                     console.warn('Texture pack not found or failed to load — using generated atlas fallback');
+                    roomMessage.textContent = 'Could not load a block texture. Using the generated fallback.';
                 } else {
                     console.log('Texture pack loaded and applied');
                 }
@@ -949,7 +971,7 @@
                     tctx.drawImage(img, sx, sy, size, size, 0, 0, tile, tile);
                     ctx.drawImage(temp, dx, 0);
                 }
-                drawTile('grassBottom', 0);
+                drawTile(texturePack === 'detailed-pixel' ? 'grassSide' : 'grassBottom', 0);
                 drawTile('grassTop', tile);
                 drawTile('grassBottom', tile * 2);
                 drawTile('dirtSide', tile * 3);
@@ -991,33 +1013,22 @@
                 drawAllBlockIcons();
                 finish();
             }
-            // attempt to load each named image, trying multiple common prefixes
             names.forEach(entry => {
-                let tried = 0;
                 const img = new Image();
                 img.crossOrigin = canUseCrossOrigin ? 'anonymous' : '';
-                function tryNextPrefix() {
-                    if (tried >= prefixes.length) {
-                        failed = true;
-                        finish();
-                        return;
-                    }
-                    const src = prefixes[tried] + entry.src;
-                    tried++;
-                    img.onload = () => {
-                        if (done) return;
-                        console.log('Loaded texture', entry.src, 'from', src);
-                        images[entry.key] = img;
-                        loaded += 1;
-                        checkDone();
-                    };
-                    img.onerror = () => {
-                        console.warn('Failed to load', src, '— trying next');
-                        tryNextPrefix();
-                    };
-                    img.src = src;
-                }
-                tryNextPrefix();
+                const src = PixameTexturePacks.url(texturePack, 'block', entry.src.slice(0, -4));
+                img.onload = () => {
+                    if (done) return;
+                    images[entry.key] = img;
+                    loaded += 1;
+                    checkDone();
+                };
+                img.onerror = () => {
+                    console.error('Failed to load texture:', src);
+                    failed = true;
+                    finish();
+                };
+                img.src = src;
             });
         }
         tryLoadMinecraftTextures();
@@ -1113,7 +1124,7 @@
             torch: {label: 'Torch', color: '#f3b44e'}
         };
         Object.assign(itemDefinitions, PixameEquipment.definitions);
-        const mechanicalTypes = new Set(['shaft', 'turn_crank', 'small_gear', 'large_gear']);
+        const mechanicalTypes = new Set(PixameMechanicalContent.componentTypes);
         const placeableBlockTypes = new Set(['grass', 'short_grass', 'dirt', 'sand', 'snow', 'wood', 'leaves', 'stone', 'iron_ore', ...extraOreTypes, 'planks', 'crafting_table', 'furnace', 'relic_stone', 'prism_tile', 'protector', 'press_table', ...mechanicalTypes]);
         for (const type of caveBlockTypes) {
             itemDefinitions[type] = {label: type.replace(/_/g, ' ').replace(/\b\w/g, char => char.toUpperCase()), color: '#888888'};
@@ -1141,6 +1152,9 @@
             wooden_sword: 'wooden_sword',
             stone_sword: 'stone_sword'
         };
+        if (texturePack === 'detailed-pixel') {
+            for (const type of ['coal', 'iron_ingot', 'gold_ingot']) itemImageFileNames[type] = type;
+        }
         for (const type of ['zinc_ingot', 'iron_nugget', 'zinc_nugget', 'galvanized_iron_ingot']) itemImageFileNames[type] = type;
         for (const material of ['iron', 'gold', 'diamond']) {
             itemImageFileNames[`${material}_chestplate`] = `${material === 'gold' ? 'golden' : material}_chestplate`;
@@ -1176,8 +1190,7 @@
                 image.onerror = error => {
                     console.warn(`Failed to load item texture ${type}:`, error);
                 };
-                image.src = type === 'short_grass' || type === 'torch'
-                    ? `assets/textures/block/${fileName}.png` : `assets/textures/item/${fileName}.png`;
+                image.src = PixameTexturePacks.url(texturePack, type === 'short_grass' || type === 'torch' ? 'block' : 'item', fileName);
             }
             return image.complete && image.naturalWidth > 0 ? image : null;
         }
@@ -1873,7 +1886,7 @@
             shortGrassTexture.needsUpdate = true;
         };
         shortGrassImage.onerror = error => console.error('Failed to load short grass texture:', error);
-        shortGrassImage.src = '/assets/textures/block/short_grass.png';
+        shortGrassImage.src = PixameTexturePacks.url(texturePack, 'block', 'short_grass');
         const treeGeometries = Object.fromEntries(treeSpecies.map((species, index) => {
             const log = blockGeo.clone();
             const leaves = blockGeo.clone();
@@ -2158,96 +2171,7 @@
             blocksByType.get(type).push(block);
         }
 
-        const mechanicalBox = new THREE.BoxGeometry(1, 1, 1);
-        const mechanicalDiscs = {
-            small_gear: new THREE.CylinderGeometry(1, 1, 1, 8),
-            large_gear: new THREE.CylinderGeometry(1, 1, 1, 12)
-        };
-        function mechanicalMaterial(rows, colors) {
-            const canvas = document.createElement('canvas');
-            canvas.width = canvas.height = 8;
-            const ctx = canvas.getContext('2d');
-            rows.forEach((row, y) => [...row].forEach((pixel, x) => {
-                ctx.fillStyle = colors[pixel];
-                ctx.fillRect(x, y, 1, 1);
-            }));
-            const texture = new THREE.CanvasTexture(canvas);
-            texture.magFilter = texture.minFilter = THREE.NearestFilter;
-            texture.generateMipmaps = false;
-            return new THREE.MeshStandardMaterial({map: texture, roughness: 1});
-        }
-        const mechanicalWood = mechanicalMaterial([
-            'bbbbbbbb', 'bbbbbbbb', 'aabbbbbb', 'bbbbbbbb',
-            'bbbbccbb', 'bbbbbbbb', 'bbbbbbbb', 'aabbbbbb'
-        ], {a: '#70502e', b: '#805c36', c: '#8b6842'});
-        const mechanicalBorder = mechanicalMaterial(Array(8).fill('aaaaaaaa'), {a: '#604322'});
-        const mechanicalMetal = mechanicalMaterial([
-            'aabbbbcc', 'abbbcccc', 'abcccbcc', 'abcccbcc',
-            'abcccbcc', 'abcccbcc', 'abbbcccc', 'aabbbbcc'
-        ], {a: '#515658', b: '#686e70', c: '#7b8080'});
-        const mechanicalDark = mechanicalMaterial(Array(8).fill('aaaaaaaa'), {a: '#303632'});
-        function createMechanicalModel(type, x, y, z, orientation) {
-            const root = new THREE.Group();
-            root.position.set(x + 0.5, y + 0.5, z + 0.5);
-            const sign = type === 'turn_crank' ? orientation.facing : 1;
-            const direction = new THREE.Vector3(
-                orientation.axis === 'x' ? sign : 0,
-                orientation.axis === 'y' ? sign : 0,
-                orientation.axis === 'z' ? sign : 0
-            );
-            root.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), direction);
-            const rotor = new THREE.Group();
-            rotor.userData.mechanicalKey = blockKey(x, y, z);
-            rotor.userData.mechanicalSign = sign;
-            mechanicalRotors.add(rotor);
-            root.add(rotor);
-            function part(width, height, depth, px, py, pz, material, angle = 0, geometry = mechanicalBox) {
-                const mesh = new THREE.Mesh(geometry, material);
-                mesh.scale.set(width, height, depth);
-                mesh.position.set(px, py, pz);
-                mesh.rotation.x = angle;
-                mesh.userData.worldPos = {x, y, z};
-                mesh.userData.blockType = type;
-                mesh.userData.blockShadowCaster = true;
-                mesh.castShadow = mesh.receiveShadow = true;
-                rotor.add(mesh);
-                return mesh;
-            }
-            if (type === 'shaft') {
-                part(1, 0.23, 0.23, 0, 0, 0, mechanicalMetal);
-            } else if (type === 'turn_crank') {
-                part(0.38, 0.16, 0.16, -0.31, 0, 0, mechanicalMetal);
-                part(0.17, 0.24, 0.24, -0.04, 0, 0, mechanicalDark);
-                part(0.16, 0.52, 0.21, 0.055, 0.20, 0, mechanicalWood);
-                part(0.18, 0.08, 0.23, 0.055, -0.02, 0, mechanicalMetal);
-                part(0.18, 0.08, 0.23, 0.055, 0.42, 0, mechanicalMetal);
-                for (const side of [-1, 1]) {
-                    part(0.014, 0.25, 0.04, side * 0.083 + 0.055, 0.20, 0, mechanicalBorder);
-                    for (const py of [-0.02, 0.42]) part(0.014, 0.035, 0.035, side * 0.097 + 0.055, py, 0, mechanicalDark);
-                }
-                part(0.10, 0.14, 0.14, 0.18, 0.42, 0, mechanicalDark);
-                part(0.30, 0.17, 0.17, 0.37, 0.42, 0, mechanicalMetal);
-                part(0.035, 0.19, 0.19, 0.23, 0.42, 0, mechanicalMetal);
-                part(0.04, 0.19, 0.19, 0.52, 0.42, 0, mechanicalDark);
-            } else {
-                const radius = type === 'large_gear' ? 0.64 : 0.40;
-                const teeth = type === 'large_gear' ? 12 : 8;
-                const rim = radius - 0.085;
-                const body = part(rim + 0.03, 0.22, rim + 0.03, 0, 0, 0, mechanicalWood, 0, mechanicalDiscs[type]);
-                body.rotation.z = Math.PI / 2;
-                for (const side of [-1, 1]) {
-                    part(0.035, rim * 1.38, rim * 1.38, side * 0.115, 0, 0, mechanicalBorder);
-                    part(0.022, rim * 1.18, rim * 1.18, side * 0.138, 0, 0, mechanicalWood);
-                }
-                for (let i = 0; i < teeth; i++) {
-                    const angle = i * Math.PI * 2 / teeth;
-                    part(0.23, 0.23, radius * 0.35, 0,
-                        (radius - 0.01) * Math.cos(angle), (radius - 0.01) * Math.sin(angle), mechanicalWood, angle);
-                }
-                part(1, 0.23, 0.23, 0, 0, 0, mechanicalMetal);
-            }
-            return root;
-        }
+        const createMechanicalModel = createMechanicalVisuals(THREE, mechanicalRotors, blockKey, document);
 
         function buildTerrainChunk(chunkX, chunkZ, lod, caveDetail = false) {
             const chunkGroup = new THREE.Group();
@@ -3338,6 +3262,117 @@
         let playerAvatar = null;
         let avatarFactory = null;
         let inventoryPreview = null;
+        let activePlayerSkin = 'classic';
+        let activeSkinTexture = null;
+        let localSkinRequest = 0;
+        let publishingSkin = null;
+        let publishedSkin = null;
+        let nextRemoteSkinRequest = 0;
+        const skinTextures = new Map();
+
+        function textureFromSkinPixels(pixels) {
+            if (!PixameSkins.validPixels(pixels)) throw new Error('Invalid player skin pixels.');
+            const binary = atob(pixels);
+            if (binary.length !== 64 * 64 * 4) throw new Error('Invalid player skin pixel count.');
+            const rgba = Uint8ClampedArray.from(binary, char => char.charCodeAt(0));
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 64;
+            const context = canvas.getContext('2d');
+            if (!context) throw new Error('Could not create the player skin canvas.');
+            context.putImageData(new ImageData(rgba, 64, 64), 0, 0);
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        function loadPlayerSkin(id, remotePlayerId = null) {
+            if (!PixameSkins.valid(id)) return Promise.reject(new Error('Unknown player skin.'));
+            if (!skinTextures.has(id)) {
+                const promise = new Promise((resolve, reject) => {
+                    if (PixameSkins.custom(id)) {
+                        if (remotePlayerId) {
+                            const now = Date.now();
+                            const wait = Math.max(0, nextRemoteSkinRequest - now);
+                            nextRemoteSkinRequest = Math.max(now, nextRemoteSkinRequest) + 125;
+                            setTimeout(() => {
+                                if (!socket.connected) return reject(new Error('Disconnected before loading player skin.'));
+                                socket.timeout(5000).emit('getPlayerSkin', {player: remotePlayerId, id}, (error, result) => {
+                                    if (error || !result?.ok) return reject(new Error(result?.error || 'Player skin request failed.'));
+                                    try { resolve(textureFromSkinPixels(result.pixels)); } catch (cause) { reject(cause); }
+                                });
+                            }, wait);
+                        } else {
+                            try {
+                                const pack = PixameSkins.packages(localStorage).find(item => item.id === id);
+                                if (!pack) throw new Error('Selected skin package is not loaded.');
+                                resolve(textureFromSkinPixels(pack.pixels));
+                            } catch (error) { reject(error); }
+                        }
+                        return;
+                    }
+                    new THREE.TextureLoader().load(PixameSkins.catalog[id].path, texture => {
+                        if (!texture.image || texture.image.width !== 64 || texture.image.height !== 64) {
+                            texture.dispose();
+                            reject(new Error('Player skin must be 64 by 64 pixels.'));
+                        } else resolve(texture);
+                    }, undefined, reject);
+                }).catch(error => {
+                    skinTextures.delete(id);
+                    throw error;
+                });
+                skinTextures.set(id, promise);
+            }
+            return skinTextures.get(id);
+        }
+
+        function publishActiveSkin() {
+            if (!socket.connected || !PixameSkins.custom(activePlayerSkin)) return;
+            const key = `${socket.id}:${activePlayerSkin}`;
+            if (publishingSkin === key || publishedSkin === key) return;
+            let pack;
+            try {
+                pack = PixameSkins.packages(localStorage).find(item => item.id === activePlayerSkin);
+                if (!pack) throw new Error('Selected skin package is not loaded.');
+            } catch (error) {
+                console.error('Could not share player skin:', error);
+                roomMessage.textContent = 'Could not share your skin with this room.';
+                return;
+            }
+            publishingSkin = key;
+            socket.timeout(5000).emit('setPlayerSkin', {id: pack.id, pixels: pack.pixels}, (error, result) => {
+                if (publishingSkin === key) publishingSkin = null;
+                if (`${socket.id}:${activePlayerSkin}` !== key) return;
+                if (error || !result?.ok) {
+                    console.error('Could not share player skin:', error || result?.error);
+                    roomMessage.textContent = 'Could not share your skin with this room. Rejoin to retry.';
+                } else publishedSkin = key;
+            });
+        }
+
+        async function selectPlayerSkin(id, save = true) {
+            const request = ++localSkinRequest;
+            try {
+                const texture = await loadPlayerSkin(id);
+                if (request !== localSkinRequest) return;
+                avatarFactory.setSkin(playerAvatar, texture);
+                if (inventoryPreview) avatarFactory.setSkin(inventoryPreview.avatar, texture);
+                for (const arm of Object.values(heldItemArms)) avatarFactory.setFirstPersonSkin(arm, texture);
+                activeSkinTexture = texture;
+                activePlayerSkin = id;
+                gameSettings.skin = id;
+                publishActiveSkin();
+                renderInventoryPreview();
+                if (settingsLoadError === 'Could not load that skin. Please try again.') settingsLoadError = '';
+                if (save) saveGameSettings();
+            } catch (error) {
+                if (request !== localSkinRequest) return;
+                console.error('Could not load player skin:', error);
+                gameSettings.skin = activePlayerSkin;
+                settingsMessage.textContent = 'Could not load that skin. Please try again.';
+                if (!save) {
+                    settingsLoadError = settingsMessage.textContent;
+                    roomMessage.textContent = settingsLoadError;
+                }
+            }
+        }
 
         function updateEquipmentAppearance() {
             if (!avatarFactory) return;
@@ -3358,6 +3393,7 @@
                     light.position.set(-2, 4, -4);
                     previewScene.add(light);
                     const avatar = avatarFactory.create();
+                    avatarFactory.setSkin(avatar, activeSkinTexture);
                     previewScene.add(avatar.root);
                     const previewCamera = new THREE.PerspectiveCamera(35, 1, 0.1, 20);
                     previewCamera.position.set(1.7, 1.35, -4.5);
@@ -3393,7 +3429,7 @@
             drawAllBlockIcons();
         };
         grassOverlayImage.onerror = error => console.error('Failed to load grass side overlay:', error);
-        grassOverlayImage.src = '/assets/textures/block/grass_block_side_overlay.png';
+        grassOverlayImage.src = PixameTexturePacks.url(texturePack, 'block', 'grass_block_side_overlay');
 
         Promise.all([
             fetch('/player.json').then(response => {
@@ -3403,6 +3439,8 @@
             new Promise((resolve, reject) => new THREE.TextureLoader().load('/player_texture.png', resolve, undefined, reject))
         ]).then(([model, texture]) => {
             avatarFactory = createPlayerAvatarFactory(THREE, model, texture);
+            activeSkinTexture = texture;
+            skinTextures.set('classic', Promise.resolve(texture));
             playerAvatar = avatarFactory.create();
             scene.add(playerAvatar.root);
             updateEquipmentAppearance();
@@ -3416,6 +3454,7 @@
             }
             heldItemArm = heldItemArms[gameSettings.dominantHand];
             updateEquipmentAppearance();
+            selectPlayerSkin(gameSettings.skin, false);
         }).catch(error => {
             console.error('Failed to load player model or skin:', error);
             roomMessage.textContent = 'Failed to load player model or skin.';
@@ -3883,9 +3922,7 @@
         }
 
         const craftingGrid = Array(9).fill(null);
-        const pressRecipe = {id: 'galvanized_iron_ingot', label: 'Galvanized Iron Ingot',
-            ingredients: {iron_nugget: 2, zinc_nugget: 2}, output: {type: 'galvanized_iron_ingot', count: 2},
-            pattern: ['iron_nugget', 'zinc_nugget', 'zinc_nugget', 'iron_nugget']};
+        const pressRecipe = PixameMechanicalRecipes.press;
         const craftingRecipes = [
             ...PixameEquipment.recipes,
             {id: 'planks', label: 'Oak Planks', ingredients: {wood: 1}, output: {type: 'planks', count: 4}, pattern: ['wood']},
@@ -3897,15 +3934,7 @@
             {id: 'crafting_table', label: 'Crafting Table', ingredients: {planks: 4}, output: {type: 'crafting_table', count: 1}, pattern: ['planks', 'planks', 'planks', 'planks']},
             {id: 'prism_tile', label: 'Prism Tile', ingredients: {relic_stone: 4}, output: {type: 'prism_tile', count: 4}, pattern: ['relic_stone', 'relic_stone', 'relic_stone', 'relic_stone']},
             {id: 'furnace', label: 'Furnace', ingredients: {stone: 8}, output: {type: 'furnace', count: 1}, pattern: ['stone', 'stone', 'stone', 'stone', null, 'stone', 'stone', 'stone', 'stone']},
-            {id: 'press_table', label: 'Press Workbench', ingredients: {planks: 4, iron_ingot: 1, zinc_ingot: 1, stone: 3}, output: {type: 'press_table', count: 1}, pattern: ['planks', 'iron_ingot', 'planks', 'planks', 'zinc_ingot', 'planks', 'stone', 'stone', 'stone']},
-            ...['iron', 'zinc'].flatMap(material => [
-                {id: `${material}_nugget`, label: `${material === 'iron' ? 'Iron' : 'Zinc'} Nuggets`, ingredients: {[`${material}_ingot`]: 1}, output: {type: `${material}_nugget`, count: 9}, pattern: [`${material}_ingot`]},
-                {id: `${material}_ingot`, label: `${material === 'iron' ? 'Iron' : 'Zinc'} Ingot`, ingredients: {[`${material}_nugget`]: 9}, output: {type: `${material}_ingot`, count: 1}, pattern: Array(9).fill(`${material}_nugget`)}
-            ]),
-            {id: 'shaft', label: 'Shaft', ingredients: {galvanized_iron_ingot: 2}, output: {type: 'shaft', count: 4}, pattern: ['galvanized_iron_ingot', 'galvanized_iron_ingot'], patternWidth: 1},
-            {id: 'turn_crank', label: 'Turn Crank', ingredients: {shaft: 1, planks: 2}, output: {type: 'turn_crank', count: 1}, pattern: ['shaft', 'planks', null, 'planks']},
-            {id: 'small_gear', label: 'Small Gear', ingredients: {shaft: 1, planks: 4}, output: {type: 'small_gear', count: 1}, pattern: [null, 'planks', null, 'planks', 'shaft', 'planks', null, 'planks', null]},
-            {id: 'large_gear', label: 'Large Gear', ingredients: {small_gear: 1, planks: 4}, output: {type: 'large_gear', count: 1}, pattern: [null, 'planks', null, 'planks', 'small_gear', 'planks', null, 'planks', null]},
+            ...PixameMechanicalRecipes.crafting,
             {id: 'protector', label: 'Tribe Protector', ingredients: {stone: 8, diamond: 1}, output: {type: 'protector', count: 1}, pattern: ['stone', 'stone', 'stone', 'stone', 'diamond', 'stone', 'stone', 'stone', 'stone']},
             {id: 'wooden_pickaxe', label: 'Wooden Pickaxe', ingredients: {planks: 5}, output: {type: 'wooden_pickaxe', count: 1}, pattern: ['planks', 'planks', 'planks', null, 'planks', null, null, 'planks', null]},
             {id: 'stone_pickaxe', label: 'Stone Pickaxe', ingredients: {stone: 3, planks: 2}, output: {type: 'stone_pickaxe', count: 1}, pattern: ['stone', 'stone', 'stone', null, 'planks', null, null, 'planks', null]},
@@ -3978,6 +4007,10 @@
             showItemNotification();
         }
 
+        function craftSlotLabel(type, index) {
+            return `Crafting slot ${index + 1}: ${type ? itemDefinitions[type].label : 'empty'}`;
+        }
+
         function refreshCraftingUI() {
             if (!craftingReady) return;
             const recipeList = document.getElementById('recipe-list');
@@ -4000,7 +4033,8 @@
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.className = 'craft-cell';
-                button.title = type ? `Return ${itemDefinitions[type].label}` : 'Add selected item';
+                button.title = craftSlotLabel(type, index);
+                button.setAttribute('aria-label', button.title);
                 if (type) {
                     button.innerHTML = '<canvas class="item-icon" width="32" height="32"></canvas><span class="cell-count">1</span>';
                     drawItemIcon(button.querySelector('.item-icon'), type);
@@ -4306,6 +4340,8 @@
                 const cell = document.createElement('button');
                 cell.type = 'button';
                 cell.className = 'craft-cell';
+                cell.title = craftSlotLabel(type, index);
+                cell.setAttribute('aria-label', cell.title);
                 if (type) {
                     cell.innerHTML = '<canvas class="item-icon" width="44" height="44"></canvas><span class="cell-count">1</span>';
                     drawItemIcon(cell.querySelector('.item-icon'), type);
@@ -4389,7 +4425,8 @@
                 const cell = document.createElement('button');
                 cell.type = 'button';
                 cell.className = 'craft-cell';
-                cell.title = type ? `Return ${itemDefinitions[type].label}` : 'Add selected item';
+                cell.title = craftSlotLabel(type, index);
+                cell.setAttribute('aria-label', cell.title);
                 if (type) {
                     cell.innerHTML = '<canvas class="item-icon" width="44" height="44"></canvas><span class="cell-count">1</span>';
                     drawItemIcon(cell.querySelector('.item-icon'), type);
@@ -4897,6 +4934,7 @@
         let tribeMemberIds = new Set();
         const tribeLocations = document.getElementById('tribe-locations');
         const socket = io({autoConnect: false, query: {room: roomId}});
+        socket.on('connect', publishActiveSkin);
         const social = createSocialUI({
             socket, currentRoom: roomId, joinRoom: leaveRoomAndGo,
             canOpen: () => accountReady && authScreen.hidden && !roomSwitching,
@@ -4932,7 +4970,13 @@
             if (!permissions || !['member', 'admin', 'co-owner', 'owner'].includes(permissions.role) ||
                 typeof permissions.creative !== 'boolean') return;
             isRoomCreative = permissions.creative;
+            const couldManageRoom = !roomSettings.hidden;
             roomSettings.hidden = !['owner', 'co-owner'].includes(permissions.role);
+            roomSettingsUnavailable.hidden = !roomSettings.hidden;
+            if (!couldManageRoom && !roomSettings.hidden && !document.getElementById('settings-room').hidden) {
+                if (roomSettings.open) roomManagement(null);
+                else roomSettings.open = true;
+            }
             setAdminStatus(isPlayerAdmin);
             if (!creativeActive) setBlockPaletteOpen(false);
         });
@@ -5099,7 +5143,7 @@
             location.className = 'tribe-location';
             location.hidden = true;
             tribeLocations.appendChild(location);
-            otherPlayers[id] = { avatar, lastPosition: null, animation: {}, tag, nameCanvas, nameTexture, username: null, location, accountId: null };
+            otherPlayers[id] = { id, avatar, skin: 'classic', lastPosition: null, animation: {}, tag, nameCanvas, nameTexture, username: null, location, accountId: null };
             scene.add(avatar.root);
         }
 
@@ -5122,6 +5166,17 @@
 
             const remoteEyeHeight = playerData.crouching ? crouchedPlayerEyeHeight : standingPlayerEyeHeight;
             avatarFactory.setEquipment(remotePlayer.avatar, playerData.equipment);
+            const skin = PixameSkins.valid(playerData.skin) ? playerData.skin : 'classic';
+            if (remotePlayer.skin !== skin) {
+                remotePlayer.skin = skin;
+                loadPlayerSkin(skin, remotePlayer.id).then(texture => {
+                    if (remotePlayer.skin === skin) avatarFactory.setSkin(remotePlayer.avatar, texture);
+                }).catch(error => {
+                    if (remotePlayer.skin !== skin) return;
+                    console.error(`Could not load remote player skin ${skin}:`, error);
+                    roomMessage.textContent = 'Could not load another player’s skin.';
+                });
+            }
             const position = new THREE.Vector3(playerData.x, playerData.y - remoteEyeHeight, playerData.z);
             const isMoving = typeof playerData.moving === 'boolean' ? playerData.moving : !!(remotePlayer.lastPosition &&
                 Math.hypot(remotePlayer.lastPosition.x - position.x, remotePlayer.lastPosition.z - position.z) > 0.01);
@@ -5521,7 +5576,52 @@
                 for (const page of settingsPages) {
                     page.hidden = page.dataset.settingsPage !== tab.dataset.settingsTab;
                 }
+                if (tab.dataset.settingsTab === 'room' && !roomSettings.hidden) {
+                    if (roomSettings.open) roomManagement(null);
+                    else roomSettings.open = true;
+                }
+                if (tab.dataset.settingsTab === 'mods') refreshSettingsMods();
             });
+        }
+        const browseModsButton = document.getElementById('settings-browse-mods');
+        const modCatalog = document.getElementById('settings-mod-catalog');
+        browseModsButton.addEventListener('click', () => {
+            modCatalog.hidden = !modCatalog.hidden;
+            browseModsButton.setAttribute('aria-expanded', String(!modCatalog.hidden));
+        });
+        let settingsModsRequest = 0;
+        async function refreshSettingsMods() {
+            const request = ++settingsModsRequest;
+            const loaded = document.getElementById('settings-loaded-mods');
+            const available = document.getElementById('settings-available-mods');
+            const status = document.getElementById('settings-mods-message');
+            loaded.replaceChildren();
+            available.replaceChildren();
+            status.textContent = 'Loading mod information...';
+            try {
+                const response = await fetch('/api/mods');
+                if (!response.ok) throw new Error(`Mod information returned HTTP ${response.status}`);
+                const result = await response.json();
+                if (request !== settingsModsRequest) return;
+                if (!Array.isArray(result.loaded) || !result.loaded.every(mod =>
+                    mod && typeof mod.id === 'string' && typeof mod.name === 'string' &&
+                    typeof mod.version === 'string' && mod.source === 'official')) {
+                    throw new Error('Invalid mod information from the server.');
+                }
+                for (const mod of result.loaded) {
+                    for (const list of [loaded, available]) {
+                        const item = document.createElement('div');
+                        item.className = 'settings-mod-item';
+                        item.textContent = `${mod.name} ${mod.version} · OFFICIAL · ACTIVE IN ALL ROOMS`;
+                        list.appendChild(item);
+                    }
+                }
+                status.textContent = result.loaded.length ? 'Room-specific mod selection is not available yet.' : 'No mods are loaded.';
+            } catch (error) {
+                if (request !== settingsModsRequest) return;
+                console.error('Could not load mod information:', error);
+                status.textContent = 'Could not load mod information. Reopen this tab to retry.';
+            }
         }
         coordinatesSelect.addEventListener('change', () => {
             gameSettings.showCoordinates = coordinatesSelect.value === 'on';
@@ -5676,7 +5776,9 @@
             setShoulderSide(gameSettings.shoulderSide === 'right' ? 'left' : 'right');
         });
         document.getElementById('settings-reset').addEventListener('click', () => {
+            const skin = gameSettings.skin;
             Object.assign(gameSettings, createDefaultSettings());
+            gameSettings.skin = skin;
             if (heldItemArm) heldItemArm.visible = false;
             heldItemArm = heldItemArms[gameSettings.dominantHand] || null;
             mobileMode = gameSettings.mobileMode === null
@@ -6476,6 +6578,7 @@
                 y: camera.position.y,
                 z: camera.position.z,
                 yaw: avatarYaw,
+                skin: activePlayerSkin,
                 moving: animationMoving,
                 forwardMove,
                 strafeMove,
@@ -6624,8 +6727,9 @@
             adminRequest('/api/admin/rooms', {id: document.getElementById('admin-room-name').value})));
         document.getElementById('room-settings-form').addEventListener('submit', async event => {
             event.preventDefault();
+            const settingsStatus = document.getElementById('room-settings-message');
             if (!accountReady || !socket.connected) {
-                roomMessage.textContent = 'Connect to the room before changing its settings.';
+                settingsStatus.textContent = 'Connect to the room before changing its settings.';
                 return;
             }
             const visibility = document.getElementById('room-visibility').value;
@@ -6639,11 +6743,11 @@
                 const result = await response.json();
                 if (!response.ok) throw new Error(result.error || 'Could not change room settings.');
                 passwordInput.value = '';
-                roomMessage.textContent = result.private ? 'Room is private. Invite friends from the friends tab.' :
+                settingsStatus.textContent = result.private ? 'Room is private. Invite friends from the friends tab.' :
                     result.requiresPassword ? 'Room is public with a password.' : 'Room is public without a password.';
             } catch (error) {
                 console.error('Could not change room settings:', error);
-                roomMessage.textContent = error.message;
+                settingsStatus.textContent = error.message;
             }
         });
         async function roomManagement(action, successMessage = '') {

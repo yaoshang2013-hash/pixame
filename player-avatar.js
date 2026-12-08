@@ -20,15 +20,26 @@
   }
   const parts = new Map(model.models.map(part => [part.part, part]));
   const [textureWidth, textureHeight] = model.textureSize;
-  texture.encoding = THREE.sRGBEncoding;
-  texture.magFilter = THREE.NearestFilter;
-  texture.minFilter = THREE.NearestFilter;
-  texture.generateMipmaps = false;
-  texture.needsUpdate = true;
-  const material = new THREE.MeshLambertMaterial({ map: texture, transparent: true, alphaTest: 0.5 });
-  const shadowOnlyMaterial = material.clone();
-  shadowOnlyMaterial.colorWrite = false;
-  shadowOnlyMaterial.depthWrite = false;
+  const skinMaterials = new WeakMap();
+  function materialsFor(skin) {
+    if (!skin?.image || skin.image.width !== textureWidth || skin.image.height !== textureHeight) {
+      throw new Error('Player model and skin dimensions do not match.');
+    }
+    if (!skinMaterials.has(skin)) {
+      skin.encoding = THREE.sRGBEncoding;
+      skin.magFilter = THREE.NearestFilter;
+      skin.minFilter = THREE.NearestFilter;
+      skin.generateMipmaps = false;
+      skin.needsUpdate = true;
+      const normal = new THREE.MeshLambertMaterial({map: skin, transparent: true, alphaTest: 0.5});
+      const shadow = normal.clone();
+      shadow.colorWrite = false;
+      shadow.depthWrite = false;
+      skinMaterials.set(skin, {normal, shadow});
+    }
+    return skinMaterials.get(skin);
+  }
+  const defaultSkinMaterials = materialsFor(texture);
   const armorMaterials = {};
   for (const [name, color] of Object.entries({iron: 0xc9d1d1, gold: 0xe5b72d, diamond: 0x51d6d2})) {
     const normal = new THREE.MeshLambertMaterial({color});
@@ -90,7 +101,7 @@
     if (parent) parent.add(pivot);
     for (const name of [base, overlay]) {
       const part = geometries.get(name);
-      const mesh = new THREE.Mesh(part.geometry, material);
+      const mesh = new THREE.Mesh(part.geometry, defaultSkinMaterials.normal);
       mesh.position.set(
         (part.center[0] - data.center[0]) / 16,
         (part.center[1] - pivotY) / 16,
@@ -171,7 +182,7 @@
     }
     const armRestX = [limbs.right_arm.position.x, limbs.left_arm.position.x];
     return {
-      root, pose, limbs, armor, armRestX, armTargetX: armRestX.slice(),
+      root, pose, limbs, armor, skinMaterials: defaultSkinMaterials, armRestX, armTargetX: armRestX.slice(),
       phase: 0, miningPhase: 0, moveStrength: 0
     };
   }
@@ -331,11 +342,27 @@
         const armorMaterial = object.userData.armorMaterials;
         object.material = object.userData.armor
           ? armorMaterial ? (shadowOnly ? armorMaterial.shadow : armorMaterial.normal) : object.material
-          : shadowOnly ? shadowOnlyMaterial : material;
+          : shadowOnly ? avatar.skinMaterials.shadow : avatar.skinMaterials.normal;
       }
     });
     avatar.shadowOnly = shadowOnly;
   }
 
-  return { create, createFirstPersonArm, setEquipment, setFirstPersonEquipment, setFacingYaw, setShadowOnly, constrainArms, update, waterPose: createPlayerAvatarFactory.waterPose };
+  function setSkin(avatar, skin) {
+    avatar.skinMaterials = materialsFor(skin);
+    for (const limb of Object.values(avatar.limbs)) {
+      for (const mesh of limb.children) {
+        if (!mesh.userData.armor) mesh.material = avatar.shadowOnly ? avatar.skinMaterials.shadow : avatar.skinMaterials.normal;
+      }
+    }
+  }
+
+  function setFirstPersonSkin(arm, skin) {
+    const material = materialsFor(skin).normal;
+    for (const mesh of arm.children) {
+      if (mesh !== arm.userData.armorMesh) mesh.material = material;
+    }
+  }
+
+  return { create, createFirstPersonArm, setEquipment, setFirstPersonEquipment, setSkin, setFirstPersonSkin, setFacingYaw, setShadowOnly, constrainArms, update, waterPose: createPlayerAvatarFactory.waterPose };
 });
