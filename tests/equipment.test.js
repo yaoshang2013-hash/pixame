@@ -212,7 +212,10 @@ test('different tree species craft their own planks and mixed planks work in rec
   context.personalCraftingGrid.splice(0, 4, 'planks', null, 'planks', null);
   assert.equal(context.getPersonalCraftingRecipe(), null);
   const recipes = vm.runInContext('craftingRecipes', context);
-  for (const id of ['wooden_pickaxe', 'stone_pickaxe', 'wooden_axe', 'stone_axe', 'wooden_sword', 'stone_sword', 'torch', 'coal_torch']) {
+  const cookingStationRecipe = recipes.find(entry => entry.id === 'cooking_station');
+  context.craftingGrid.splice(0, 9, ...cookingStationRecipe.pattern);
+  assert.equal(context.getManualRecipe().output.type, 'cooking_station');
+  for (const id of ['cooking_station', 'wooden_pickaxe', 'stone_pickaxe', 'wooden_axe', 'stone_axe', 'wooden_sword', 'stone_sword', 'torch', 'coal_torch']) {
     const recipe = recipes.find(entry => entry.id === id);
     const counts = {};
     for (const type of recipe.pattern.filter(Boolean)) counts[type] = (counts[type] || 0) + 1;
@@ -313,6 +316,9 @@ test('workbench result is an empty slot or an icon with an accessible label', ()
   const cells = [];
   const context = vm.createContext({
     workbenchOpen: true, pressWorkbenchOpen: false, renderInventorySlots() {}, backpackItems: [], workbenchBackpackSlots: {},
+    cookingWorkbenchOpen: false, cookingRecipes: [],
+    workbenchMain: {hidden: false}, workbenchCookingPanel: {hidden: true},
+    workbenchCookingRecipes: {replaceChildren() {}, appendChild() {}},
     hotbarItems: [], workbenchHotbarSlots: {}, craftingGrid: Array(9).fill(null),
     workbenchCraftGrid: {replaceChildren() { cells.length = 0; }, appendChild(cell) { cells.push(cell); }}, workbenchOutput: output,
     document: {createElement: () => ({addEventListener() {}, setAttribute(name, value) { this[name] = value; }, querySelector() { return {}; }})},

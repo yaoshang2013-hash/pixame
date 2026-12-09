@@ -318,7 +318,7 @@ test('skin archives accept only bounded manifests and 64x64 PNG files', () => {
   wrongSize.writeUInt32BE(128, 16);
   assert.throws(() => packages.unpack(archive({'manifest.json': manifest, 'skin.png': wrongSize}), fflate), /64 by 64/);
   assert.throws(() => packages.unpack(new Uint8Array(32769), fflate), /32 KB/);
-  for (const id of ['frost', 'mechanic', 'ranger', 'ember']) {
+  for (const id of ['frost', 'mechanic', 'ranger', 'ember', 'bunny', 'wayfarer', 'nova', 'street', 'grove']) {
     const bytes = fs.readFileSync(path.join(root, 'assets', 'skins', 'packages', `${id}.pixskin`));
     const unpacked = packages.unpack(bytes, fflate);
     assert.ok(unpacked.name);
@@ -576,102 +576,11 @@ async function stopServer(child) {
   await exited;
 }
 
-test('menu ads load only on a large home screen and hide on other screens', async () => {
+test('main menu does not load advertisements', () => {
   const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-  const squareTemplate = fs.readFileSync(path.join(root, 'menu-square-ad.html'), 'utf8');
-  const nativeTemplate = fs.readFileSync(path.join(root, 'menu-native-ad.html'), 'utf8');
-  assert.match(html, /id="menu-square-ad-frame"[^>]*sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"/s);
-  assert.match(html, /id="menu-native-ad-frame"[^>]*sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"/s);
-  assert.match(squareTemplate, /'height'\s*:\s*250/);
-  assert.match(squareTemplate, /'width'\s*:\s*300/);
-  assert.match(squareTemplate, /https:\/\/bauval\.org\/22\/8720f0288ea41d6e44119471ed368fd9/);
-  assert.match(nativeTemplate, /https:\/\/bauval\.org\/21\/48d62869ea0332b2ed5cdf7f89bdcbb6/);
-  assert.match(nativeTemplate, /id="container-48d62869ea0332b2ed5cdf7f89bdcbb6"/);
   const source = fs.readFileSync(path.join(root, 'menu.js'), 'utf8');
-  const start = source.indexOf('function updateMenuAd()');
-  const end = source.indexOf('function showMenuSection(', start);
-  assert.ok(start !== -1 && end !== -1);
-  const home = {hidden: false};
-  const menu = {hidden: false, querySelector: () => home};
-  function makeAd(template) {
-    let src;
-    return {
-      container: {hidden: true},
-      frame: {hasAttribute: () => src !== undefined, get src() { return src; }, set src(value) { src = value; }},
-      viewport: {matches: false, addEventListener(event, callback) { this.onResize = callback; }},
-      template, markup: null, loading: false
-    };
-  }
-  const banner = makeAd('/menu-ad.html');
-  const square = makeAd('/menu-square-ad.html');
-  const native = makeAd('/menu-native-ad.html');
-  const menuAds = [banner, square, native];
-  const pending = new Map();
-  const fetch = url => new Promise(resolve => { pending.set(url, resolve); });
-  const context = vm.createContext({home, menu, menuAds, fetch});
-  vm.runInContext(source.slice(start, end), context);
-  assert.equal(banner.frame.src, undefined);
-  assert.equal(square.frame.src, undefined);
-  assert.equal(native.frame.src, undefined);
-  banner.viewport.matches = true;
-  banner.viewport.onResize();
-  assert.equal(banner.container.hidden, false);
-  assert.equal(square.container.hidden, true);
-  assert.equal(pending.has('/menu-square-ad.html'), false);
-  assert.equal(pending.has('/menu-native-ad.html'), false);
-  square.viewport.matches = true;
-  square.viewport.onResize();
-  assert.equal(square.container.hidden, false);
-  assert.equal(native.container.hidden, true);
-  native.viewport.matches = true;
-  native.viewport.onResize();
-  assert.equal(native.container.hidden, false);
-  home.hidden = true;
-  context.updateMenuAd();
-  assert.equal(banner.container.hidden, true);
-  assert.equal(square.container.hidden, true);
-  assert.equal(native.container.hidden, true);
-  pending.get('/menu-ad.html')({ok: true, text: async () => '<p>banner</p>'});
-  pending.get('/menu-square-ad.html')({ok: true, text: async () => '<p>square</p>'});
-  pending.get('/menu-native-ad.html')({ok: true, text: async () => '<p>native</p>'});
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(banner.frame.src, undefined);
-  assert.equal(square.frame.src, undefined);
-  assert.equal(native.frame.src, undefined);
-  home.hidden = false;
-  menu.hidden = true;
-  context.updateMenuAd();
-  assert.equal(banner.container.hidden, true);
-  assert.equal(square.container.hidden, true);
-  assert.equal(native.container.hidden, true);
-  menu.hidden = false;
-  context.updateMenuAd();
-  assert.equal(banner.frame.src, `data:text/html;charset=utf-8,${encodeURIComponent('<p>banner</p>')}`);
-  assert.equal(square.frame.src, `data:text/html;charset=utf-8,${encodeURIComponent('<p>square</p>')}`);
-  assert.equal(native.frame.src, `data:text/html;charset=utf-8,${encodeURIComponent('<p>native</p>')}`);
-  native.viewport.matches = false;
-  native.viewport.onResize();
-  assert.equal(native.container.hidden, true);
-  assert.equal(square.container.hidden, false);
-  square.viewport.matches = false;
-  square.viewport.onResize();
-  assert.equal(square.container.hidden, true);
-  assert.equal(banner.container.hidden, false);
-
-  const retry = makeAd('/retry.html');
-  retry.viewport.matches = true;
-  context.menuAds = [retry];
-  const errors = [];
-  context.console = {error: (...args) => errors.push(args)};
-  context.fetch = async () => ({ok: false, status: 503});
-  context.updateMenuAd();
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(retry.frame.src, undefined);
-  assert.equal(errors.length, 1);
-  context.fetch = async () => ({ok: true, text: async () => '<p>retry</p>'});
-  context.updateMenuAd();
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(retry.frame.src, `data:text/html;charset=utf-8,${encodeURIComponent('<p>retry</p>')}`);
+  assert.doesNotMatch(html, /id="menu-(?:square-|native-)?ad(?:-frame)?"/);
+  assert.doesNotMatch(source, /menu-(?:square-|native-)?ad\.html|updateMenuAd|loadMenuAd/);
 });
 
 test('corrupt legacy saves prevent startup without changing the files', {timeout: 30000}, async t => {
@@ -2196,7 +2105,7 @@ test('numbered and owned rooms enforce access and preserve invitations across re
   assert.ok(!fs.readFileSync(path.join(directory, 'rooms.json'), 'utf8').includes('anotherpassword'));
 });
 
-test('tree species, cave blocks, relic blocks and short grass survive profile and world saves', async t => {
+test('tree species, wild plants, cooking items and cooking stations survive profile and world saves', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pixame-species-test-'));
   const port = await unusedPort();
   let server = await startServer(directory, port);
@@ -2216,8 +2125,11 @@ test('tree species, cave blocks, relic blocks and short grass survive profile an
   const profile = {
     hotbarItems: [{ type: 'spruce_wood', count: 3 }, { type: 'cherry_leaves', count: 2 },
       { type: 'packed_ice', count: 1 }, { type: 'short_grass', count: 3 },
-      { type: 'relic_stone', count: 2 }, { type: 'prism_tile', count: 1 }, {type: 'spruce_planks', count: 3}, null],
-    backpackItems: [...treeTypes.map(type => ({ type, count: 1 })), ...Array(27 - treeTypes.length).fill(null)],
+      { type: 'relic_stone', count: 2 }, { type: 'prism_tile', count: 1 }, {type: 'spruce_planks', count: 3}, {type: 'cooking_station', count: 1}],
+    backpackItems: [...treeTypes.map(type => ({ type, count: 1 })),
+      {type: 'tomato', count: 1}, {type: 'cucumber', count: 2}, {type: 'wheat', count: 3},
+      {type: 'lettuce', count: 1}, {type: 'leafy_salad', count: 1}, null,
+      {type: 'garden_salad', count: 1}, {type: 'tomato_soup', count: 1}, {type: 'flatbread', count: 1}],
     selectedHotbarIndex: 0, position: { x: 1, y: 10, z: 2 }
   };
   let auth = { Authorization: `Bearer ${login.token}` };
@@ -2231,10 +2143,11 @@ test('tree species, cave blocks, relic blocks and short grass survive profile an
     return { socket, edits: (await edits)[0] };
   }
   const first = await connect(login.token);
-  const edits = [...treeTypes, 'packed_ice', 'moss_block', 'glow_mushroom', 'mushroom_stem', 'short_grass', 'relic_stone', 'prism_tile', 'furnace']
+  const edits = [...treeTypes, 'packed_ice', 'moss_block', 'glow_mushroom', 'mushroom_stem',
+    'short_grass', 'tall_grass', 'fern', 'wild_tomato', 'wild_cucumber', 'wild_lettuce', 'relic_stone', 'prism_tile', 'furnace', 'cooking_station']
     .map((placedType, x) => ({ x, y: 2, z: 1, removed: placedType === 'short_grass', placedType }));
   for (const edit of edits) assert.deepEqual(await first.socket.timeout(3000).emitWithAck('blockEdit', edit), { ok: true });
-  const furnace = edits[edits.length - 1];
+  const furnace = edits.find(edit => edit.placedType === 'furnace');
   const fuel = await post('/api/furnace', {
     ...furnace, action: 'insert', slot: 'fuel', container: 'hotbarItems', index: 0, profile, revision: 1
   }, auth);
@@ -2250,6 +2163,29 @@ test('tree species, cave blocks, relic blocks and short grass survive profile an
   }, auth);
   assert.equal(plankFuel.status, 200);
   assert.equal((await plankFuel.json()).furnace.fuel.type, 'spruce_planks');
+  const harvestedEdit = {x: 100, y: 2, z: 1, removed: true, placedType: null};
+  const harvested = await first.socket.timeout(3000).emitWithAck('blockEdit', {
+    ...harvestedEdit, harvestedType: 'fern', expected: {removed: false, placedType: null}
+  });
+  assert.equal(harvested.ok, true);
+  assert.deepEqual(harvested.edit, harvestedEdit);
+  if (harvested.drop) assert.equal(harvested.drop, 'wheat');
+  const wildCropEdit = {x: 101, y: 2, z: 1, removed: true, placedType: null};
+  const cropHarvest = await first.socket.timeout(3000).emitWithAck('blockEdit', {
+    ...wildCropEdit, harvestedType: 'wild_tomato', expected: {removed: false, placedType: null}
+  });
+  assert.equal(cropHarvest.drop, 'tomato');
+  const lettuceEdit = {x: 103, y: 2, z: 1, removed: true, placedType: null};
+  const lettuceHarvest = await first.socket.timeout(3000).emitWithAck('blockEdit', {
+    ...lettuceEdit, harvestedType: 'wild_lettuce', expected: {removed: false, placedType: null}
+  });
+  assert.equal(lettuceHarvest.drop, 'lettuce');
+  assert.match((await first.socket.timeout(3000).emitWithAck('blockEdit', {
+    x: 102, y: 2, z: 1, removed: true, placedType: null, harvestedType: 'stone'
+  })).error, /Invalid world edit/);
+  edits.push(harvestedEdit);
+  edits.push(wildCropEdit);
+  edits.push(lettuceEdit);
   first.socket.disconnect();
   await stopServer(server);
   server = await startServer(directory, port);
@@ -2260,8 +2196,16 @@ test('tree species, cave blocks, relic blocks and short grass survive profile an
   assert.equal(login.profile.hotbarItems[3].type, 'short_grass');
   assert.equal(login.profile.hotbarItems[4].type, 'relic_stone');
   assert.equal(login.profile.hotbarItems[5].type, 'prism_tile');
+  assert.equal(login.profile.hotbarItems[7].type, 'cooking_station');
+  assert.deepEqual(login.profile.backpackItems.slice(-3).map(item => item.type),
+    ['garden_salad', 'tomato_soup', 'flatbread']);
   assert.equal(login.profile.hotbarItems[6].type, 'spruce_planks');
   assert.deepEqual(login.profile.backpackItems.slice(0, treeTypes.length).map(item => item.type), treeTypes);
+  assert.equal(login.profile.backpackItems[treeTypes.length].type, 'tomato');
+  assert.equal(login.profile.backpackItems[treeTypes.length + 1].type, 'cucumber');
+  assert.equal(login.profile.backpackItems[treeTypes.length + 2].type, 'wheat');
+  assert.equal(login.profile.backpackItems[treeTypes.length + 3].type, 'lettuce');
+  assert.equal(login.profile.backpackItems[treeTypes.length + 4].type, 'leafy_salad');
   auth = {Authorization: `Bearer ${login.token}`};
   const restoredFuel = await post('/api/furnace', {...furnace, action: 'view'}, auth);
   assert.equal((await restoredFuel.json()).furnace.fuel.type, 'spruce_planks');
@@ -2329,7 +2273,8 @@ test('rooms isolate players, world edits, furnaces and player profiles across re
   assert.deepEqual((await observed)[0], edit);
   await new Promise(resolve => setTimeout(resolve, 200));
   assert.equal(leakedEdit, false);
-  first.socket.emit('move', { x: 2, y: 3, z: 4, swimming: true, floating: true, skin: 'frost' });
+  first.socket.emit('move', { x: 2, y: 3, z: 4, swimming: true, floating: true, skin: 'frost',
+    outfit: {model: 'robot', accessory: 'wings', extra: 'ignored'} });
   const peerState = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Missing room player state')), 3000);
     peer.socket.on('state', state => {
@@ -2343,7 +2288,35 @@ test('rooms isolate players, world edits, furnaces and player profiles across re
   assert.equal(peerState[first.socket.id].swimming, true);
   assert.equal(peerState[first.socket.id].floating, true);
   assert.equal(peerState[first.socket.id].skin, 'frost');
-  first.socket.emit('move', {x: 2, y: 3, z: 4, skin: '../untrusted'});
+  assert.deepEqual(peerState[first.socket.id].outfit, {model: 'robot', accessory: 'wings'});
+  first.socket.emit('move', {x: 2, y: 3, z: 4, outfit: {model: 'fox', accessory: 'bunny'}});
+  const foxState = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Missing 3D outfit')), 3000);
+    const handler = state => {
+      if (state[first.socket.id]?.outfit?.model !== 'fox') return;
+      clearTimeout(timer);
+      peer.socket.off('state', handler);
+      resolve(state);
+    };
+    peer.socket.on('state', handler);
+  });
+  assert.deepEqual(foxState[first.socket.id].outfit, {model: 'fox', accessory: 'bunny'});
+  for (const model of ['guardian', 'frost', 'comet']) {
+    first.socket.emit('move', {x: 2, y: 3, z: 4, outfit: {model, accessory: 'wings'}});
+    const state = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`Missing ${model} outfit`)), 3000);
+      const handler = state => {
+        if (state[first.socket.id]?.outfit?.model !== model) return;
+        clearTimeout(timer);
+        peer.socket.off('state', handler);
+        resolve(state);
+      };
+      peer.socket.on('state', handler);
+    });
+    assert.deepEqual(state[first.socket.id].outfit, {model, accessory: 'wings'});
+  }
+  first.socket.emit('move', {x: 2, y: 3, z: 4, skin: '../untrusted',
+    outfit: {model: '../untrusted', accessory: 'wings'}});
   const invalidSkinState = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Missing sanitized player skin')), 3000);
     const handler = state => {
@@ -2355,6 +2328,7 @@ test('rooms isolate players, world edits, furnaces and player profiles across re
     peer.socket.on('state', handler);
   });
   assert.equal(invalidSkinState[first.socket.id].skin, 'classic');
+  assert.deepEqual(invalidSkinState[first.socket.id].outfit, {model: 'none', accessory: 'none'});
   const otherState = (await once(second.socket, 'state'))[0];
   assert.equal(otherState[first.socket.id], undefined);
   assert.deepEqual(await first.socket.timeout(3000).emitWithAck('roomSwitchBarrier'), { ok: true });

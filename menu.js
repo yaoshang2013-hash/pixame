@@ -20,14 +20,6 @@ const roomPassword = document.getElementById('menu-room-password');
 const roomPasswordRow = document.getElementById('room-password-row');
 const joinRoomForm = document.getElementById('join-room-form');
 const createRoomForm = document.getElementById('create-room-form');
-const menuAds = [
-    {container: document.getElementById('menu-ad'), frame: document.getElementById('menu-ad-frame'),
-        viewport: window.matchMedia('(min-width: 776px) and (min-height: 600px)'), template: '/menu-ad.html', markup: null, loading: false},
-    {container: document.getElementById('menu-square-ad'), frame: document.getElementById('menu-square-ad-frame'),
-        viewport: window.matchMedia('(min-width: 1280px) and (min-height: 700px)'), template: '/menu-square-ad.html', markup: null, loading: false},
-    {container: document.getElementById('menu-native-ad'), frame: document.getElementById('menu-native-ad-frame'),
-        viewport: window.matchMedia('(min-width: 1600px) and (min-height: 700px)'), template: '/menu-native-ad.html', markup: null, loading: false}
-];
 let session = null;
 let signingUp = false;
 let busy = false;
@@ -81,41 +73,10 @@ if (requestedRoom) roomInput.value = requestedRoom;
 menu.hidden = false;
 options.hidden = true;
 
-function updateMenuAd() {
-    const home = menu.querySelector('[data-menu-section="home"]');
-    for (const ad of menuAds) {
-        const visible = ad.viewport.matches && !menu.hidden && !home.hidden;
-        ad.container.hidden = !visible;
-        if (!visible || ad.frame.hasAttribute('src')) continue;
-        if (ad.markup !== null) {
-            ad.frame.src = `data:text/html;charset=utf-8,${encodeURIComponent(ad.markup)}`;
-        } else if (!ad.loading) {
-            loadMenuAd(ad);
-        }
-    }
-}
-
-async function loadMenuAd(ad) {
-    ad.loading = true;
-    try {
-        const response = await fetch(ad.template);
-        if (!response.ok) throw new Error(`Advertisement template returned HTTP ${response.status}`);
-        ad.markup = await response.text();
-    } catch (error) {
-        console.error(`Could not load advertisement template ${ad.template}:`, error);
-    } finally {
-        ad.loading = false;
-    }
-    if (ad.markup !== null) updateMenuAd();
-}
-menuAds.forEach(ad => ad.viewport.addEventListener('change', updateMenuAd));
-updateMenuAd();
-
 function showMenuSection(name) {
     menu.querySelectorAll('[data-menu-section]').forEach(section => {
         section.hidden = section.dataset.menuSection !== name;
     });
-    updateMenuAd();
     if (name !== 'play') clearRoomPassword();
     message.textContent = '';
     document.getElementById('auth-screen').scrollTop = 0;
@@ -195,8 +156,9 @@ const skinImport = document.getElementById('hub-import-skin');
 let selectedTexturePack = null;
 let detailTexturePack = null;
 let selectedSkin = null;
+let selectedSkinModel = null;
 function updateSkinButton() {
-    skinButton.disabled = skinSelect.value === selectedSkin;
+    skinButton.disabled = skinSelect.value === selectedSkin && selectedSkinModel === 'none';
     skinButton.textContent = skinButton.disabled ? 'SELECTED' : 'USE SKIN';
 }
 function showSkinMessage(text) {
@@ -205,6 +167,7 @@ function showSkinMessage(text) {
 }
 function renderSkinPackages() {
     selectedSkin = PixameSkins.selected(localStorage);
+    selectedSkinModel = PixameSuperOutfits.selected(localStorage).model;
     const packages = PixameSkins.packages(localStorage);
     skinSelect.replaceChildren();
     loadedSkins.replaceChildren();
@@ -305,6 +268,7 @@ function updateTexturePackCards() {
 }
 updateTexturePackCards();
 menu.querySelectorAll('[data-hub-title]').forEach(button => button.addEventListener('click', () => {
+    if (button.dataset.wardrobeOpen !== undefined) return;
     document.getElementById('hub-detail-title').textContent = button.dataset.hubTitle;
     document.getElementById('hub-detail-description').textContent = button.dataset.hubDescription;
     const meta = document.getElementById('hub-detail-meta');
@@ -353,13 +317,16 @@ skinSelect.addEventListener('change', () => {
 });
 skinButton.addEventListener('click', () => {
     try {
+        const outfit = PixameSuperOutfits.selected(localStorage);
         PixameSkins.select(localStorage, skinSelect.value);
+        PixameSuperOutfits.select(localStorage, {...outfit, model: 'none'});
         selectedSkin = skinSelect.value;
+        selectedSkinModel = 'none';
         updateSkinButton();
         skinMessage.textContent = 'Selected for this browser. It will be used when you enter a room.';
     } catch (error) {
         console.error('Could not save the player skin selection:', error);
-        skinMessage.textContent = 'Could not save the skin. Check browser storage and try again.';
+        skinMessage.textContent = 'Could not save the complete selection. Check browser storage and try again.';
     }
     skinMessage.hidden = false;
 });
@@ -584,7 +551,6 @@ document.getElementById('rename-form').addEventListener('submit', async event =>
 login.addEventListener('click', () => {
     menu.hidden = true;
     options.hidden = false;
-    updateMenuAd();
     social.closeChat();
     document.getElementById('social-panel').hidden = true;
     message.textContent = '';

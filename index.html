@@ -9,11 +9,13 @@
     <link rel="stylesheet" href="/hub.css">
     <script src="/node_modules/three/build/three.min.js"></script>
     <script src="/equipment.js"></script>
+    <script src="/cooking-content.js"></script>
     <script src="/mods/mechanics/content.js"></script>
     <script src="/mods/mechanics/recipes.js"></script>
     <script src="/mods/mechanics/visuals.js"></script>
     <script src="/node_modules/fflate/umd/index.js"></script>
     <script src="/player-skins.js"></script>
+    <script src="/super-outfits.js"></script>
     <script src="/skin-package.js"></script>
     <script src="/player-avatar.js"></script>
     <script src="/pixel-shadows.js"></script>
@@ -79,16 +81,6 @@
                                 <button type="button" data-menu-open="market" data-market-open="maps"><span class="home-discover-art discover-maps"><img src="/assets/textures/block/oak_planks.png" alt=""></span><span><strong>MAPS</strong><small>Future ideas →</small></span></button>
                             </nav>
                         </div>
-                        <aside id="menu-square-ad" aria-label="Advertisement" hidden>
-                            <span>ADVERTISEMENT</span>
-                            <iframe id="menu-square-ad-frame" title="Advertisement" width="300" height="250"
-                                sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"></iframe>
-                        </aside>
-                        <aside id="menu-native-ad" aria-label="Advertisement" hidden>
-                            <span>ADVERTISEMENT</span>
-                            <iframe id="menu-native-ad-frame" title="Advertisement" width="300" height="250"
-                                sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"></iframe>
-                        </aside>
                     </section>
                     <section class="hub-page" data-menu-section="play" hidden>
                         <header class="hub-topbar"><div><strong>WORLDS &amp; ROOMS</strong><small>Explore with your friends</small></div></header>
@@ -163,8 +155,8 @@
                             <button class="hub-card" type="button" data-market-category="mods" data-hub-title="CREATIVE BUILDING TOOLS" data-hub-description="A future mod concept; not implemented or available for download.">
                                 <div class="hub-art textures"><span class="hub-status planned">CONCEPT</span><div class="hub-tiles"><img alt="" src="/assets/textures/block/diamond_ore.png"><img alt="" src="/assets/textures/block/crafting_table_top.png"><img alt="" src="/assets/textures/block/gold_block.png"></div></div><div class="hub-card-body"><strong>CREATIVE BUILDING TOOLS</strong><p>Imagine new building possibilities.</p><span>MOD · CONCEPT →</span></div>
                             </button>
-                            <button class="hub-card" type="button" data-market-category="mods" data-hub-title="FARM &amp; KITCHEN" data-hub-description="An idea for growing ingredients and cooking meals. Farming, chickens and cooking are not implemented yet." data-hub-meta="MOD · FUTURE CONCEPT">
-                                <div class="hub-art autumn"><span class="hub-status planned">CONCEPT</span><div class="hub-tiles"><img alt="" src="/assets/textures/block/wheat_stage7.png"><img alt="" src="/assets/textures/block/crafting_table_top.png"><img alt="" src="/assets/textures/block/oak_planks.png"></div></div><div class="hub-card-body"><strong>FARM &amp; KITCHEN</strong><p>Imagine growing ingredients and making meals.</p><span>MOD · CONCEPT →</span></div>
+                            <button class="hub-card" type="button" data-market-category="mods" data-hub-title="WILD COOKING" data-hub-description="Wild tomatoes, cucumbers and lettuce grow on grassy terrain; grass has a 10% chance to drop wheat. Craft a Cooking Station from four stone and four planks at a Crafting Table, place it, and right-click to make Garden Salad, Leafy Salad, Tomato Soup or Flatbread. Dishes have no hunger or healing effects. Crop planting and chickens are still future ideas." data-hub-meta="GAMEPLAY · AVAILABLE IN GAME">
+                                <div class="hub-art autumn"><span class="hub-status">IN GAME</span><div class="hub-tiles"><img alt="" src="/assets/textures/block/wheat_stage7.png"><img alt="" src="/assets/textures/block/crafting_table_top.png"><img alt="" src="/assets/textures/block/oak_planks.png"></div></div><div class="hub-card-body"><strong>WILD COOKING</strong><p>Harvest wild ingredients and make three dishes.</p><span>GAMEPLAY · OPEN →</span></div>
                             </button>
                             <button class="hub-card" type="button" data-market-category="mods" data-hub-title="MECHANICAL KITCHEN" data-hub-description="A future compatibility idea connecting machinery and cooking. Neither the integration nor the cooking mod is implemented." data-hub-meta="COMPATIBILITY · FUTURE CONCEPT">
                                 <div class="hub-art workshop"><span class="hub-status planned">CONCEPT</span><div class="hub-tiles"><img alt="" src="/assets/textures/block/iron_block.png"><img alt="" src="/assets/textures/block/press_front.png"><img alt="" src="/assets/textures/block/wheat_stage7.png"></div></div><div class="hub-card-body"><strong>MECHANICAL KITCHEN</strong><p>Imagine machines helping in the kitchen.</p><span>COMPATIBILITY · CONCEPT →</span></div>
@@ -172,12 +164,15 @@
                             <button class="hub-card" type="button" data-market-category="mods" data-market-alias="skins" data-hub-skin-picker data-hub-title="PLAYER SKINS" data-hub-description="Load, choose and remove skin packages. Other players in your room can see your active skin." data-hub-meta="SKIN PACKAGES · IMAGE DATA ONLY">
                                 <div class="hub-art mods"><span class="hub-status">AVAILABLE</span><div class="hub-tiles"><div class="hub-avatar" aria-hidden="true"></div></div></div><div class="hub-card-body"><strong>PLAYER SKINS</strong><p>Load skin packages for your character.</p><span>SKIN · MANAGE →</span></div>
                             </button>
+                            <button class="hub-card" type="button" data-market-category="mods" data-market-alias="skins" data-wardrobe-open data-hub-title="WARDROBE" data-hub-description="Preview original characters and 3D accessories." data-hub-meta="COSMETICS · FREE TO TRY">
+                                <div class="hub-art workshop"><span class="hub-status">FREE TO TRY</span><div class="hub-tiles"><div class="hub-avatar" aria-hidden="true"></div></div></div><div class="hub-card-body"><strong>WARDROBE</strong><p>Try on characters and 3D accessories.</p><span>OPEN WARDROBE →</span></div>
+                            </button>
                             <button class="hub-card" type="button" data-market-category="maps" data-hub-title="FOREST ADVENTURE" data-hub-description="A future map concept; not an existing downloadable map.">
                                 <div class="hub-art textures"><span class="hub-status planned">CONCEPT</span><div class="hub-tiles"><img alt="" src="/assets/textures/block/grass_block_side.png"><img alt="" src="/assets/textures/block/oak_planks.png"><img alt="" src="/assets/textures/block/cherry_leaves.png"></div></div><div class="hub-card-body"><strong>FOREST ADVENTURE</strong><p>Start a new story in the forest.</p><span>MAP · CONCEPT →</span></div>
                             </button>
                         </div>
                         <div class="market-empty" id="market-empty" hidden>No resources match this search and category. Try a different search.</div>
-                        <div class="hub-notice">Texture packs and skin packages are available locally. Most other resources are showcases or concepts.</div>
+                        <div class="hub-notice">Texture packs, skin packages and free-to-try super outfits are available locally. Most other resources are showcases or concepts.</div>
                         </div>
                         <section class="market-management" data-market-panel="manage" hidden>
                             <div class="market-management-icon" aria-hidden="true">▣</div>
@@ -214,6 +209,34 @@
                         </div>
                         <button type="button" id="hub-detail-close">CLOSE</button>
                     </dialog>
+                    <dialog id="wardrobe" aria-labelledby="wardrobe-title">
+                        <div class="wardrobe-header">
+                            <div><span class="hub-eyebrow">YOUR LOOK · FREE TO TRY</span><h2 id="wardrobe-title">WARDROBE</h2></div>
+                            <button id="wardrobe-close" type="button" aria-label="Close wardrobe">×</button>
+                        </div>
+                        <div class="wardrobe-layout">
+                            <section class="wardrobe-choices" aria-label="Choose an appearance">
+                                <div class="wardrobe-tabs" aria-label="Appearance categories">
+                                    <button type="button" data-wardrobe-tab="characters" aria-pressed="true">CHARACTERS</button>
+                                    <button type="button" data-wardrobe-tab="accessories" aria-pressed="false">ACCESSORIES</button>
+                                </div>
+                                <p id="wardrobe-hint">Choose a character to preview it.</p>
+                                <div id="wardrobe-items" class="wardrobe-items"></div>
+                            </section>
+                            <section class="wardrobe-preview" aria-label="3D character preview">
+                                <div class="wardrobe-stage"><canvas id="wardrobe-canvas" aria-label="3D preview. Drag to rotate."></canvas></div>
+                                <div class="wardrobe-rotate">
+                                    <button id="wardrobe-left" type="button" aria-label="Rotate left">↶</button>
+                                    <span>DRAG TO ROTATE</span>
+                                    <button id="wardrobe-right" type="button" aria-label="Rotate right">↷</button>
+                                </div>
+                                <strong id="wardrobe-name"></strong>
+                                <span id="wardrobe-description"></span>
+                                <button id="wardrobe-use" class="hub-primary" type="button" disabled>USE LOOK</button>
+                                <p id="wardrobe-message" role="status"></p>
+                            </section>
+                        </div>
+                    </dialog>
                     </main>
                 </div>
                 <div id="account-options">
@@ -230,11 +253,6 @@
                 </div>
                 <div id="auth-message" role="alert"></div>
             </div>
-            <section id="menu-ad" aria-label="Advertisement" hidden>
-                <span>ADVERTISEMENT</span>
-                <iframe id="menu-ad-frame" title="Advertisement" width="728" height="90"
-                    sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"></iframe>
-            </section>
         </div>
     </aside>
     <div id="crosshair" aria-hidden="true"></div>
@@ -570,12 +588,16 @@
     </aside>
     <aside id="workbench-screen" aria-label="Crafting table" hidden>
         <div class="inventory-window workbench-window">
-            <div class="inventory-window-header"><button class="palette-close" type="button" data-close-workbench aria-label="Close crafting table">X</button></div>
-            <div class="inventory-feature workbench-main">
+            <div class="inventory-window-header"><h2 id="workbench-title">Crafting Table</h2><button class="palette-close" type="button" data-close-workbench aria-label="Close crafting table">X</button></div>
+            <div id="workbench-main" class="inventory-feature workbench-main">
                 <section aria-label="Crafting"><div id="workbench-craft-grid" class="craft-grid workbench-craft-grid"></div></section>
                 <div class="workbench-arrow" aria-hidden="true">→</div>
                 <section aria-label="Crafting result"><button id="workbench-output" class="craft-output workbench-output" type="button" aria-label="Crafting result: add materials" disabled></button></section>
             </div>
+            <section id="workbench-cooking-panel" aria-label="Cooking recipes" hidden>
+                <p class="cooking-note">Dishes are collectibles only; they do not restore health or hunger.</p>
+                <div id="workbench-cooking-recipes" class="recipe-list"></div>
+            </section>
             <div class="inventory-storage">
                 <section aria-label="Backpack"><div id="workbench-backpack-slots" class="inventory-slot-grid"></div></section>
                 <section class="inventory-hotbar" aria-label="Hotbar"><div id="workbench-hotbar-slots" class="inventory-slot-grid"></div></section>
@@ -628,6 +650,7 @@
     <script src="/ruins.js"></script>
     <script src="/villages.js"></script>
     <script src="/bitmap-text.js"></script>
+    <script src="/wardrobe.js"></script>
     <script>
         fetch('/api/rooms').then(response => {
             if (!response.ok) throw new Error('Could not load rooms.');

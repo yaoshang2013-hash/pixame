@@ -95,21 +95,6 @@ invalid structure, the server refuses to load it rather than replacing it with
 empty data. A room with invalid state is likewise unavailable. Keep the affected
 files and their backups intact and inspect the server error before recovery.
 
-### Main-menu advertisement
-
-The home menu can load a 728×90 Adsterra banner on viewports at least 776×600,
-a separate 300×250 advertisement at least 1280×700, and a native advertisement
-in a scrollable 300×250 slot at least 1600×700. The advertisements are hidden
-on other menu pages and are not loaded during play.
-Each third-party script runs in a sandboxed data-URL iframe with an opaque
-origin. Do not replace its data URL with a same-origin
-page while allowing both scripts and same-origin access: that would allow the
-script to access the game page.
-Small screens do not load either advertisement. Before enabling this for real players,
-review the provider's age-appropriate content settings, privacy requirements and
-any required consent. Ad blockers or the iframe sandbox may prevent ads from
-appearing; verify the provider's actual delivery without clicking your own ads.
-
 ## Controls and pages
 
 The main-menu buttons use 24×8 pixel animations, scaled proportionally and
@@ -422,10 +407,24 @@ unload skin packages. Classic is always available; four official packages can
 be loaded or downloaded there. Imported packages and the selection are stored
 in this browser (at most ten packages); unloading does not delete the original
 file. Other players in the same public or private room can see the chosen skin.
-Importing requires HTTPS or localhost because it uses the browser's secure
-cryptography API.
+Importing a package requires HTTPS or localhost because it uses the browser's
+secure cryptography API.
 The server holds its pixel data only while the player is connected; it does not
 save uploaded skins to the world or account.
+
+RESOURCE CENTER → MODS → WARDROBE has character cards and a rotatable 3D preview.
+It offers Classic, loaded packages, Star Robot, Ember Fox, Grove Guardian,
+Frost Knight and Comet Mage 3D characters, Sky Wings and Bunny Ears. The 3D
+characters have animated themed particles; Sky Wings move and sparkle. Regular
+skin atlases include hair across the rear and sides of the head, and the Frost
+Knight helmet wraps around the back. Five previously listed skin packages are
+no longer advertised; packages already loaded or downloaded remain usable.
+Select a character and accessory independently, then use the look. Manage or
+download the listed packages through PLAYER SKINS. The choice is stored in this browser
+and applies when entering a room; others in the room can see it. 3D characters
+replace the skin's appearance while selected; the Comet Mage's oversized bent
+hat and the Frost Knight's helmet are cosmetic. These cosmetics are free to try for
+now, payment is not available, and they do not change gameplay or equipment.
 
 A `.pixskin` is a ZIP of at most 32 KB containing exactly `manifest.json` and
 `skin.png` at the root. The manifest is UTF-8 JSON such as
@@ -508,8 +507,15 @@ branches; different species drop and place their own wood and leaves. Existing
 `wood`, `leaves` and `planks` saves remain oak. Each tree species crafts its
 own textured planks; all plank types can be mixed in wooden recipes and used
 as furnace fuel.
-Short grass uses the texture pack's `short_grass.png`, grows naturally on grass,
-and can be collected and replanted on solid ground. It does not block movement.
+Short grass uses the texture pack's `short_grass.png`; tall grass and ferns add
+two natural, collectible variants on grassy terrain. Grass has a 10% chance to
+drop wheat when harvested. Wild tomato, cucumber, and lettuce plants also grow sparsely
+on grassy terrain and yield their vegetables when harvested. These are the
+first cooking ingredients; crop planting and growth are not implemented yet.
+Craft a Cooking Station from four stone and four planks, then interact with it
+to make Garden Salad (tomato + cucumber), Leafy Salad (lettuce + tomato + cucumber),
+Tomato Soup (two tomatoes + wheat), or Flatbread (two wheat). Prepared foods are collectibles and have no hunger or
+health effects.
 River water spreads only into open cells and does not replace solid riverbanks.
 
 Natural underground caves include mossy, icy and glowing mushroom areas.

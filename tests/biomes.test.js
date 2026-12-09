@@ -731,6 +731,7 @@ test('placed short grass does not create solid terrain or raise its height', () 
   const placedBlocks = new Map([['1,4,2', 'short_grass']]);
   const context = vm.createContext({
     blockKey: (x, y, z) => `${x},${y},${z}`, terrainColumnKey: (x, z) => `${x},${z}`,
+    plantBlockTypes: new Set(['short_grass', 'tall_grass', 'fern', 'wild_tomato', 'wild_cucumber', 'wild_lettuce']),
     placedBlocks, placedColumns: new Map([['1,2', new Map([[4, 'short_grass']])]]),
     removedBlocks: new Set(['1,4,2']), activeWaterCells: new Set(), activeTreeBlocks: new Set(),
     worldBottomY: -32, sampleTerrainColumn: () => ({height: 4}), isWaterAt: () => false,
@@ -837,6 +838,8 @@ test('natural trees are rendered and tracked in both near and distant chunks', (
     extraOreTypes: ['coal_ore', 'gold_ore', 'diamond_ore'],
     extraOreGeometries: {coal_ore: {}, gold_ore: {}, diamond_ore: {}},
     treeSpecies: ['spruce'],
+    plantBlockTypes: new Set(['short_grass', 'tall_grass', 'fern', 'wild_tomato', 'wild_cucumber', 'wild_lettuce']),
+    plantMaterials: {short_grass: {}, tall_grass: {}, fern: {}, wild_tomato: {}, wild_cucumber: {}, wild_lettuce: {}},
     plankTypes: ['planks', 'spruce_planks'], plankGeometries: {spruce_planks: {}},
     treeBlockType: (species, part) => species === 'oak' ? part : `${species}_${part}`,
     blockKey: (x, y, z) => `${x},${y},${z}`,
@@ -863,7 +866,7 @@ test('natural trees are rendered and tracked in both near and distant chunks', (
     craftingTableGeo: {}, furnaceGeo: {}, pressGeo: {},
     treeGeometries: { spruce: { log: {}, leaves: {} } },
     caveGeometries: {}, relicGeometries: {relic_stone: {}, prism_tile: {}},
-    shortGrassGeometry: {}, shortGrassMaterial: {}
+    shortGrassGeometry: {}
   });
   vm.runInContext(source.slice(start, end), context);
   for (const [index, type] of context.extraOreTypes.entries()) {
@@ -1044,7 +1047,23 @@ test('natural trees are rendered and tracked in both near and distant chunks', (
   const naturalGrass = context.buildTerrainChunk(0, 0, 'surface').group.children
     .find(mesh => mesh.userData.blockType === 'short_grass');
   assert.ok(naturalGrass?.count > 0);
-  assert.equal(naturalGrass.material, context.shortGrassMaterial);
+  assert.equal(naturalGrass.material, context.plantMaterials.short_grass);
+  const variedPlants = context.buildTerrainChunk(0, 0, 'surface').group.children
+    .filter(mesh => ['tall_grass', 'fern', 'wild_tomato', 'wild_cucumber', 'wild_lettuce'].includes(mesh.userData.blockType));
+  assert.deepEqual(variedPlants.map(mesh => mesh.userData.blockType).sort(),
+    ['fern', 'tall_grass', 'wild_cucumber', 'wild_lettuce', 'wild_tomato']);
+  const lettuce = variedPlants.find(mesh => mesh.userData.blockType === 'wild_lettuce');
+  for (const [x, y, z] of lettuce.userData.blockRecords) {
+    assert.ok(![naturalGrass, ...variedPlants.filter(mesh => mesh !== lettuce)]
+      .some(mesh => mesh.userData.blockRecords.some(([px, py, pz]) => px === x && py === y && pz === z)));
+  }
+  const [lettuceX, lettuceY, lettuceZ] = lettuce.userData.blockRecords[0];
+  context.removedBlocks.add(`${lettuceX},${lettuceY},${lettuceZ}`);
+  const lettuceAfterHarvest = context.buildTerrainChunk(0, 0, 'surface').group.children
+    .find(mesh => mesh.userData.blockType === 'wild_lettuce');
+  assert.ok(!lettuceAfterHarvest || !lettuceAfterHarvest.userData.blockRecords
+    .some(([x, y, z]) => x === lettuceX && y === lettuceY && z === lettuceZ));
+  context.removedBlocks.delete(`${lettuceX},${lettuceY},${lettuceZ}`);
   const [grassX, grassY, grassZ] = naturalGrass.userData.blockRecords[0];
   context.removedBlocks.add(`${grassX},${grassY},${grassZ}`);
   const afterRemoval = context.buildTerrainChunk(0, 0, 'surface').group.children

@@ -225,6 +225,13 @@
             }
         }
         const gameSettings = loadGameSettings();
+        let activeSuperOutfit = PixameSuperOutfits.defaults();
+        try {
+            activeSuperOutfit = PixameSuperOutfits.selected(localStorage);
+        } catch (error) {
+            console.error('Could not read super outfit:', error);
+            settingsLoadError = 'Could not load your super outfit.';
+        }
         try {
             gameSettings.skin = PixameSkins.selected(localStorage);
         } catch (error) {
@@ -653,9 +660,54 @@
                 small_gear: ['   ww   ', ' wwww w ', ' wwwwww ', 'wwddmmww', 'wwddmmww', ' wwwwww ', ' wwww w ', '   ww   '],
                 large_gear: [' w ww w ', 'wwwwwwww', ' wddddw ', 'wwdwmmww', 'wwdwmmww', ' wddddw ', 'wwwwwwww', ' w ww w ']
             }[type];
+            if (['garden_salad', 'leafy_salad', 'tomato_soup', 'flatbread'].includes(type)) {
+                if (type === 'flatbread') {
+                    ctx.fillStyle = '#9b6039';
+                    ctx.beginPath();
+                    ctx.ellipse(width * 0.5, height * 0.57, width * 0.34, height * 0.23, -0.12, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = '#e0bd79';
+                    ctx.beginPath();
+                    ctx.ellipse(width * 0.5, height * 0.53, width * 0.31, height * 0.2, -0.12, 0, Math.PI * 2);
+                    ctx.fill();
+                } else {
+                    ctx.fillStyle = '#463b32';
+                    ctx.beginPath();
+                    ctx.ellipse(width * 0.5, height * 0.57, width * 0.36, height * 0.24, 0, 0, Math.PI);
+                    ctx.fill();
+                    ctx.fillStyle = type === 'tomato_soup' ? '#d94d3b' : '#69a64e';
+                    ctx.beginPath();
+                    ctx.ellipse(width * 0.5, height * 0.48, width * 0.31, height * 0.17, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    if (type === 'garden_salad' || type === 'leafy_salad') {
+                        ctx.fillStyle = '#d94d3b';
+                        ctx.fillRect(width * 0.38, height * 0.42, width * 0.14, height * 0.13);
+                        ctx.fillStyle = '#79ad55';
+                        ctx.fillRect(width * 0.54, height * 0.46, width * 0.13, height * 0.1);
+                    }
+                }
+                return;
+            }
             if (mechanicalArtwork) {
                 const colors = {w: '#805c36', d: '#604322', m: '#89908e'};
                 mechanicalArtwork.forEach((row, y) => [...row].forEach((pixel, x) => {
+                    if (!colors[pixel]) return;
+                    ctx.fillStyle = colors[pixel];
+                    ctx.fillRect(x * width / 8, y * height / 8, width / 8, height / 8);
+                }));
+                return;
+            }
+            if (type === 'wheat' || type === 'tomato' || type === 'cucumber' || type === 'lettuce') {
+                const pixels = {
+                    wheat: ['....w...', '...ww...', '..ww....', '.ww.....', '..w.....', '.w......', 'w.......', '........'],
+                    tomato: ['........', '...g....', '..grg...', '.rrrr...', '.rrrrr..', '.rrrrr..', '..rrr...', '........'],
+                    cucumber: ['........', '....g...', '...gg...', '..cc....', '..cc....', '..cc....', '...c....', '........'],
+                    lettuce: ['..gggg..', '.gllclg.', 'gglLLlgg', 'gllLLlcg', 'gclLLlgg', '.gllllg.', '..gggg..', '........']
+                }[type];
+                const colors = {
+                    w: '#d8b84c', g: '#527b38', r: '#d9473c', c: '#5d963f', l: '#91c653', L: '#c4ef79'
+                };
+                pixels.forEach((row, y) => [...row].forEach((pixel, x) => {
                     if (!colors[pixel]) return;
                     ctx.fillStyle = colors[pixel];
                     ctx.fillRect(x * width / 8, y * height / 8, width / 8, height / 8);
@@ -746,7 +798,7 @@
                 ctx.fillRect(-7, -height * 0.43, 15, 12);
                 ctx.fillStyle = '#ee6f36';
                 ctx.fillRect(-4, -height * 0.38, 9, 6);
-            } else if (type === 'planks' || type === 'crafting_table') {
+            } else if (type === 'planks' || type === 'crafting_table' || type === 'cooking_station') {
                 ctx.fillStyle = dark;
                 ctx.fillRect(-width * 0.27, -height * 0.23, width * 0.58, height * 0.5);
                 ctx.fillStyle = light;
@@ -754,9 +806,19 @@
                 ctx.strokeStyle = dark;
                 ctx.lineWidth = Math.max(1, width / 16);
                 ctx.strokeRect(-width * 0.31, -height * 0.3, width * 0.58, height * 0.5);
-                if (type === 'crafting_table') {
+                if (type === 'crafting_table' || type === 'cooking_station') {
                     ctx.fillStyle = '#d6a05b';
                     ctx.fillRect(-width * 0.22, -height * 0.25, width * 0.4, height * 0.08);
+                }
+                if (type === 'cooking_station') {
+                    ctx.fillStyle = '#363d3c';
+                    ctx.beginPath();
+                    ctx.ellipse(0, height * 0.02, width * 0.17, height * 0.13, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = '#d94d3b';
+                    ctx.beginPath();
+                    ctx.ellipse(0, height * 0.01, width * 0.11, height * 0.07, 0, 0, Math.PI * 2);
+                    ctx.fill();
                 }
             } else {
                 const isAxe = type.endsWith('_axe');
@@ -886,7 +948,7 @@
             itemModelIconCache.clear();
             document.querySelectorAll('.item-icon[data-block-icon]').forEach(canvas => drawItemIcon(canvas, canvas.dataset.blockIcon));
             document.querySelectorAll('.item-icon[data-item-icon]').forEach(canvas => {
-                if (blockIconTiles[canvas.dataset.itemIcon] || canvas.dataset.itemIcon === 'short_grass') drawItemIcon(canvas, canvas.dataset.itemIcon);
+                    if (blockIconTiles[canvas.dataset.itemIcon] || plantBlockTypes.has(canvas.dataset.itemIcon)) drawItemIcon(canvas, canvas.dataset.itemIcon);
             });
         }
 
@@ -1085,6 +1147,8 @@
         const itemDefinitions = {
             grass: {label: 'Grass', color: '#45b83d'},
             short_grass: {label: 'Short Grass', color: '#56a93b'},
+            tall_grass: {label: 'Tall Grass', color: '#4b9e3b'},
+            fern: {label: 'Fern', color: '#328b43'},
             dirt: {label: 'Dirt', color: '#765036'},
             sand: {label: 'Sand', color: '#d4bd7e'},
             snow: {label: 'Snow', color: '#e4f0f7'},
@@ -1101,6 +1165,7 @@
             protector: {label: 'Tribe Protector', color: '#51d1ed'},
             planks: {label: 'Oak Planks', color: '#b7834d'},
             crafting_table: {label: 'Crafting Table', color: '#9c633b'},
+            cooking_station: {label: 'Cooking Station', color: '#9b6b42'},
             furnace: {label: 'Furnace', color: '#777a79'},
             press_table: {label: 'Press Workbench', color: '#9b7a59'},
             shaft: {label: 'Shaft', color: '#59605e'},
@@ -1115,6 +1180,10 @@
             galvanized_iron_ingot: {label: 'Galvanized Iron Ingot', color: '#b9b9aa'},
             coal: {label: 'Coal', color: '#424443'},
             diamond: {label: 'Diamond', color: '#63e3df'},
+            wheat: {label: 'Wheat', color: '#d8b84c'},
+            tomato: {label: 'Tomato', color: '#d9473c'},
+            cucumber: {label: 'Cucumber', color: '#5d963f'},
+            lettuce: {label: 'Lettuce', color: '#8fbd50'},
             wooden_pickaxe: {label: 'Wooden Pickaxe', color: '#b77a43'},
             stone_pickaxe: {label: 'Stone Pickaxe', color: '#83898a'},
             wooden_axe: {label: 'Wooden Axe', color: '#b77a43'},
@@ -1123,9 +1192,13 @@
             stone_sword: {label: 'Stone Sword', color: '#83898a'},
             torch: {label: 'Torch', color: '#f3b44e'}
         };
+        Object.assign(itemDefinitions, PixameCookingContent.foodDefinitions);
         Object.assign(itemDefinitions, PixameEquipment.definitions);
         const mechanicalTypes = new Set(PixameMechanicalContent.componentTypes);
-        const placeableBlockTypes = new Set(['grass', 'short_grass', 'dirt', 'sand', 'snow', 'wood', 'leaves', 'stone', 'iron_ore', ...extraOreTypes, 'planks', 'crafting_table', 'furnace', 'relic_stone', 'prism_tile', 'protector', 'press_table', ...mechanicalTypes]);
+        const plantBlockTypes = new Set(PixameCookingContent.plantBlockTypes);
+        const cookingStationType = PixameCookingContent.cookingStationType;
+        const cookingRecipes = PixameCookingContent.recipes;
+        const placeableBlockTypes = new Set(['grass', ...PixameCookingContent.placeablePlantBlockTypes, 'dirt', 'sand', 'snow', 'wood', 'leaves', 'stone', 'iron_ore', ...extraOreTypes, 'planks', 'crafting_table', 'furnace', cookingStationType, 'relic_stone', 'prism_tile', 'protector', 'press_table', ...mechanicalTypes]);
         for (const type of caveBlockTypes) {
             itemDefinitions[type] = {label: type.replace(/_/g, ' ').replace(/\b\w/g, char => char.toUpperCase()), color: '#888888'};
             placeableBlockTypes.add(type);
@@ -1143,6 +1216,8 @@
         }
         const itemImageFileNames = {
             short_grass: 'short_grass',
+            tall_grass: 'tall_grass_top',
+            fern: 'fern',
             torch: 'torch',
             diamond: 'diamond',
             wooden_pickaxe: 'wooden_pickaxe',
@@ -1190,7 +1265,7 @@
                 image.onerror = error => {
                     console.warn(`Failed to load item texture ${type}:`, error);
                 };
-                image.src = PixameTexturePacks.url(texturePack, type === 'short_grass' || type === 'torch' ? 'block' : 'item', fileName);
+                image.src = PixameTexturePacks.url(texturePack, plantBlockTypes.has(type) || type === 'torch' ? 'block' : 'item', fileName);
             }
             return image.complete && image.naturalWidth > 0 ? image : null;
         }
@@ -1263,12 +1338,12 @@
             }
             if (heldItemModelType === selectedType && heldItemModel.children.length) return;
             clearHeldItemModel();
-            if ((placeableBlockTypes.has(selectedType) && selectedType !== 'short_grass' && !mechanicalTypes.has(selectedType)) || blockIconTiles[selectedType]) {
+            if ((placeableBlockTypes.has(selectedType) && !plantBlockTypes.has(selectedType) && !mechanicalTypes.has(selectedType)) || blockIconTiles[selectedType]) {
                 const geometry = blockGeo.clone();
                 const textureSets = {
                     grass: 'grass', dirt: 'dirt', sand: 'sand', snow: 'snow', wood: 'log',
                     leaves: 'leaves', stone: 'stone', iron_ore: 'iron_ore', planks: 'planks',
-                    crafting_table: 'crafting_table', furnace: 'furnace'
+                    crafting_table: 'crafting_table', cooking_station: 'crafting_table', furnace: 'furnace'
                 };
                 const textureSet = textureSets[selectedType];
                 if (textureSet) {
@@ -1843,6 +1918,13 @@
         }));
         const craftingTableGeo = blockGeo.clone();
         applyTextureSet(craftingTableGeo, 'crafting_table');
+        const cookingStationGeo = blockGeo.clone();
+        applyTextureSet(cookingStationGeo, 'crafting_table');
+        const cookingPotBodyGeo = new THREE.CylinderGeometry(0.23, 0.19, 0.17, 8, 1, true);
+        const cookingPotRimGeo = new THREE.CylinderGeometry(0.25, 0.25, 0.035, 8);
+        const cookingSoupGeo = new THREE.CylinderGeometry(0.19, 0.19, 0.012, 8);
+        const cookingPotMaterial = new THREE.MeshStandardMaterial({color: '#414644', roughness: 0.68, metalness: 0.35});
+        const cookingSoupMaterial = new THREE.MeshStandardMaterial({color: '#c84334', roughness: 0.9});
         const furnaceGeo = blockGeo.clone();
         applyTextureSet(furnaceGeo, 'furnace');
         const pressGeo = blockGeo.clone();
@@ -1851,6 +1933,28 @@
                 face === 2 ? pressTileStart + 2 : face === 3 ? pressTileStart + 3 : pressTileStart);
         }
         pressGeo.attributes.uv.needsUpdate = true;
+        function createCookingStationModel(x, y, z) {
+            const group = new THREE.Group();
+            const base = new THREE.Mesh(cookingStationGeo, blockMat);
+            base.position.set(x + 0.5, y + 0.5, z + 0.5);
+            base.userData.worldPos = {x, y, z};
+            base.userData.blockType = 'cooking_station';
+            base.castShadow = true;
+            base.receiveShadow = true;
+            group.add(base);
+            const pot = new THREE.Mesh(cookingPotBodyGeo, cookingPotMaterial);
+            pot.position.set(x + 0.5, y + 0.98, z + 0.5);
+            pot.castShadow = true;
+            pot.receiveShadow = true;
+            group.add(pot);
+            const rim = new THREE.Mesh(cookingPotRimGeo, cookingPotMaterial);
+            rim.position.set(x + 0.5, y + 1.075, z + 0.5);
+            group.add(rim);
+            const soup = new THREE.Mesh(cookingSoupGeo, cookingSoupMaterial);
+            soup.position.set(x + 0.5, y + 1.1, z + 0.5);
+            group.add(soup);
+            return group;
+        }
         const relicGeometries = Object.fromEntries(['relic_stone', 'prism_tile', 'protector'].map(type => {
             const geometry = blockGeo.clone();
             for (let face = 0; face < 6; face++) setFaceUV(geometry, face, blockIconTiles[type].side);
@@ -1873,20 +1977,64 @@
         ], 2));
         shortGrassGeometry.setIndex([0,1,2, 0,2,3, 4,5,6, 4,6,7]);
         shortGrassGeometry.computeVertexNormals();
-        const shortGrassTexture = new THREE.Texture();
-        shortGrassTexture.magFilter = THREE.NearestFilter;
-        shortGrassTexture.minFilter = THREE.NearestFilter;
-        shortGrassTexture.generateMipmaps = false;
-        const shortGrassMaterial = new THREE.MeshStandardMaterial({
-            map: shortGrassTexture, side: THREE.DoubleSide, alphaTest: 0.35, roughness: 1
-        });
-        const shortGrassImage = new Image();
-        shortGrassImage.onload = () => {
-            shortGrassTexture.image = shortGrassImage;
-            shortGrassTexture.needsUpdate = true;
+        const plantTextureNames = {short_grass: 'short_grass', tall_grass: 'tall_grass_top', fern: 'fern'};
+        const plantMaterials = Object.fromEntries(Object.entries(plantTextureNames).map(([type, textureName]) => {
+            const texture = new THREE.Texture();
+            texture.magFilter = THREE.NearestFilter;
+            texture.minFilter = THREE.NearestFilter;
+            texture.generateMipmaps = false;
+            const material = new THREE.MeshStandardMaterial({
+                map: texture, side: THREE.DoubleSide, alphaTest: 0.35, roughness: 1
+            });
+            const image = new Image();
+            image.onload = () => {
+                texture.image = image;
+                texture.needsUpdate = true;
+            };
+            image.onerror = error => console.error(`Failed to load ${type} texture:`, error);
+            image.src = PixameTexturePacks.url(texturePack, 'block', textureName);
+            return [type, material];
+        }));
+        const cropTextures = {
+            wild_tomato: {
+                rows: ['.......gg.......', '......gggg......', '.....gggggg.....', '......gggg......',
+                    '.......gg.......', '..gg...gg...gg..', '.gggg..gg..gggg.', '.gggg..rr..gggg.',
+                    '..ggg.rrrr.ggg..', '.....rrrrrr.....', '.....rrrrrr.....', '......rrrr......',
+                    '.......rr.......', '.......gg.......', '......gggg......', '.......gg.......'],
+                colors: {g: '#32783b', r: '#d9473c'}
+            },
+            wild_cucumber: {
+                rows: ['.......gg.......', '......gggg......', '.....gggggg.....', '......gggg......',
+                    '.......gg.......', '..gg...gg...gg..', '.gggg..gg..gggg.', '.gggg..cc..gggg.',
+                    '..ggg..cc..ggg..', '.......cc.......', '.......cc.......', '.......cc.......',
+                    '........c.......', '.......gg.......', '......gggg......', '.......gg.......'],
+                colors: {g: '#32783b', c: '#5d963f'}
+            },
+            wild_lettuce: {
+                rows: ['................', '................', '................', '................',
+                    '....gg....gg....', '...gglgggglgg...', '..gglllllllg....', '.ggllLLLLllgg...',
+                    '.gllLLLLLLllg...', '.ggllLLLLllgg...', '..glllllllcg....', '..ggllclllgg....',
+                    '...gggggggg.....', '.....gggg.......', '......gg........', '................'],
+                colors: {g: '#397b3d', c: '#609f40', l: '#91c653', L: '#c4ef79'}
+            }
         };
-        shortGrassImage.onerror = error => console.error('Failed to load short grass texture:', error);
-        shortGrassImage.src = PixameTexturePacks.url(texturePack, 'block', 'short_grass');
+        for (const [type, {rows, colors}] of Object.entries(cropTextures)) {
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 16;
+            const context = canvas.getContext('2d');
+            rows.forEach((row, y) => [...row].forEach((pixel, x) => {
+                if (!colors[pixel]) return;
+                context.fillStyle = colors[pixel];
+                context.fillRect(x, y, 1, 1);
+            }));
+            const texture = new THREE.CanvasTexture(canvas);
+            texture.magFilter = THREE.NearestFilter;
+            texture.minFilter = THREE.NearestFilter;
+            texture.generateMipmaps = false;
+            plantMaterials[type] = new THREE.MeshStandardMaterial({
+                map: texture, side: THREE.DoubleSide, alphaTest: 0.35, roughness: 1
+            });
+        }
         const treeGeometries = Object.fromEntries(treeSpecies.map((species, index) => {
             const log = blockGeo.clone();
             const leaves = blockGeo.clone();
@@ -2091,7 +2239,7 @@
                 PixameCaves.contains(profile, height - 1) && !mountainSupportAt(profile, height - 1))) height--;
             const placed = placedColumns.get(terrainColumnKey(cellX, cellZ));
             if (placed) {
-                for (const [y, type] of placed) if (type !== 'short_grass') height = Math.max(height, y + 1);
+                for (const [y, type] of placed) if (!plantBlockTypes.has(type)) height = Math.max(height, y + 1);
             }
             return height;
         }
@@ -2199,7 +2347,7 @@
             const highCaveBlocks = new Map();
             const highRelicBlocks = new Map();
             const treeBlocks = new Map();
-            const shortGrassBlocks = [];
+            const plantBlocks = Object.fromEntries([...plantBlockTypes].map(type => [type, []]));
             const naturalGrassCandidates = [];
             const lowTerrainBlocks = new Map();
             const lowPlacedBlocks = new Map();
@@ -2400,9 +2548,23 @@
                         !removedBlocks.has(blockKey(x, height - 1, z)) &&
                         !removedBlocks.has(blockKey(x, height, z)) &&
                         !placedBlocks.has(blockKey(x, height, z))) {
+                        const cropValue = Math.sin(x * 73.31 + z * 29.17 + roomSeeds[roomId]) * 38291.517;
+                        const hasExistingCrop = cropValue - Math.floor(cropValue) < 0.004;
+                        const lettuceValue = Math.sin(x * 57.31 + z * 83.19 + roomSeeds[roomId]) * 27891.173;
+                        const hasLettuce = !hasExistingCrop && lettuceValue - Math.floor(lettuceValue) < 0.002;
                         const grassValue = Math.sin(x * 91.21 + z * 173.17 + roomSeeds[roomId]) * 43758.5453;
-                        if (grassValue - Math.floor(grassValue) < 0.18) {
-                            naturalGrassCandidates.push([x, height, z, 1, ...grassBiomeColor(column)]);
+                        if (!hasLettuce && grassValue - Math.floor(grassValue) < 0.18) {
+                            const variantValue = Math.sin(x * 37.17 + z * 91.73 + roomSeeds[roomId]) * 24634.6345;
+                            const variant = variantValue - Math.floor(variantValue);
+                            const type = variant < 0.42 ? 'short_grass' : variant < 0.76 ? 'tall_grass' : 'fern';
+                            naturalGrassCandidates.push([type, x, height, z, 1, ...grassBiomeColor(column)]);
+                        }
+                        if (hasExistingCrop) {
+                            const cropVariant = Math.sin(x * 19.73 + z * 61.29 + roomSeeds[roomId]) * 12719.431;
+                            const type = cropVariant - Math.floor(cropVariant) < 0.5 ? 'wild_tomato' : 'wild_cucumber';
+                            naturalGrassCandidates.push([type, x, height, z, 1, 1, 1, 1]);
+                        } else if (hasLettuce) {
+                            naturalGrassCandidates.push(['wild_lettuce', x, height, z, 1, 1, 1, 1]);
                         }
                     }
                     if (lod !== 'high') {
@@ -2533,10 +2695,12 @@
                     if (!placed) continue;
                     for (const [y, type] of placed) {
                         const treeKind = treeSpecies.find(species => type === treeBlockType(species, 'wood') || type === treeBlockType(species, 'leaves'));
-                        if (mechanicalTypes.has(type)) {
+                        if (type === 'cooking_station') {
+                            chunkGroup.add(createCookingStationModel(x, y, z));
+                        } else if (mechanicalTypes.has(type)) {
                             chunkGroup.add(createMechanicalModel(type, x, y, z, mechanicalOrientations.get(blockKey(x, y, z))));
-                        } else if (type === 'short_grass') {
-                            shortGrassBlocks.push([x, y, z, 1, ...grassBiomeColor(columnAt(x, z))]);
+                        } else if (plantBlockTypes.has(type)) {
+                            plantBlocks[type].push([x, y, z, 1, ...grassBiomeColor(columnAt(x, z))]);
                         } else if (type === 'relic_stone' || type === 'prism_tile' || type === 'protector') {
                             addGroupedBlock(lod === 'high' ? highRelicBlocks : lowPlacedBlocks, type, [x, y, z]);
                         } else if (caveBlockTypes.includes(type)) {
@@ -2567,10 +2731,12 @@
             }
 
             const treeKeySet = new Set(treeKeys);
-            for (const block of naturalGrassCandidates) {
-                if (!treeKeySet.has(blockKey(block[0], block[1], block[2]))) shortGrassBlocks.push(block);
+            for (const [type, x, y, z, ...record] of naturalGrassCandidates) {
+                if (!treeKeySet.has(blockKey(x, y, z))) plantBlocks[type].push([x, y, z, ...record]);
             }
-            addBlockInstances(chunkGroup, shortGrassBlocks, shortGrassGeometry, shortGrassMaterial, 'short_grass', false);
+            for (const type of plantBlockTypes) {
+                addBlockInstances(chunkGroup, plantBlocks[type], shortGrassGeometry, plantMaterials[type], type, false);
+            }
             if (lod === 'high') {
                 addBlockInstances(chunkGroup, highGrass, grassGeo, grassMaterials, 'grass');
                 addBlockInstances(chunkGroup, highGrass, grassOverlayGeo, [grassOverlayMaterial], 'grass', false);
@@ -3394,10 +3560,14 @@
                     previewScene.add(light);
                     const avatar = avatarFactory.create();
                     avatarFactory.setSkin(avatar, activeSkinTexture);
+                    avatarFactory.setOutfit(avatar, activeSuperOutfit);
                     previewScene.add(avatar.root);
                     const previewCamera = new THREE.PerspectiveCamera(35, 1, 0.1, 20);
-                    previewCamera.position.set(1.7, 1.35, -4.5);
-                    previewCamera.lookAt(0, 1.05, 0);
+                    if (activeSuperOutfit.model === 'comet') previewCamera.position.set(3.4, 2.2, -8.7);
+                    else if (activeSuperOutfit.accessory === 'wings') previewCamera.position.set(3.4, 1.8, -8.7);
+                    else if (activeSuperOutfit.model !== 'none' || activeSuperOutfit.accessory === 'bunny') previewCamera.position.set(2.6, 1.5, -7);
+                    else previewCamera.position.set(1.7, 1.35, -4.5);
+                    previewCamera.lookAt(0, activeSuperOutfit.model === 'comet' ? 1.4 : 1.05, 0);
                     inventoryPreview = {renderer: previewRenderer, scene: previewScene, avatar, camera: previewCamera};
                     updateEquipmentAppearance();
                 } catch (error) {
@@ -3442,11 +3612,13 @@
             activeSkinTexture = texture;
             skinTextures.set('classic', Promise.resolve(texture));
             playerAvatar = avatarFactory.create();
+            avatarFactory.setOutfit(playerAvatar, activeSuperOutfit);
             scene.add(playerAvatar.root);
             updateEquipmentAppearance();
             renderInventoryPreview();
             for (const hand of ['right', 'left']) {
                 const arm = avatarFactory.createFirstPersonArm(hand);
+                avatarFactory.setFirstPersonOutfit(arm, activeSuperOutfit);
                 arm.scale.setScalar(firstPersonArmScale);
                 arm.visible = false;
                 heldItemArms[hand] = arm;
@@ -3711,7 +3883,7 @@
         function isSolidBlockAt(x, y, z) {
             const key = blockKey(x, y, z);
             if (y === worldBottomY) return true;
-            if (placedBlocks.has(key)) return placedBlocks.get(key) !== 'short_grass';
+            if (placedBlocks.has(key)) return !plantBlockTypes.has(placedBlocks.get(key));
             if (removedBlocks.has(key)) return false;
             if (activeTreeBlocks.has(key)) return true;
             if (y < -3 && y > worldBottomY) return !isCaveAir(x, y, z);
@@ -3800,7 +3972,7 @@
         const blockReach = 5;
         blockRaycaster.far = blockReach;
         const screenCenter = new THREE.Vector2(0, 0);
-        const miningDurations = {grass: 0.45, short_grass: 0.1, dirt: 0.4, sand: 0.35, snow: 0.35, stone: 1.5, iron_ore: 1.5, coal_ore: 1.5, gold_ore: 1.5, diamond_ore: 1.5, zinc_ore: 1.5, relic_stone: 1.5, prism_tile: 1.5, wood: 0.8, leaves: 0.2};
+        const miningDurations = {grass: 0.45, short_grass: 0.1, tall_grass: 0.1, fern: 0.1, wild_tomato: 0.1, wild_cucumber: 0.1, wild_lettuce: 0.1, dirt: 0.4, sand: 0.35, snow: 0.35, stone: 1.5, iron_ore: 1.5, coal_ore: 1.5, gold_ore: 1.5, diamond_ore: 1.5, zinc_ore: 1.5, relic_stone: 1.5, prism_tile: 1.5, wood: 0.8, leaves: 0.2};
         let aimedBlock = null;
         let miningActive = false;
         let miningTargetKey = null;
@@ -3839,6 +4011,11 @@
         const playerCraftGrid = document.getElementById('player-craft-grid');
         const playerCraftOutput = document.getElementById('player-craft-output');
         const workbenchScreen = document.getElementById('workbench-screen');
+        const workbenchTitle = document.getElementById('workbench-title');
+        const workbenchClose = workbenchScreen.querySelector('[data-close-workbench]');
+        const workbenchMain = document.getElementById('workbench-main');
+        const workbenchCookingPanel = document.getElementById('workbench-cooking-panel');
+        const workbenchCookingRecipes = document.getElementById('workbench-cooking-recipes');
         const workbenchCraftGrid = document.getElementById('workbench-craft-grid');
         const workbenchOutput = document.getElementById('workbench-output');
         const workbenchBackpackSlots = document.getElementById('workbench-backpack-slots');
@@ -3934,6 +4111,7 @@
             {id: 'crafting_table', label: 'Crafting Table', ingredients: {planks: 4}, output: {type: 'crafting_table', count: 1}, pattern: ['planks', 'planks', 'planks', 'planks']},
             {id: 'prism_tile', label: 'Prism Tile', ingredients: {relic_stone: 4}, output: {type: 'prism_tile', count: 4}, pattern: ['relic_stone', 'relic_stone', 'relic_stone', 'relic_stone']},
             {id: 'furnace', label: 'Furnace', ingredients: {stone: 8}, output: {type: 'furnace', count: 1}, pattern: ['stone', 'stone', 'stone', 'stone', null, 'stone', 'stone', 'stone', 'stone']},
+            {id: 'cooking_station', label: 'Cooking Station', ingredients: {stone: 4, planks: 4}, output: {type: 'cooking_station', count: 1}, pattern: ['stone', 'planks', 'stone', 'planks', null, 'planks', 'stone', 'planks', 'stone']},
             ...PixameMechanicalRecipes.crafting,
             {id: 'protector', label: 'Tribe Protector', ingredients: {stone: 8, diamond: 1}, output: {type: 'protector', count: 1}, pattern: ['stone', 'stone', 'stone', 'stone', 'diamond', 'stone', 'stone', 'stone', 'stone']},
             {id: 'wooden_pickaxe', label: 'Wooden Pickaxe', ingredients: {planks: 5}, output: {type: 'wooden_pickaxe', count: 1}, pattern: ['planks', 'planks', 'planks', null, 'planks', null, null, 'planks', null]},
@@ -3990,9 +4168,9 @@
             return output;
         }
 
-        function getManualRecipe(press = false) {
+        function getManualRecipe(press = false, cooking = false) {
             const pattern = normalizedGrid(craftingGrid).map(type => plankTypes.includes(type) ? 'planks' : type);
-            const recipes = press ? [...craftingRecipes, pressRecipe] : craftingRecipes;
+            const recipes = cooking ? cookingRecipes : press ? [...craftingRecipes, pressRecipe] : craftingRecipes;
             const columns = craftingGrid.flatMap((type, index) => type ? [index % 3] : []);
             const width = columns.length ? Math.max(...columns) - Math.min(...columns) + 1 : 0;
             return recipes.find(recipe => (!recipe.patternWidth || recipe.patternWidth === width) &&
@@ -4416,10 +4594,31 @@
         }
 
         let pressWorkbenchOpen = false;
+        let cookingWorkbenchOpen = false;
         function refreshWorkbenchUI() {
             if (!workbenchOpen) return;
             renderInventorySlots('backpack', backpackItems, workbenchBackpackSlots);
             renderInventorySlots('hotbar', hotbarItems, workbenchHotbarSlots);
+            workbenchMain.hidden = cookingWorkbenchOpen;
+            workbenchCookingPanel.hidden = !cookingWorkbenchOpen;
+            if (cookingWorkbenchOpen) {
+                workbenchCookingRecipes.replaceChildren();
+                for (const recipe of cookingRecipes) {
+                    const button = document.createElement('button');
+                    const canCraft = hasRecipeIngredients(recipe) && canStoreItems(recipe.output.type, recipe.output.count);
+                    button.type = 'button';
+                    button.className = 'recipe-card';
+                    button.disabled = !canCraft;
+                    button.innerHTML = `<canvas class="item-icon" width="36" height="36"></canvas><span>${recipe.label}<br><small>${Object.entries(recipe.ingredients).map(([type, count]) => `${itemDefinitions[type].label} ×${count}`).join(' · ')}</small></span><strong class="recipe-output">×${recipe.output.count}</strong>`;
+                    drawItemIcon(button.querySelector('.item-icon'), recipe.output.type);
+                    button.addEventListener('click', () => {
+                        craftRecipe(recipe);
+                        refreshWorkbenchUI();
+                    });
+                    workbenchCookingRecipes.appendChild(button);
+                }
+                return;
+            }
             workbenchCraftGrid.replaceChildren();
             craftingGrid.forEach((type, index) => {
                 const cell = document.createElement('button');
@@ -4480,7 +4679,7 @@
 
         workbenchOutput.addEventListener('click', () => collectManualCraft(getManualRecipe(pressWorkbenchOpen)));
 
-        function setWorkbenchOpen(isOpen, press = false) {
+        function setWorkbenchOpen(isOpen, press = false, cooking = false) {
             if (isOpen && (blockEditPending || blockEditUncertain)) return;
             mobileInventorySource = null;
             if (isOpen) resetMobileInput();
@@ -4489,7 +4688,10 @@
             workbenchScreen.hidden = !isOpen;
             workbenchOpen = isOpen;
             pressWorkbenchOpen = isOpen && press;
-            workbenchScreen.setAttribute('aria-label', pressWorkbenchOpen ? 'Press workbench' : 'Crafting table');
+            cookingWorkbenchOpen = isOpen && cooking;
+            workbenchTitle.textContent = cookingWorkbenchOpen ? 'Cooking Station' : pressWorkbenchOpen ? 'Press Workbench' : 'Crafting Table';
+            workbenchClose.setAttribute('aria-label', `Close ${workbenchTitle.textContent}`);
+            workbenchScreen.setAttribute('aria-label', workbenchTitle.textContent);
             document.body.classList.toggle('workbench-open', isOpen);
             if (isOpen) {
                 setPlayerInventoryOpen(false);
@@ -4816,6 +5018,7 @@
         }
 
         function minedItemType(type, tool) {
+            if (PixameCookingContent.guaranteedDrop(type)) return null;
             if (type === 'coal_ore') return tool === 'wooden_pickaxe' || tool === 'stone_pickaxe' ? 'coal' : null;
             if (type === 'diamond_ore') return tool === 'stone_pickaxe' ? 'diamond' : null;
             if (type === 'gold_ore') return tool === 'stone_pickaxe' ? 'gold_ore' : null;
@@ -4841,7 +5044,7 @@
                     return;
                 }
                 applyWorldEdit(result.edit);
-                onSuccess();
+                onSuccess(result.edit, result.drop);
             });
         }
 
@@ -4857,10 +5060,14 @@
                 const minedType = placedType || target.type;
                 const tool = hotbarItems[selectedHotbarIndex]?.type;
                 const inventoryType = minedItemType(minedType, tool);
+                const guaranteedDrop = PixameCookingContent.guaranteedDrop(minedType);
                 if (inventoryType && !canStoreItem(inventoryType)) return;
+                if (guaranteedDrop && !canStoreItem(guaranteedDrop)) return;
                 submitBlockEdit({x: target.x, y: target.y, z: target.z,
-                    removed: placedType ? removedBlocks.has(key) : true, placedType: null}, () => {
+                    removed: placedType ? removedBlocks.has(key) : true, placedType: null,
+                    ...(plantBlockTypes.has(minedType) ? {harvestedType: minedType} : {})}, (_edit, drop) => {
                     if (inventoryType) storeItem(inventoryType);
+                    if (drop && canStoreItem(drop)) storeItem(drop);
                     updateHotbar();
                     showItemNotification();
                 });
@@ -4886,6 +5093,10 @@
                 setWorkbenchOpen(true, true);
                 return;
             }
+            if (target.type === 'cooking_station') {
+                setWorkbenchOpen(true, false, true);
+                return;
+            }
             if (target.type === 'furnace') {
                 setFurnaceOpen(true, {x: target.x, y: target.y, z: target.z});
                 return;
@@ -4893,14 +5104,14 @@
             const selected = hotbarItems[selectedHotbarIndex];
             if (!selected || selected.count <= 0) return;
             if (!placeableBlockTypes.has(selected.type)) return;
-            if (target.type === 'short_grass' && selected.type === 'short_grass') return;
-            const replaceGrass = target.type === 'short_grass';
+            if (plantBlockTypes.has(target.type) && selected.type === target.type) return;
+            const replaceGrass = plantBlockTypes.has(target.type);
             const x = target.x + (replaceGrass ? 0 : target.normal.x);
             const y = target.y + (replaceGrass ? 0 : target.normal.y);
             const z = target.z + (replaceGrass ? 0 : target.normal.z);
             const key = blockKey(x, y, z);
             if (isSolidBlockAt(x, y, z)) return;
-            if (selected.type === 'short_grass' && (!isSolidBlockAt(x, y - 1, z) ||
+            if (plantBlockTypes.has(selected.type) && (!isSolidBlockAt(x, y - 1, z) ||
                 (y < waterLevel && isWaterAt(x + 0.5, z + 0.5)))) return;
 
             const playerBox = createPlayerBox(camera.position);
@@ -4908,14 +5119,14 @@
                 new THREE.Vector3(x, y, z),
                 new THREE.Vector3(x + 1, y + 1, z + 1)
             );
-            if (selected.type !== 'short_grass' && boxesOverlapStrict(playerBox, newBlockBox)) return;
+            if (!plantBlockTypes.has(selected.type) && boxesOverlapStrict(playerBox, newBlockBox)) return;
 
             const selectedIndex = selectedHotbarIndex;
             const consume = !creativeActive;
             const axis = target.normal.x ? 'x' : target.normal.y ? 'y' : 'z';
             const orientation = mechanicalTypes.has(selected.type)
                 ? {axis, ...(selected.type === 'turn_crank' ? {facing: target.normal[axis]} : {})} : {};
-            submitBlockEdit({x, y, z, removed: removedBlocks.has(key) || replaceGrass || selected.type === 'short_grass',
+            submitBlockEdit({x, y, z, removed: removedBlocks.has(key) || replaceGrass || plantBlockTypes.has(selected.type),
                 placedType: selected.type, ...orientation}, () => {
                 startHeldItemSwing('place');
                 if (consume) {
@@ -5143,7 +5354,7 @@
             location.className = 'tribe-location';
             location.hidden = true;
             tribeLocations.appendChild(location);
-            otherPlayers[id] = { id, avatar, skin: 'classic', lastPosition: null, animation: {}, tag, nameCanvas, nameTexture, username: null, location, accountId: null };
+            otherPlayers[id] = { id, avatar, skin: 'classic', outfit: null, lastPosition: null, animation: {}, tag, nameCanvas, nameTexture, username: null, location, accountId: null };
             scene.add(avatar.root);
         }
 
@@ -5166,6 +5377,14 @@
 
             const remoteEyeHeight = playerData.crouching ? crouchedPlayerEyeHeight : standingPlayerEyeHeight;
             avatarFactory.setEquipment(remotePlayer.avatar, playerData.equipment);
+            const outfit = PixameSuperOutfits.valid(playerData.outfit) ? playerData.outfit : PixameSuperOutfits.defaults();
+            if (!remotePlayer.outfit || remotePlayer.outfit.model !== outfit.model || remotePlayer.outfit.accessory !== outfit.accessory) {
+                avatarFactory.setOutfit(remotePlayer.avatar, outfit);
+                remotePlayer.outfit = {model: outfit.model, accessory: outfit.accessory};
+                remotePlayer.tag.position.y = outfit.model === 'comet' ? (outfit.accessory === 'bunny' ? 3.25 : 3.05) :
+                    outfit.model === 'frost' ? (outfit.accessory === 'bunny' ? 2.75 : 2.45) :
+                    outfit.accessory === 'bunny' ? 2.52 : outfit.model === 'none' ? 2.08 : 2.34;
+            }
             const skin = PixameSkins.valid(playerData.skin) ? playerData.skin : 'classic';
             if (remotePlayer.skin !== skin) {
                 remotePlayer.skin = skin;
@@ -6579,6 +6798,7 @@
                 z: camera.position.z,
                 yaw: avatarYaw,
                 skin: activePlayerSkin,
+                outfit: activeSuperOutfit,
                 moving: animationMoving,
                 forwardMove,
                 strafeMove,

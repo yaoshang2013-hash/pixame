@@ -3,10 +3,150 @@ const assert = require('node:assert/strict');
 const THREE = require('three');
 const createFactory = require('../player-avatar.js');
 const model = require('../player.json');
+const outfits = require('../super-outfits.js');
 
 function factory() {
   return createFactory(THREE, model, { image: { width: 64, height: 64 } });
 }
+
+test('super outfits persist independently and reject unknown selections', () => {
+  const values = new Map();
+  const storage = {getItem: key => values.has(key) ? values.get(key) : null,
+    setItem: (key, value) => values.set(key, value)};
+  assert.deepEqual(outfits.selected(storage), {model: 'none', accessory: 'none'});
+  outfits.select(storage, {model: 'robot', accessory: 'wings'});
+  assert.deepEqual(outfits.selected(storage), {model: 'robot', accessory: 'wings'});
+  assert.throws(() => outfits.select(storage, {model: 'unknown', accessory: 'wings'}), /Unknown/);
+  values.set('pixame.super-outfits.v1', '{"model":"robot","accessory":"unknown"}');
+  assert.throws(() => outfits.selected(storage), /Invalid/);
+});
+
+test('3D character and wings follow limbs, retain shadows and can be removed independently', () => {
+  const avatars = factory();
+  const avatar = avatars.create();
+  const arm = avatars.createFirstPersonArm();
+  avatars.setEquipment(avatar, [null, {type: 'iron_chestplate', count: 1}, null, null]);
+  avatars.setOutfit(avatar, {model: 'robot', accessory: 'wings'});
+  avatars.setFirstPersonOutfit(arm, {model: 'robot', accessory: 'wings'});
+  assert.equal(avatar.limbs.head.children[0].visible, false);
+  assert.equal(avatar.limbs.head.userData.robot.parent, avatar.limbs.head);
+  assert.equal(avatar.limbs.body.userData.wings.parent, avatar.limbs.body);
+  assert.equal(arm.children[0].visible, false);
+  assert.equal(avatar.armor[1][0].visible, true);
+  avatars.update(avatar, {moving: true, grounded: true}, 0.1);
+  assert.notEqual(avatar.limbs.right_arm.rotation.x, 0);
+  const robotMesh = avatar.limbs.head.userData.robot.children[0];
+  const wingMesh = avatar.limbs.body.userData.wings.children[0];
+  avatars.setShadowOnly(avatar, true);
+  assert.equal(robotMesh.material.colorWrite, false);
+  assert.equal(wingMesh.material.colorWrite, false);
+  avatars.setSkin(avatar, {image: {width: 64, height: 64}});
+  avatars.setFirstPersonSkin(arm, {image: {width: 64, height: 64}});
+  avatars.setShadowOnly(avatar, false);
+  assert.equal(robotMesh.material.colorWrite, true);
+  avatars.setOutfit(avatar, {model: 'none', accessory: 'wings'});
+  avatars.setFirstPersonOutfit(arm, {model: 'none', accessory: 'wings'});
+  assert.equal(avatar.limbs.head.children[0].visible, true);
+  assert.equal(avatar.limbs.head.userData.robot.visible, false);
+  assert.equal(avatar.limbs.body.userData.wings.visible, true);
+  assert.equal(arm.children[0].visible, true);
+  avatars.setOutfit(avatar, {model: 'none', accessory: 'none'});
+  assert.equal(avatar.limbs.body.userData.wings.visible, false);
+  avatars.setOutfit(avatar, {model: 'fox', accessory: 'wings'});
+  avatars.setFirstPersonOutfit(arm, {model: 'fox', accessory: 'wings'});
+  assert.equal(avatar.limbs.head.userData.fox.visible, true);
+  assert.equal(avatar.limbs.head.userData.robot.visible, false);
+  assert.equal(avatar.limbs.body.userData.wings.visible, true);
+  assert.equal(arm.userData.fox.visible, true);
+  avatars.setShadowOnly(avatar, true);
+  assert.equal(avatar.limbs.head.userData.fox.children[0].material.colorWrite, false);
+  avatars.setOutfit(avatar, {model: 'none', accessory: 'bunny'});
+  assert.equal(avatar.limbs.head.userData.bunny.visible, true);
+  assert.equal(avatar.limbs.body.userData.wings.visible, false);
+  assert.equal(avatar.limbs.head.userData.bunny.children[0].material.colorWrite, false);
+});
+
+test('super outfits have dimensional silhouettes and the fox tail moves with the body', () => {
+  const avatars = factory();
+  const avatar = avatars.create();
+  avatars.setOutfit(avatar, {model: 'fox', accessory: 'wings'});
+  avatar.root.updateMatrixWorld(true);
+  const headBounds = new THREE.Box3().setFromObject(avatar.limbs.head.userData.fox);
+  const tail = avatar.limbs.body.userData.fox.userData.tail;
+  const tailBounds = new THREE.Box3().setFromObject(tail);
+  const wingsBounds = new THREE.Box3().setFromObject(avatar.limbs.body.userData.wings);
+  assert.ok(headBounds.min.z < -0.5);
+  assert.ok(tailBounds.max.z > 0.5);
+  assert.ok(wingsBounds.getSize(new THREE.Vector3()).x > 1.6);
+  const previous = tail.rotation.z;
+  avatars.update(avatar, {moving: true, grounded: true}, 0.1);
+  assert.notEqual(tail.rotation.z, previous);
+  assert.equal(tail.parent, avatar.limbs.body.userData.fox);
+  avatars.setOutfit(avatar, {model: 'robot', accessory: 'none'});
+  avatar.root.updateMatrixWorld(true);
+  const robotBounds = new THREE.Box3().setFromObject(avatar.limbs.body.userData.robot);
+  assert.ok(robotBounds.max.z > 0.3 && robotBounds.min.z < -0.3);
+});
+
+test('new themed outfits and animated effects switch safely for both views', () => {
+  const avatars = factory();
+  const avatar = avatars.create();
+  const arm = avatars.createFirstPersonArm();
+  for (const model of ['guardian', 'frost', 'comet', 'fox', 'robot']) {
+    const outfit = {model, accessory: 'wings'};
+    assert.equal(outfits.valid(outfit), true);
+    avatars.setOutfit(avatar, outfit);
+    avatars.setFirstPersonOutfit(arm, outfit);
+    assert.equal(avatar.limbs.head.userData[model].visible, true);
+    assert.equal(arm.userData[model].visible, true);
+    const particles = avatar.effects[model];
+    assert.equal(particles.visible, true);
+    avatars.update(avatar, {grounded: true}, 0.1);
+    const position = particles.children[0].position.clone();
+    const wingRotation = avatar.limbs.body.userData.wings.userData.sides[0].rotation.y;
+    avatars.update(avatar, {grounded: true}, 0.1);
+    assert.ok(position.distanceTo(particles.children[0].position) > 0);
+    assert.notEqual(avatar.limbs.body.userData.wings.userData.sides[0].rotation.y, wingRotation);
+    avatars.setShadowOnly(avatar, true);
+    assert.equal(particles.visible, false);
+    assert.equal(avatar.effects.wings.visible, false);
+    avatars.setShadowOnly(avatar, false);
+    assert.equal(particles.visible, true);
+  }
+  avatars.setOutfit(avatar, {model: 'none', accessory: 'none'});
+  assert.ok(Object.values(avatar.effects).every(group => !group.visible));
+});
+
+test('wizard hat has a wide brim and bent tall crown, with room for ears and nametags', () => {
+  const avatars = factory();
+  const avatar = avatars.create();
+  avatars.setOutfit(avatar, {model: 'comet', accessory: 'none'});
+  avatar.root.updateMatrixWorld(true);
+  const hat = avatar.limbs.head.userData.comet.userData.hat;
+  const bounds = new THREE.Box3().setFromObject(hat);
+  assert.ok(bounds.getSize(new THREE.Vector3()).x > 0.9);
+  assert.ok(bounds.getSize(new THREE.Vector3()).y > 0.8);
+  assert.ok(hat.children[5].position.x > hat.children[2].position.x + 0.3);
+  assert.ok(bounds.max.y < 3.05 - 0.235 / 2);
+  avatars.setOutfit(avatar, {model: 'comet', accessory: 'bunny'});
+  avatar.root.updateMatrixWorld(true);
+  const ears = avatar.limbs.head.userData.bunny;
+  const earBounds = new THREE.Box3().setFromObject(ears);
+  assert.ok(earBounds.max.y > bounds.max.y);
+  assert.ok(earBounds.max.y < 3.25 - 0.235 / 2);
+  avatars.setOutfit(avatar, {model: 'frost', accessory: 'bunny'});
+  avatar.root.updateMatrixWorld(true);
+  const helmet = new THREE.Box3().setFromObject(avatar.limbs.head.userData.frost);
+  assert.ok(helmet.getSize(new THREE.Vector3()).x > 0.57);
+  assert.ok(helmet.min.z < -0.35);
+  const rearPlate = avatar.limbs.head.userData.frost.children.find(mesh =>
+    mesh.position.z > 0.15 && Math.abs(mesh.geometry.parameters.depth - 0.14) < 1e-8);
+  assert.ok(rearPlate);
+  assert.equal(rearPlate.material.color.getHex(), 0x8dbbcf);
+  assert.ok(new THREE.Box3().setFromObject(ears).max.y < 2.75 - 0.235 / 2);
+  avatars.setOutfit(avatar, {model: 'none', accessory: 'bunny'});
+  assert.equal(ears.position.y, 0);
+});
 
 test('player skin is applied to separate animated body parts', () => {
   const avatars = factory();

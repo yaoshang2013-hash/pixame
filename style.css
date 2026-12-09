@@ -73,6 +73,7 @@
         #player-inventory[hidden] { display: none; }
         #workbench-screen, #furnace-screen { position: fixed; inset: 0; display: grid; place-items: center; padding: 18px; background: rgba(5, 10, 12, 0.54); z-index: 10; }
         #workbench-screen[hidden], #furnace-screen[hidden] { display: none; }
+        #workbench-main[hidden], #workbench-cooking-panel[hidden] { display: none; }
         body.workbench-open #hotbar, body.workbench-open #inventory-toggle, body.workbench-open #selected-item-label { visibility: hidden; }
         .furnace-main { display: flex; justify-content: center; align-items: center; gap: 30px; margin: 12px 0 20px; }
         .furnace-inputs { display: grid; gap: 10px; }
@@ -131,7 +132,12 @@
         .inventory-hotbar { margin-top: 13px; }
         .inventory-help { margin: 10px 0 0; color: #b9c5bc; font-size: 9px; line-height: 1.45; }
         .workbench-window { width: min(540px, calc(100vw - 36px)); }
+        .workbench-window .inventory-window-header { justify-content: space-between; align-items: center; }
+        #workbench-title { margin: 0; color: #cceba8; font: bold 13px monospace; }
         .workbench-main { display: grid; grid-template-columns: 1fr 92px 1fr; align-items: center; gap: 13px; padding: 10px 0 16px; }
+        #workbench-cooking-panel { padding: 8px 0 16px; }
+        .cooking-note { margin: 0 0 8px; color: #b9c5bc; font: 9px monospace; line-height: 1.4; }
+        #workbench-cooking-recipes { grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); max-height: 240px; }
         .workbench-craft-grid { grid-template-columns: repeat(3, 52px); gap: 5px; }
         .workbench-craft-grid .craft-cell { width: 52px; height: 52px; }
         .workbench-craft-grid .craft-cell .item-icon { width: 44px; height: 44px; }
@@ -177,7 +183,7 @@
         @keyframes palette-open { 0% { transform: translateX(-50%) translateY(24px) scale(0.82); opacity: 0; } 70% { transform: translateX(-50%) translateY(-3px) scale(1.025); opacity: 1; } 100% { transform: translateX(-50%) translateY(0) scale(1); opacity: 1; } }
         @keyframes item-notification { 0% { transform: translateX(-50%) translateY(9px) scale(0.82); opacity: 0; } 15%, 75% { transform: translateX(-50%) translateY(0) scale(1); opacity: 1; } 100% { transform: translateX(-50%) translateY(-5px) scale(0.96); opacity: 0; } }
         @media (max-width: 760px) { #auth-screen { align-items: start; overflow-y: auto; } .title-screen-layout { grid-template-columns: 1fr; justify-items: center; gap: 20px; padding: 20px 0; } .title-screen-brand { text-align: center; } .title-screen-brand h1 { font-size: clamp(48px, 12vw, 72px); } .title-screen-brand p { font-size: 11px; } }
-        @media (max-width: 600px) { #hotbar-container { bottom: 10px; gap: 3px; } #inventory-toggle { flex-basis: 39px; width: 39px; height: 43px; font-size: 16px; } #block-palette { bottom: 66px; padding: 9px; } .palette-grid { gap: 3px; } .palette-block { min-height: 64px; font-size: 7px; } .palette-block .item-icon { width: 31px; height: 31px; } .craft-layout { grid-template-columns: 1fr; } .recipe-list { max-height: 120px; } #player-inventory, #workbench-screen { padding: 8px; } .inventory-window { padding: 10px; } .inventory-craft-grid { grid-template-columns: repeat(2, 42px); } .inventory-craft-grid .craft-cell { width: 42px; height: 42px; } .inventory-craft-grid .craft-cell .item-icon { width: 36px; height: 36px; } .workbench-main { grid-template-columns: 1fr 44px 1fr; gap: 5px; } .workbench-craft-grid { grid-template-columns: repeat(3, 38px); gap: 4px; } .workbench-craft-grid .craft-cell { width: 38px; height: 38px; } .workbench-craft-grid .craft-cell .item-icon { width: 32px; height: 32px; } #hotbar { gap: 2px; padding: 3px; } .hotbar-slot { width: 39px; height: 43px; } .hotbar-slot .item-icon { width: 25px; height: 25px; margin-top: 8px; } #selected-item-label { bottom: 78px; font-size: 11px; } }
+        @media (max-width: 600px) { #hotbar-container { bottom: 10px; gap: 3px; } #inventory-toggle { flex-basis: 39px; width: 39px; height: 43px; font-size: 16px; } #block-palette { bottom: 66px; padding: 9px; } .palette-grid { gap: 3px; } .palette-block { min-height: 64px; font-size: 7px; } .palette-block .item-icon { width: 31px; height: 31px; } .craft-layout { grid-template-columns: 1fr; } .recipe-list { max-height: 120px; } #workbench-cooking-recipes { grid-template-columns: 1fr; max-height: 190px; } #player-inventory, #workbench-screen { padding: 8px; } .inventory-window { padding: 10px; } .inventory-craft-grid { grid-template-columns: repeat(2, 42px); } .inventory-craft-grid .craft-cell { width: 42px; height: 42px; } .inventory-craft-grid .craft-cell .item-icon { width: 36px; height: 36px; } .workbench-main { grid-template-columns: 1fr 44px 1fr; gap: 5px; } .workbench-craft-grid { grid-template-columns: repeat(3, 38px); gap: 4px; } .workbench-craft-grid .craft-cell { width: 38px; height: 38px; } .workbench-craft-grid .craft-cell .item-icon { width: 32px; height: 32px; } #hotbar { gap: 2px; padding: 3px; } .hotbar-slot { width: 39px; height: 43px; } .hotbar-slot .item-icon { width: 25px; height: 25px; margin-top: 8px; } #selected-item-label { bottom: 78px; font-size: 11px; } }
         @media (max-height: 500px) { #block-palette { bottom: 10px; max-height: calc(100vh - 48px); } }
         :root { --mobile-joystick-size: 110px; --mobile-knob-size: 40px; --mobile-button-size: 64px; --mobile-button-height: 48px; --mobile-control-gap: 7px; --mobile-control-edge: 16px; --mobile-control-bottom: 100px; --mobile-control-font: 10px; }
         #settings-button { position: fixed; top: 14px; right: 14px; z-index: 21; padding: 8px 11px; color: #f0f4ee; background: var(--ui-surface); border: 2px solid var(--ui-border); border-radius: 10px; font: bold 10px monospace; cursor: pointer; }
@@ -799,10 +805,6 @@ body.palette-open #mobile-controls, body.palette-open #admin-open, body.palette-
 .title-screen-layout { width: min(470px, 100%); grid-template-columns: minmax(0, 1fr); }
 #auth-screen .title-screen-layout { width: min(728px, 100%); justify-items: center; gap: 12px; }
 #auth-screen .auth-card { max-width: 470px; }
-#menu-ad { width: 728px; color: white; text-align: center; font: 10px monospace; }
-#menu-ad[hidden] { display: none; }
-#menu-ad > span { display: block; margin-bottom: 4px; }
-#menu-ad-frame { display: block; border: 0; }
 .inventory-window-header, .palette-header { justify-content: flex-end; }
 .inventory-feature #player-craft-output, .inventory-feature #workbench-output {
     position: relative;

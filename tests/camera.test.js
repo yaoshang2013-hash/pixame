@@ -5,6 +5,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('three');
 const PixameSkins = require('../player-skins.js');
+const PixameSuperOutfits = require('../super-outfits.js');
+const PixameCookingContent = require('../cooking-content.js');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
 const aimStart = source.indexOf('        function findAimedBlock()');
@@ -90,7 +92,7 @@ test('new ores require the correct pickaxe and drop the intended item', () => {
   const start = source.indexOf('        function minedItemType(');
   const end = source.indexOf('        function performBlockAction(', start);
   assert.ok(start !== -1 && end !== -1);
-  const context = vm.createContext({});
+  const context = vm.createContext({PixameCookingContent});
   vm.runInContext(source.slice(start, end), context);
   assert.equal(context.minedItemType('coal_ore', 'wooden_pickaxe'), 'coal');
   assert.equal(context.minedItemType('coal_ore', undefined), null);
@@ -121,6 +123,7 @@ test('mining a diamond vein respects tool and inventory capacity', () => {
   const drops = [], edits = [];
   const context = vm.createContext({
     hotbarItems: [{type: 'wooden_pickaxe'}], selectedHotbarIndex: 0,
+    PixameCookingContent, plantBlockTypes: new Set(PixameCookingContent.plantBlockTypes),
     worldBottomY: -32, placedBlocks: new Map(), placedColumns: new Map(), removedBlocks: new Set(),
     blockKey: (x, y, z) => `${x},${y},${z}`, canStoreItem: () => context.hasSpace,
     hasSpace: true, storeItem: item => drops.push(item), updateHotbar() {}, showItemNotification() {},
@@ -146,6 +149,30 @@ test('mining a diamond vein respects tool and inventory capacity', () => {
   assert.deepEqual(drops, ['diamond']);
   assert.ok(context.removedBlocks.has('1,-20,0'));
   assert.equal(edits.length, 2);
+});
+
+test('grass drops wheat by server result and wild tomato plants return fruit', () => {
+  const start = source.indexOf('        function minedItemType(');
+  const end = source.indexOf("        renderer.domElement.addEventListener('contextmenu'", start);
+  const drops = [];
+  const context = vm.createContext({
+    THREE, PixameCookingContent, plantBlockTypes: new Set(PixameCookingContent.plantBlockTypes),
+    worldBottomY: -32, hotbarItems: [null], selectedHotbarIndex: 0, placedBlocks: new Map(), removedBlocks: new Set(),
+    blockKey: (x, y, z) => `${x},${y},${z}`, canStoreItem: () => true,
+    storeItem: type => drops.push(type), updateHotbar() {}, showItemNotification() {},
+    blockEditPending: false, blockEditUncertain: false, furnacePending: false, furnaceSaveUncertain: false,
+    roomMessage: {}, window: {alert() {}}, applyWorldEdit() {},
+    currentWorldEdit: (x, y, z) => ({x, y, z}),
+    socket: {connected: true, timeout: () => ({emit: (event, edit, callback) => {
+      const drop = edit.harvestedType === 'fern' ? 'wheat' :
+        edit.harvestedType === 'wild_tomato' ? 'tomato' : null;
+      callback(null, {ok: true, edit, drop});
+    }})}
+  });
+  vm.runInContext(source.slice(start, end), context);
+  context.performBlockAction(0, {type: 'fern', x: 2, y: 1, z: 3});
+  context.performBlockAction(0, {type: 'wild_tomato', x: 4, y: 1, z: 3});
+  assert.deepEqual(drops, ['fern', 'wheat', 'tomato']);
 });
 
 function cameraContext(mode, pitch, yaw, obstructionDistance) {
@@ -523,6 +550,7 @@ test('placing a block triggers first-person placement motion only on success', (
   const selected = {type: 'stone', count: 2};
   const context = vm.createContext({
     THREE, hotbarItems: [selected], selectedHotbarIndex: 0, placeableBlockTypes: new Set(['stone']), mechanicalTypes: new Set(),
+    plantBlockTypes: new Set(['short_grass', 'tall_grass', 'fern']),
     placedBlocks: new Map(), placedColumns: new Map(), removedBlocks: new Set(),
     blockKey: (x, y, z) => `${x},${y},${z}`, terrainColumnKey: (x, z) => `${x},${z}`,
     findAimedBlock: () => null, isSolidBlockAt: () => false,
@@ -556,6 +584,7 @@ test('block placement waits for confirmation and does not consume items on rejec
   const applied = [];
   const context = vm.createContext({
     THREE, hotbarItems: [selected], selectedHotbarIndex: 0, placeableBlockTypes: new Set(['stone']), mechanicalTypes: new Set(),
+    plantBlockTypes: new Set(['short_grass', 'tall_grass', 'fern']),
     placedBlocks: new Map(), removedBlocks: new Set(), creativeActive: false,
     blockEditPending: false, blockEditUncertain: false, furnacePending: false, furnaceSaveUncertain: false,
     blockKey: (x, y, z) => `${x},${y},${z}`, isSolidBlockAt: () => false,
@@ -589,6 +618,7 @@ test('mechanical placement follows the clicked face and crank interactions do no
   const context = vm.createContext({
     THREE, hotbarItems: [selected], selectedHotbarIndex: 0,
     placeableBlockTypes: new Set(['turn_crank']), mechanicalTypes: new Set(['turn_crank']),
+    plantBlockTypes: new Set(['short_grass', 'tall_grass', 'fern']),
     placedBlocks: new Map(), removedBlocks: new Set(), creativeActive: false,
     blockEditPending: false, blockEditUncertain: false, furnacePending: false, furnaceSaveUncertain: false,
     blockKey: (x, y, z) => `${x},${y},${z}`, isSolidBlockAt: () => false,
@@ -737,11 +767,13 @@ test('remote players receive movement and selected mining hand', () => {
   const start = source.indexOf('        function updateRemotePlayer(');
   const end = source.indexOf("        socket.on('state'", start);
   assert.ok(start !== -1 && end !== -1);
+  const outfitsApplied = [];
   const context = vm.createContext({
-    THREE, PixameSkins, standingPlayerEyeHeight: 1.8, crouchedPlayerEyeHeight: 1.5, avatarFactory: {setFacingYaw() {}, setEquipment() {}}
+    THREE, PixameSkins, PixameSuperOutfits, standingPlayerEyeHeight: 1.8, crouchedPlayerEyeHeight: 1.5,
+    avatarFactory: {setFacingYaw() {}, setEquipment() {}, setOutfit(avatar, outfit) { outfitsApplied.push(outfit); }}
   });
   vm.runInContext(source.slice(start, end), context);
-  const remote = {avatar: {root: new THREE.Group()}, skin: 'classic', lastPosition: new THREE.Vector3(), username: 'Player'};
+  const remote = {avatar: {root: new THREE.Group()}, tag: new THREE.Group(), skin: 'classic', lastPosition: new THREE.Vector3(), username: 'Player'};
   context.updateRemotePlayer(remote, {x: 0.2, y: 1.8, z: 0, braking: true, hand: 'left'});
   assert.equal(remote.animation.moving, true);
   assert.equal(remote.animation.braking, true);
@@ -758,6 +790,19 @@ test('remote players receive movement and selected mining hand', () => {
   context.updateRemotePlayer(remote, {x: 0.9, y: 1.5, z: 0, moving: true, horizontalSpeed: 6.2});
   assert.equal(remote.animation.moving, true);
   assert.equal(remote.animation.horizontalSpeed, 6.2);
+  context.updateRemotePlayer(remote, {x: 0.9, y: 1.5, z: 0, outfit: {model: 'robot', accessory: 'wings'}});
+  assert.equal(outfitsApplied.length, 2);
+  assert.equal(outfitsApplied[1].model, 'robot');
+  assert.equal(remote.tag.position.y, 2.34);
+  context.updateRemotePlayer(remote, {x: 0.9, y: 1.5, z: 0, outfit: {model: 'comet', accessory: 'none'}});
+  assert.equal(remote.tag.position.y, 3.05);
+  context.updateRemotePlayer(remote, {x: 0.9, y: 1.5, z: 0, outfit: {model: 'comet', accessory: 'bunny'}});
+  assert.equal(remote.tag.position.y, 3.25);
+  context.updateRemotePlayer(remote, {x: 0.9, y: 1.5, z: 0, outfit: {model: 'frost', accessory: 'bunny'}});
+  assert.equal(remote.tag.position.y, 2.75);
+  context.updateRemotePlayer(remote, {x: 0.9, y: 1.5, z: 0, outfit: {model: 'invalid', accessory: 'wings'}});
+  assert.equal(outfitsApplied.length, 6);
+  assert.equal(outfitsApplied[5].model, 'none');
 });
 
 test('crouching preserves foot position and cannot stand through a ceiling', () => {

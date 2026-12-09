@@ -9,7 +9,9 @@ const directory = path.join(root, 'assets', 'skins', 'packages');
 fs.mkdirSync(directory, {recursive: true});
 for (const [id, name] of [
   ['frost', 'Frost Explorer'], ['mechanic', 'Mechanic'],
-  ['ranger', 'Forest Ranger'], ['ember', 'Ember Adventurer']
+  ['ranger', 'Forest Ranger'], ['ember', 'Ember Adventurer'],
+  ['bunny', 'Bunny Cloud'], ['wayfarer', 'Sunlit Wayfarer'],
+  ['nova', 'Nova Cadet'], ['street', 'Violet Street'], ['grove', 'Grove Keeper']
 ]) {
   const archive = zipSync({
     'manifest.json': strToU8(JSON.stringify({format: 1, name})),
@@ -17,4 +19,4 @@ for (const [id, name] of [
   }, {level: 9, mtime: new Date(2000, 0, 1)});
   fs.writeFileSync(path.join(directory, `${id}.pixskin`), archive);
 }
-console.log('Built four official skin packages.');
+console.log('Built official skin packages.');

@@ -6,7 +6,9 @@ const crypto = require('crypto');
 const { Server } = require('socket.io');
 const { OAuth2Client } = require('google-auth-library');
 const equipment = require('./equipment.js');
+const cookingContent = require('./cooking-content.js');
 const playerSkins = require('./player-skins.js');
+const superOutfits = require('./super-outfits.js');
 const { chunkSize } = require('./biomes.js');
 const villageEntities = require('./village-entities.js');
 const {loadOfficialMechanics} = require('./mods/mechanics-package.js');
@@ -57,10 +59,10 @@ app.use(express.static(__dirname));
 const treeSpecies = ['spruce', 'jungle', 'acacia', 'cherry', 'birch', 'dark_oak'];
 const treeWoodTypes = new Set(['wood', ...treeSpecies.map(species => `${species}_wood`)]);
 const plankTypes = new Set(['planks', ...treeSpecies.map(species => `${species}_planks`)]);
-const blockTypes = new Set(['grass', 'short_grass', 'dirt', 'sand', 'snow', 'stone', 'iron_ore', 'coal_ore', 'gold_ore', 'diamond_ore', 'wood', 'leaves', 'planks', 'crafting_table', 'furnace', ...mechanicalContent.blockTypes,
+const blockTypes = new Set(['grass', ...cookingContent.plantBlockTypes, ...cookingContent.blockTypes, 'dirt', 'sand', 'snow', 'stone', 'iron_ore', 'coal_ore', 'gold_ore', 'diamond_ore', 'wood', 'leaves', 'planks', 'crafting_table', 'furnace', ...mechanicalContent.blockTypes,
   'moss_block', 'packed_ice', 'glow_mushroom', 'mushroom_stem', 'relic_stone', 'prism_tile', 'protector',
   ...treeSpecies.flatMap(species => [`${species}_wood`, `${species}_leaves`, `${species}_planks`])]);
-const itemTypes = new Set([...blockTypes, 'iron_ingot', 'gold_ingot', ...mechanicalContent.itemTypes, 'coal', 'diamond', 'wooden_pickaxe', 'stone_pickaxe', 'wooden_axe', 'stone_axe', 'wooden_sword', 'stone_sword', 'torch', ...Object.keys(equipment.definitions)]);
+const itemTypes = new Set([...blockTypes, 'iron_ingot', 'gold_ingot', ...cookingContent.itemTypes, ...mechanicalContent.itemTypes, 'coal', 'diamond', 'wooden_pickaxe', 'stone_pickaxe', 'wooden_axe', 'stone_axe', 'wooden_sword', 'stone_sword', 'torch', ...Object.keys(equipment.definitions)]);
 const accountSavePath = path.join(saveDirectory, 'accounts.json');
 const playerSavePath = path.join(saveDirectory, 'players.json');
 const furnaceSavePath = path.join(saveDirectory, 'furnace-state.json');
@@ -1389,6 +1391,8 @@ io.on('connection', socket => {
     players[socket.id] = {...pos, username: account.username, accountId: account.id,
       skin: playerSkins.valid(pos.skin) && (!playerSkins.custom(pos.skin) ||
         socket.data.customSkin?.id === pos.skin) ? pos.skin : 'classic',
+      outfit: superOutfits.valid(pos.outfit)
+        ? {model: pos.outfit.model, accessory: pos.outfit.accessory} : superOutfits.defaults(),
       equipment: equipment.validEquipment(savedEquipment) ? savedEquipment : [null, null, null, null]};
   });
 
@@ -1868,6 +1872,8 @@ io.on('connection', socket => {
     if (!edit || !Number.isInteger(edit.x) || !Number.isInteger(edit.y) || !Number.isInteger(edit.z) ||
         edit.y === -32 || typeof edit.removed !== 'boolean' ||
         (edit.placedType !== null && !blockTypes.has(edit.placedType)) ||
+        (edit.harvestedType !== undefined &&
+          (!cookingContent.isPlantBlock(edit.harvestedType) || edit.placedType !== null)) ||
         (mechanics.types.has(edit.placedType) ? !mechanics.axes.has(edit.axis) : edit.axis !== undefined) ||
         (edit.placedType === 'turn_crank' ? edit.facing !== 1 && edit.facing !== -1 : edit.facing !== undefined)) {
       return reply({error: 'Invalid world edit.'});
@@ -1931,7 +1937,11 @@ io.on('connection', socket => {
     if (previousEdit?.placedType === 'protector') room.claims.delete(claimKey);
     if (protectorTribe) room.claims.set(claimKey, worldEdit);
     socket.broadcast.to(room.id).emit('blockEdit', worldEdit);
-    reply(edit.expected ? {ok: true, edit: worldEdit} : {ok: true});
+    const result = edit.expected ? {ok: true, edit: worldEdit} : {ok: true};
+    const drop = edit.harvestedType
+      ? cookingContent.harvestDrop(edit.harvestedType, Math.random()) : null;
+    if (drop) result.drop = drop;
+    reply(result);
   });
 
   socket.on('disconnect', () => {
